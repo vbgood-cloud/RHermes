@@ -4,6 +4,7 @@
 
 use rusqlite::OptionalExtension;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -277,6 +278,147 @@ fn is_protected_path(path: &str) -> bool {
     })
 }
 
+// ---------------------------------------------------------------------------
+// 工作目录边界校验
+// ---------------------------------------------------------------------------
+
+/// 纯字符串的 lexical normalize：消解 `.` 与 `..`，不触碰文件系统
+///
+/// 用于校验**尚不存在**的目标路径（写文件时常见），此时无法 canonicalize。
+fn lexical_normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    // 保留 Windows 盘符 / UNC 前缀与根分隔符
+    //（注意：Prefix 与 RootDir 是两个独立 component，只 push Prefix 会丢掉 `\`
+    //  导致 `C:/ws/src` 被拼成 `C:ws\src` —— 相对当前盘的路径）
+    let mut root = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => root.push(p.as_os_str()),
+            Component::RootDir => root.push(std::path::MAIN_SEPARATOR.to_string()),
+            _ => break,
+        }
+    }
+    let mut segments: Vec<std::ffi::OsString> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            // `..` 只在已有段时回退，不可弹到根之上（弹掉即视为越界）
+            Component::ParentDir => {
+                segments.pop();
+            }
+            Component::Normal(seg) => segments.push(seg.to_os_string()),
+        }
+    }
+    let mut out = root;
+    for seg in segments {
+        out.push(seg);
+    }
+    out
+}
+
+/// 大小写与分隔符无关的「是否位于 base 之内」判断
+///
+/// 不用 `Path::starts_with`：它在 Windows 上大小写敏感，且 `E:\lab` 会被
+/// `E:\lab2` 误判为子路径。
+fn path_within(base: &Path, target: &Path) -> bool {
+    let b = base.to_string_lossy().replace('\\', "/").to_lowercase();
+    let t = target.to_string_lossy().replace('\\', "/").to_lowercase();
+    let b = b.trim_end_matches('/').to_string();
+    t == b || t.starts_with(&format!("{b}/"))
+}
+
+/// 当前允许 Agent 读写的根目录：工作目录 + 可移动模式的 data_root(home/)
+///
+/// 放行 data_root 是因为知识库落盘资料（sources/）、图谱、bento 等属于应用自有数据。
+/// `include_data_root=false` 时只返回工作目录 —— 写类工具（write_file / office）
+/// 沿用原有的更严边界，不因本次修复被意外放宽。
+fn allowed_roots(include_data_root: bool) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(ws) = GLOBAL_WORKSPACE.get() {
+        roots.push(lexical_normalize(Path::new(ws)));
+    }
+    if include_data_root {
+        roots.push(lexical_normalize(
+            crate::core::PathManager::detect().data_root(),
+        ));
+    }
+    roots
+}
+
+/// 根目录的 canonical 形式
+///
+/// 根目录自身可能是 junction / 符号链接（Windows 上工作区常经 subst 或链接指向别处），
+/// 目标路径 canonicalize 后得到的是**真实路径**，若拿真实路径去比对 lexical 形式的根目录
+/// 会误判越界。因此两侧都必须归一到同一空间再比较。
+fn canonical_roots(include_data_root: bool) -> Vec<PathBuf> {
+    allowed_roots(include_data_root)
+        .iter()
+        .filter_map(|r| r.canonicalize().ok())
+        .collect()
+}
+
+/// 将用户/模型给出的路径解析为「确认落在允许根目录内」的绝对路径
+///
+/// 双重校验（对应 `wasm_host_functions::is_path_allowed` 的思路，但覆盖尚不存在的目标）：
+/// 1. **lexical normalize** 消解 `..` —— 拦住 `<ws>/../../etc/passwd` 这类纯字符串穿越；
+/// 2. **canonicalize 已存在的最深祖先** —— 拦住 Windows junction、8.3 短名、符号链接
+///    指向根目录之外的情况。
+///
+/// 早期实现只做字符串 `starts_with` 检查、却用未规范化的原始路径实际读盘，
+/// 存在可复现的路径逃逸。
+pub fn resolve_within_workspace(path: &str) -> Result<PathBuf, String> {
+    resolve_within_roots(path, true)
+}
+
+/// 同 [`resolve_within_workspace`]，但可选择是否放行 data_root(home/)
+///
+/// 写类工具（write_file / office / liteparse）历史上只允许工作目录，
+/// 传 `include_data_root = false` 以保持该边界，不因本次修复被放宽。
+pub fn resolve_within_roots(path: &str, include_data_root: bool) -> Result<PathBuf, String> {
+    let roots = allowed_roots(include_data_root);
+    if roots.is_empty() {
+        return Err("工作目录未初始化，无法校验路径边界".into());
+    }
+
+    let raw = Path::new(path);
+    let abs = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        let ws = GLOBAL_WORKSPACE.get().expect("allowed_roots 非空");
+        Path::new(ws).join(raw)
+    };
+    let resolved = lexical_normalize(&abs);
+
+    if !roots.iter().any(|r| path_within(r, &resolved)) {
+        return Err(format!(
+            "⛔ 安全策略: 路径 '{path}' 超出允许的工作目录范围"
+        ));
+    }
+
+    // 目标或其最深祖先若真实存在，再做一次 canonicalize 校验（防链接逃逸）
+    let canon_roots = canonical_roots(include_data_root);
+    let mut probe = resolved.clone();
+    loop {
+        if let Ok(real) = probe.canonicalize() {
+            let ok = roots.iter().any(|r| path_within(r, &real))
+                || canon_roots.iter().any(|r| path_within(r, &real));
+            if !ok {
+                return Err(format!(
+                    "⛔ 安全策略: 路径 '{path}' 经链接解析后超出允许的工作目录范围"
+                ));
+            }
+            break;
+        }
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+
+    Ok(resolved)
+}
+
 /// 全局工作目录配置，由 main/init 时设置
 ///
 /// 入参为空字符串时自动取 `std::env::current_dir()` 作为默认值，
@@ -349,23 +491,16 @@ impl Tool for ReadFile {
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
-        let path = get_string_arg(&args, "path")?;
+        let raw_path = get_string_arg(&args, "path")?;
 
         // 安全检查: 工作目录边界（读取也需限制）
         // 额外放行 data_root（home/）——知识库落盘资料（sources/）、图谱、bento 等应用自有数据
-        let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let abs = if Path::new(&path).is_absolute() { path.clone() }
-            else { format!("{}/{}", ws.trim_end_matches('/'), path) };
-        let normalized = abs.replace('\\', "/").to_lowercase();
-        let ws_norm = ws.to_lowercase();
-        let home_norm = crate::core::PathManager::detect()
-            .data_root()
+        // 统一走 resolve_within_workspace：lexical normalize 消解 `..` + 祖先 canonicalize，
+        // 杜绝 `<ws>/../../secret` 这类字符串穿越
+        let path = resolve_within_workspace(&raw_path)
+            .map_err(ToolError::ExecutionFailed)?
             .to_string_lossy()
-            .replace('\\', "/")
-            .to_lowercase();
-        if !normalized.starts_with(&ws_norm) && !normalized.starts_with(&home_norm) {
-            return Err(ToolError::ExecutionFailed(format!("⛔ 路径 '{path}' 超出工作目录 '{ws}'")));
-        }
+            .to_string();
         if is_protected_path(&path) {
             return Err(ToolError::ExecutionFailed(format!("⛔ 路径 '{path}' 是受保护文件，不可 Agent 读取")));
         }
@@ -731,31 +866,22 @@ impl Tool for WriteFile {
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
-        let path = get_string_arg(&args, "path")?;
+        let raw_path = get_string_arg(&args, "path")?;
 
         // 安全检查: 配置文件保护
-        if is_protected_path(&path) {
-            tracing::warn!("⛔ 写保护: 拒绝写入受保护文件 {path}");
+        if is_protected_path(&raw_path) {
+            tracing::warn!("⛔ 写保护: 拒绝写入受保护文件 {raw_path}");
             return Err(ToolError::ExecutionFailed(
-                format!("⛔ 安全策略: 路径 '{path}' 是受保护文件（配置/密钥/系统文件），不可通过 Agent 修改。")
+                format!("⛔ 安全策略: 路径 '{raw_path}' 是受保护文件（配置/密钥/系统文件），不可通过 Agent 修改。")
             ));
         }
 
-        // 安全检查: 工作目录边界
-        let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let abs = if Path::new(&path).is_absolute() {
-            path.clone()
-        } else {
-            format!("{}/{}", ws.trim_end_matches('/'), path)
-        };
-        let normalized = abs.replace('\\', "/").to_lowercase();
-        let ws_norm = ws.to_lowercase();
-        if !normalized.starts_with(&ws_norm) {
-            tracing::warn!("⛔ 路径越界: {path} 不在工作目录 {ws} 内");
-            return Err(ToolError::ExecutionFailed(
-                format!("⛔ 安全策略: 路径 '{path}' 超出工作目录 '{ws}'。")
-            ));
-        }
+        // 安全检查: 工作目录边界（lexical normalize + 祖先 canonicalize）
+        // 写类工具沿用原有更严边界：只允许工作目录，不放行 data_root(home/)
+        let path = resolve_within_roots(&raw_path, false)
+            .map_err(ToolError::ExecutionFailed)?
+            .to_string_lossy()
+            .to_string();
 
         let content = get_string_arg(&args, "content")?;
 
@@ -2690,6 +2816,155 @@ mod tests {
     fn test_write_file_not_parallel_safe() {
         let tool = WriteFile;
         assert!(!tool.parallel_safe());
+    }
+
+    // ---- 路径边界校验回归（防 `..` 逃逸）----
+    //
+    // 早期实现用字符串 starts_with 校验、却拿未规范化的原始路径实际读盘，
+    // `<ws>/../../secret` 可绕过。以下用例锁定修复后的行为。
+
+    /// 取一个确定被允许的根目录（测试不假设 GLOBAL_WORKSPACE 的具体值，
+    /// 也不依赖它是否已被其他测试 set —— 那是 OnceLock，与执行顺序相关）
+    ///
+    /// 返回前确保目录真实存在：`resolve_within_*` 的 canonicalize 探测会向上找
+    /// 最近的已存在祖先，若根目录不存在（如 data_root 尚未创建），探测会爬出
+    /// 根外（爬到 exe 同级的 deps/）并把界内路径误判为越界。
+    fn root_for_test() -> PathBuf {
+        let root = allowed_roots(true)
+            .into_iter()
+            .next()
+            .expect("allowed_roots 不应为空");
+        if !root.exists() {
+            std::fs::create_dir_all(&root).expect("创建测试根目录失败");
+        }
+        root
+    }
+
+    #[test]
+    fn test_lexical_normalize_resolves_dotdot() {
+        let p = lexical_normalize(Path::new("C:/ws/../ws/src/./main.rs"));
+        assert_eq!(p, PathBuf::from("C:/ws/src/main.rs"));
+    }
+
+    #[test]
+    fn test_lexical_normalize_cannot_escape_root() {
+        // 连续 `..` 不得弹到根之上
+        let p = lexical_normalize(Path::new("C:/../../etc/passwd"));
+        assert_eq!(p, PathBuf::from("C:/etc/passwd"));
+    }
+
+    #[test]
+    fn test_path_within_not_confused_by_sibling_prefix() {
+        // `E:\lab2` 不应被判定为位于 `E:\lab` 之内
+        assert!(!path_within(
+            Path::new("E:/lab"),
+            Path::new("E:/lab2/secret.txt")
+        ));
+        assert!(path_within(
+            Path::new("E:/lab"),
+            Path::new("E:/lab/src/main.rs")
+        ));
+    }
+
+    #[test]
+    fn test_path_within_is_case_insensitive_on_windows() {
+        assert!(path_within(Path::new("E:/Lab"), Path::new("e:/lab/a.txt")));
+    }
+
+    #[test]
+    fn test_resolve_within_workspace_accepts_inner_path() {
+        let inner = format!("{}/src/lib.rs", root_for_test().to_string_lossy());
+        assert!(resolve_within_workspace(&inner).is_ok());
+    }
+
+    #[test]
+    fn test_resolve_within_workspace_rejects_dotdot_escape() {
+        // 经典穿越：拼上足够多的 `..` 后以 /etc/passwd 结尾
+        let escape = format!(
+            "{}/../../../../../../etc/passwd",
+            root_for_test().to_string_lossy()
+        );
+        assert!(
+            resolve_within_workspace(&escape).is_err(),
+            "路径逃逸必须被拦截: {escape}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_within_workspace_rejects_absolute_outside() {
+        // data_root(home/) 之外的系统目录
+        assert!(resolve_within_workspace("C:/Windows/System32/drivers/etc/hosts").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_read_file_tool_rejects_dotdot_escape() {
+        let escape = format!(
+            "{}/../../../../../../etc/passwd",
+            root_for_test().to_string_lossy()
+        );
+        let args = serde_json::json!({ "path": escape });
+        let err = ReadFile.execute(args).await.expect_err("必须拒绝越界读取");
+        assert!(
+            err.to_string().contains("超出允许的工作目录范围"),
+            "错误信息应说明越界，实际: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_write_file_tool_rejects_dotdot_escape() {
+        // 先确保工作区已初始化，消除对其它测试执行顺序的依赖（GLOBAL_WORKSPACE 是
+        // OnceLock，未 set 时 resolve_within_roots 报「工作目录未初始化」而非越界）。
+        // set_workspace 内 set() 二次调用返回 Err 且被丢弃，故幂等、无副作用。
+        let _ = crate::tools::set_workspace(root_for_test().to_string_lossy().to_string());
+        let escape = format!("{}/../../evil_pwned.txt", root_for_test().to_string_lossy());
+        let args = serde_json::json!({ "path": escape, "content": "pwned" });
+        let err = WriteFile.execute(args).await.expect_err("必须拒绝越界写入");
+        // 工作区已由本测试显式初始化，write_file 须经 resolve_within_roots(false)
+        // 明确拒绝越界路径（lexical normalize 消解 `..` 后判定在根外）。
+        assert!(
+            err.to_string().contains("超出允许的工作目录范围"),
+            "工作目录已初始化时应明确报越界，实际: {err}"
+        );
+    }
+
+    #[test]
+    fn test_resolve_within_workspace_normalizes_inner_dotdot() {
+        // 界内回退（如 src/../README.md）应被接受并归一化
+        let inner = format!("{}/src/../README.md", root_for_test().to_string_lossy());
+        let resolved = resolve_within_workspace(&inner).expect("界内路径应放行");
+        assert!(resolved.to_string_lossy().contains("README.md"));
+        assert!(!resolved.to_string_lossy().contains(".."));
+    }
+
+    #[test]
+    fn test_data_root_not_allowed_when_strict() {
+        // 写类工具传 include_data_root=false 时，data_root(home/) 必须被拒。
+        // 语义边界：严格模式的允许根只有 GLOBAL_WORKSPACE；若 data_root 本就位于
+        // ws 之内（生产可移动模式正是 ws/home/ 布局），严格模式物理上无法拒绝，
+        // 此时放行才是正确行为 —— 断言随配置自适应，消除对全局量取值的顺序依赖。
+        let data_root = crate::core::PathManager::detect()
+            .data_root()
+            .to_path_buf();
+        let inside_home = format!("{}/evil.txt", data_root.to_string_lossy());
+        let ws_includes_home = GLOBAL_WORKSPACE
+            .get()
+            .map(|ws| path_within(Path::new(ws), &data_root))
+            .unwrap_or(false);
+        if ws_includes_home {
+            assert!(
+                resolve_within_roots(&inside_home, false).is_ok(),
+                "data_root 被 ws 包含时严格模式应放行"
+            );
+        } else {
+            assert!(
+                resolve_within_roots(&inside_home, false).is_err(),
+                "严格模式下不得放行 data_root 内的写入"
+            );
+        }
+        // 而宽松模式应放行。home/ 必须存在：canonicalize 探测遇不存在的根会爬升到
+        // 已存在祖先（exe 同级 deps/）而误判越界（见 root_for_test 的注释）。
+        let _ = std::fs::create_dir_all(&data_root);
+        assert!(resolve_within_roots(&inside_home, true).is_ok());
     }
 
     #[test]

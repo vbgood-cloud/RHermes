@@ -185,19 +185,46 @@ mod tests {
     use crate::tools::builtin::GLOBAL_WORKSPACE;
     use serde_json::json;
 
-    /// 确保 GLOBAL_WORKSPACE 已初始化。get_or_init 是线程安全的，多次调用无副作用。
+    /// 确保 GLOBAL_WORKSPACE 已初始化到**本测试所需的 cwd**。
+    ///
+    /// `GLOBAL_WORKSPACE` 是 `OnceLock`，首个写入者获胜。若先跑到的测试把工作区设成
+    /// 别处（历史上 `builtin` 的用例会 set 自己的临时根），本模块的临时目录就会落在
+    /// 允许根之外，`read_file` 等工具随即被路径边界拒绝 —— 表现即「单独跑全过、
+    /// 混在全量跑必挂」的顺序依赖。
+    ///
+    /// 这里显式对齐到 cwd。`set_workspace` 是 `set()` 语义（二次调用静默失败），
+    /// 故本调用幂等；若已被别的测试抢先设成同一目录则直接返回。
     fn ensure_workspace() {
-        GLOBAL_WORKSPACE.get_or_init(|| {
-            std::env::current_dir()
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| ".".to_string())
-        });
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| ".".to_string());
+        if GLOBAL_WORKSPACE.get().map(|w| w == &cwd).unwrap_or(false) {
+            return;
+        }
+        let _ = crate::tools::set_workspace(cwd);
+    }
+
+    /// 返回一个**确定落在允许根内**的临时目录基址。
+    ///
+    /// 边界校验（`resolve_within_roots`）的允许根就是 `GLOBAL_WORKSPACE` 的当前值，
+    /// 所以无论它等于 cwd 还是被其它测试抢先设成了别的目录（如 data_root），
+    /// **用它的当前值建临时目录必然合法**。目录不存在时先创建（tempdir_in 要求
+    /// 基址已存在）。cwd 仅作全局量缺失时的兜底。
+    fn workspace_base() -> std::path::PathBuf {
+        ensure_workspace();
+        let base = match GLOBAL_WORKSPACE.get() {
+            Some(ws) => std::path::PathBuf::from(ws),
+            None => std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+        };
+        if !base.exists() {
+            let _ = std::fs::create_dir_all(&base);
+        }
+        base
     }
 
     /// 创建位于 workspace 下的临时目录，避免路径边界检查失败
     fn tempdir_in_workspace() -> tempfile::TempDir {
-        ensure_workspace();
-        tempfile::tempdir_in(std::env::current_dir().unwrap()).expect("创建临时目录失败")
+        tempfile::tempdir_in(workspace_base()).expect("创建临时目录失败")
     }
 
     fn make_call(name: &str, args: serde_json::Value) -> ToolCall {

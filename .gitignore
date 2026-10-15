@@ -32,6 +32,10 @@ session.json
 # 临时文件 / 调试输出
 nul
 tmpclaude-*
+test-output.txt
+
+# Windows / PowerShell 运行时缓存（勿入库）
+Microsoft/
 
 # 构建产物 / 临时目录 / 参赛材料
 .tmp*/
@@ -40,3 +44,6 @@ outputs/
 # simple FTS 扩展（二进制，不入库，见 vendor/simple/README）
 vendor/
 vendor_simple.zip
+
+# Windows ACL 诊断报告（本地工具产物）
+.acl-reports/

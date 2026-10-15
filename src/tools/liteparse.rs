@@ -95,32 +95,20 @@ fn check_file_path(path: &str) -> Result<String, ToolError> {
         )));
     }
 
-    let ws = crate::tools::builtin::GLOBAL_WORKSPACE
-        .get()
-        .map(|s| s.clone())
-        .unwrap_or_default();
-    if !ws.is_empty() {
-        let abs = if Path::new(path).is_absolute() {
-            path.to_string()
-        } else {
-            format!("{}/{}", ws.trim_end_matches('/'), path)
-        };
-        let normalized = abs.replace('\\', "/").to_lowercase();
-        let ws_norm = ws.to_lowercase();
-        if !normalized.starts_with(&ws_norm) {
-            return Err(ToolError::ExecutionFailed(format!(
-                "⛔ 路径 '{path}' 超出工作目录 '{ws}'"
-            )));
-        }
-    }
+    // 统一走 builtin::resolve_within_roots（lexical normalize + 祖先 canonicalize）
+    // 传 false 保持原语义：只允许工作目录，不放行 data_root(home/)
+    let resolved = crate::tools::builtin::resolve_within_roots(path, false)
+        .map_err(ToolError::ExecutionFailed)?
+        .to_string_lossy()
+        .to_string();
 
-    if is_protected_path(path) {
+    if is_protected_path(&resolved) {
         return Err(ToolError::ExecutionFailed(format!(
             "⛔ 路径 '{path}' 是受保护文件"
         )));
     }
 
-    Ok(path.to_string())
+    Ok(resolved)
 }
 
 // ---------------------------------------------------------------------------

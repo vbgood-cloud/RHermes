@@ -321,8 +321,10 @@ mod tests {
 
     #[test]
     fn test_write_read_docx_roundtrip() {
-        // 用 cwd 下的临时目录：在工作目录内（通过 check_workspace 边界），又不依赖共享 GLOBAL_WORKSPACE
-        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).expect("创建临时目录失败");
+        // 临时目录必须落在允许根内，否则被 check_workspace(resolve_within_roots(false)) 拒绝。
+        // 注意：`include_data_root=false` 时允许根**只有** GLOBAL_WORKSPACE，所以这里
+        // 必须显式初始化它 —— 详见 `crate::tools::office::test_workspace_dir`。
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
         let path_str = dir.path().join("test_docx.docx").to_string_lossy().to_string();
 
         // 写

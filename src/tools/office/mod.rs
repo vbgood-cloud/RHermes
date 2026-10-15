@@ -18,38 +18,44 @@ pub use pptx::ReadPptx;
 /// 复用 builtin.rs 中的 GLOBAL_WORKSPACE 沙箱策略。
 /// 返回 Ok(绝对路径) 或 Err(错误消息)。
 fn check_workspace(path: &str) -> Result<String, String> {
-    let ws_raw = crate::tools::GLOBAL_WORKSPACE
-        .get()
-        .expect("GLOBAL_WORKSPACE 未初始化")
-        .to_string();
+    // 统一走 builtin::resolve_within_roots：
+    // lexical normalize 消解 `..` + 已存在祖先 canonicalize（防 junction/短名/符号链接逃逸）
+    // 传 false 保持原语义：只允许工作目录，不放行 data_root(home/)
+    crate::tools::builtin::resolve_within_roots(path, false)
+        .map(|p| p.to_string_lossy().to_string())
+}
 
-    // 将 ws 解析为绝对路径（相对路径拼接 cwd）
-    let ws = if std::path::Path::new(&ws_raw).is_absolute() {
-        ws_raw.clone()
-    } else {
-        let cwd = std::env::current_dir()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        // ws 相对于 exe 所在目录（可移动模式）
-        format!(
-            "{}/{}",
-            cwd.trim_end_matches('/'),
-            ws_raw.trim_start_matches('/')
-        )
-    };
+// ---- 测试辅助：确定落在允许根内的临时目录 ----
 
-    let abs = if std::path::Path::new(path).is_absolute() {
-        path.to_string()
-    } else {
-        format!("{}/{}", ws.trim_end_matches('/'), path)
-    };
+#[cfg(test)]
+use workspace_test_util::test_workspace_dir;
 
-    let normalized = abs.replace('\\', "/").to_lowercase();
-    let ws_norm = ws.replace('\\', "/").to_lowercase();
+#[cfg(test)]
+mod workspace_test_util {
+    use crate::tools::builtin::GLOBAL_WORKSPACE;
 
-    if !normalized.starts_with(&ws_norm) {
-        return Err(format!("⛔ 路径 '{path}' 超出工作目录 '{ws}'"));
+    /// 返回一个**确定落在允许根内**的临时目录（`include_data_root=false` 语义）。
+    ///
+    /// `check_workspace` 走 `resolve_within_roots(path, false)`，其允许根**只有**
+    /// `GLOBAL_WORKSPACE`。早期测试直接在 cwd 下建临时目录、且从不初始化该全局量，
+    /// 一旦其它模块（如 dispatcher / builtin 的用例）抢先把它设成别处，本模块的
+    /// roundtrip 测试就被边界校验拒绝 —— 表现即「单独跑全过、混在全量跑必挂」。
+    ///
+    /// 处理：未初始化时显式 `set_workspace(cwd)`（幂等）；然后**一律以全局量当前值
+    /// 为基址**（它就是边界校验的准绳，用它建临时目录必然合法），目录不存在则创建。
+    /// cwd 仅作全局量缺失时的兜底。
+    pub(super) fn test_workspace_dir() -> std::io::Result<tempfile::TempDir> {
+        let cwd = std::env::current_dir()?;
+        if GLOBAL_WORKSPACE.get().is_none() {
+            let _ = crate::tools::set_workspace(cwd.to_string_lossy().to_string());
+        }
+        let base = match GLOBAL_WORKSPACE.get() {
+            Some(ws) => std::path::PathBuf::from(ws),
+            None => cwd,
+        };
+        if !base.exists() {
+            std::fs::create_dir_all(&base)?;
+        }
+        tempfile::tempdir_in(base)
     }
-
-    Ok(abs)
 }

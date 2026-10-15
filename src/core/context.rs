@@ -97,11 +97,8 @@ pub struct Context {
     /// 每轮重置的 Scratch 空间
     scratch: Vec<Message>,
 
-    /// 系统提示词（原始文本，用于重建 prefix）
+    /// 系统提示词（layer1 原始文本，用于 set_system_prompt 热更新）
     system_prompt: String,
-
-    /// 最近一次 build_request_body 的估算 token 数（用于触发压缩）
-    approx_tokens: usize,
 }
 
 impl Context {
@@ -120,20 +117,23 @@ impl Context {
             append_only_log: Vec::new(),
             scratch: Vec::new(),
             system_prompt,
-            approx_tokens: 0,
         }
     }
 
-    /// 扩展 Immutable Prefix（例如添加 tool specs / few shots）
+    /// 扩展 Immutable Prefix（例如添加 tool specs / few shots / volatile 层）
     /// 必须在任何消息追加之前调用
+    ///
+    /// 追加的内容并入 layer3（volatile）文本后**重新冻结**，以保证
+    /// `immutable_prefix` 始终是合法的 system 消息 JSON —— 早期实现直接往
+    /// 冻结 bytes 尾部拼接裸文本，会产出非法 JSON。
     pub fn extend_prefix(&mut self, extra: impl AsRef<[u8]>) {
-        let mut new_prefix = self.immutable_prefix.to_vec();
-        new_prefix.extend_from_slice(extra.as_ref());
-        self.immutable_prefix = new_prefix.into();
-        // 同步到 PrefixCacheManager（将 extra 视为 layer3 的追加内容）
-        let extra_str = String::from_utf8_lossy(extra.as_ref());
-        let current_layer3 = self.prefix_mgr.layer3().to_string();
-        self.prefix_mgr.set_layer3(format!("{}{}", current_layer3, extra_str));
+        let extra_str = String::from_utf8_lossy(extra.as_ref()).to_string();
+        if extra_str.is_empty() {
+            return;
+        }
+        let layer3 = format!("{}{}", self.prefix_mgr.layer3(), extra_str);
+        self.prefix_mgr.set_layer3(layer3);
+        self.immutable_prefix = self.prefix_mgr.freeze();
     }
 
     /// 追加一条消息到 Log（只追加，不重写）
@@ -167,20 +167,28 @@ impl Context {
     }
 
     /// 构建发送到 API 的完整请求 body（不含 scratch）
-    /// 返回序列化后的 JSON bytes，并更新 approx_tokens
-    pub fn build_request_body(&mut self) -> Vec<u8> {
+    /// 返回序列化后的 JSON bytes
+    pub fn build_request_body(&self) -> Vec<u8> {
         let mut body = Vec::new();
         body.extend_from_slice(&self.immutable_prefix);
         body.extend_from_slice(&self.append_only_log);
-        // 粗略估算：中英文混合平均 ~2 bytes/token
-        self.approx_tokens = body.len() / 2;
         body
+    }
+
+    /// 估算当前上下文的 token 数（prefix + log，中英文混合按 ~2 bytes/token）
+    ///
+    /// 实时按真实字节长度计算，**不做缓存** —— 早期实现把结果缓存在
+    /// `approx_tokens` 字段里，而唯一写入该字段的 `build_request_body`
+    /// 从未在生产路径被调用，导致 `needs_compress` 恒为 false、压缩逻辑
+    /// 永不触发。
+    pub fn estimated_tokens(&self) -> usize {
+        (self.immutable_prefix.len() + self.append_only_log.len()) / 2
     }
 
     /// 检查是否需要压缩
     /// `ratio` 为 0.0~1.0 的阈值比例（如 0.8 表示 80%）
     pub fn needs_compress(&self, context_window: usize, ratio: f64) -> bool {
-        self.approx_tokens > (context_window as f64 * ratio) as usize
+        self.estimated_tokens() > (context_window as f64 * ratio) as usize
             && self.scratch.len() > MIN_RECENT_KEEP
     }
 
@@ -194,17 +202,12 @@ impl Context {
         if !self.needs_compress(context_window, ratio) {
             return;
         }
-        // 分离消息：prefix 之前的（已固定）和最近的消息
+        // 分离消息：scratch 中的消息（system 层由 all_messages() 单独注入，不在此处）
         let all_msgs: Vec<Message> = self.scratch.drain(..).collect();
-        // prefix 对应第一条 system 消息
         let mut keep: Vec<Message> = Vec::new();
         let mut history_msgs: Vec<Message> = Vec::new();
         let mut recent_msgs: Vec<Message> = Vec::new();
 
-        // 第一条是系统消息（stable 层），保留
-        if let Some(first) = all_msgs.first() {
-            keep.push(first.clone());
-        }
         // 从后往前分配：保留足够的尾部消息
         let mut tail_bytes = 0;
         let tail_limit = TAIL_BUDGET_TOKENS * 2; // bytes
@@ -273,8 +276,6 @@ impl Context {
             let serialized = Self::serialize_message(msg);
             self.append_only_log.extend_from_slice(&serialized);
         }
-        // 更新 token 估算
-        self.approx_tokens = (self.immutable_prefix.len() + self.append_only_log.len()) / 2;
     }
 
     /// 获取所有消息（用于构建 ChatRequest）
@@ -336,16 +337,17 @@ impl Context {
         self.immutable_prefix = self.prefix_mgr.freeze();
     }
 
-    /// 返回完整的消息列表（用于显示）
+    /// 返回完整的消息列表（用于显示与构建请求）
+    ///
+    /// 首条是完整的 Immutable Prefix（layer1 + layer2 + layer3）作为 system 消息
+    /// —— 必须用 `full_system_prompt()` 而非 `system_prompt`，否则通过
+    /// `extend_prefix` 注入的 volatile 层（时间/画像/项目上下文）永远不会
+    /// 到达模型请求体。
     pub fn all_messages(&self) -> Vec<Message> {
-        // 从 raw bytes 反序列化出所有消息
-        // 简化：使用已存储的格式
-        // 实际应该解析 append_only_log
-        // 但这里用简单方式：返回 scratch + 手动构建的初始消息
         let mut msgs = Vec::new();
         msgs.push(Message {
             role: Role::System,
-            content: self.system_prompt.clone(),
+            content: self.prefix_mgr.full_system_prompt(),
         });
         // scratch 中的消息
         msgs.extend(self.scratch.clone());
@@ -547,5 +549,148 @@ mod tests {
         assert!(json_str.starts_with(','));
         assert!(json_str.contains("\"role\":\"user\""));
         assert!(json_str.contains("\"content\":\"test\""));
+    }
+
+    // ---- 压缩触发回归 ----
+    //
+    // 早期实现把 token 估算缓存在 approx_tokens 字段，唯一写入点
+    // build_request_body 从未在生产路径被调用 ⇒ needs_compress 恒 false
+    // ⇒ 压缩逻辑永不触发。以下用例锁定修复后行为。
+
+    #[test]
+    fn test_estimated_tokens_grows_with_log() {
+        let mut ctx = Context::new("system prompt");
+        let t0 = ctx.estimated_tokens();
+        assert!(t0 > 0, "prefix 本身应贡献 token");
+
+        ctx.push_to_log(Message::new(Role::User, "hello"));
+        let t1 = ctx.estimated_tokens();
+        assert!(t1 > t0, "追加消息后估算 token 必须增长（原实现恒为 0）");
+    }
+
+    #[test]
+    fn test_needs_compress_triggers_after_threshold() {
+        let mut ctx = Context::new("system prompt");
+        for i in 0..50 {
+            ctx.push_to_log(Message::new(Role::User, format!("消息{i} {}", "x".repeat(200))));
+        }
+        // 2000 token 窗口 / 50% 阈值 ⇒ 必然触发
+        assert!(
+            ctx.needs_compress(2000, 0.5),
+            "超过阈值后 needs_compress 必须为 true（压缩链路曾是死代码）"
+        );
+    }
+
+    #[test]
+    fn test_needs_compress_respects_min_recent_keep() {
+        let mut ctx = Context::new("system prompt");
+        ctx.push_to_log(Message::new(Role::User, &"x".repeat(10_000)));
+        // scratch 消息数不足 MIN_RECENT_KEEP 时不压缩
+        assert!(!ctx.needs_compress(100, 0.5));
+    }
+
+    #[test]
+    fn test_compress_shrinks_log_and_keeps_summary() {
+        let mut ctx = Context::new("system prompt");
+        for i in 0..60 {
+            ctx.push_to_log(Message::new(
+                Role::User,
+                format!("第{i}条消息 {}", "内容".repeat(500)),
+            ));
+        }
+        let before = ctx.log_len();
+        assert!(ctx.needs_compress(4000, 0.5));
+
+        ctx.compress(4000, 0.5, |_| {
+            "## Goal\n测试目标\n## Pending\n下一步".to_string()
+        });
+
+        assert!(
+            ctx.log_len() < before,
+            "压缩后 log 必须变小: {} -> {}",
+            before,
+            ctx.log_len()
+        );
+        // 摘要应落在 scratch 中
+        assert!(ctx
+            .all_messages()
+            .iter()
+            .any(|m| m.content.contains("历史摘要")));
+    }
+
+    #[test]
+    fn test_compress_does_not_duplicate_messages() {
+        let mut ctx = Context::new("system prompt");
+        for i in 0..60 {
+            ctx.push_to_log(Message::new(Role::User, format!("msg{i} {}", "y".repeat(500))));
+        }
+        ctx.compress(4000, 0.5, |_| "## Goal\ng".to_string());
+        // 压缩后 scratch 中不应出现重复内容（早期 keep.push(first) 会重复一条）
+        let msgs = ctx.all_messages();
+        let mut seen = std::collections::HashSet::new();
+        for m in msgs.iter().skip(1) {
+            let key = m.content.clone();
+            assert!(seen.insert(key), "压缩后出现重复消息");
+        }
+    }
+
+    // ---- volatile 层进入请求体回归 ----
+
+    #[test]
+    fn test_extend_prefix_text_reaches_messages() {
+        let mut ctx = Context::new("system prompt");
+        ctx.extend_prefix("\n[VOLATILE] 时间: 2026-10-04".as_bytes());
+        let msgs = ctx.get_messages();
+        assert_eq!(msgs[0].role, "system");
+        assert!(
+            msgs[0].content.contains("VOLATILE"),
+            "extend_prefix 注入的 volatile 层必须到达请求体（原实现永不发送）"
+        );
+    }
+
+    #[test]
+    fn test_extend_prefix_keeps_prefix_valid_json() {
+        let mut ctx = Context::new("system prompt");
+        ctx.extend_prefix(b"\nlayer3 text");
+        let body = ctx.build_request_body();
+        let json_str = String::from_utf8_lossy(&body);
+        // prefix 段必须是合法 JSON —— 早期实现直接往冻结 bytes 尾部拼裸文本
+        assert!(
+            json_str.starts_with('{') && json_str.contains("\"role\":\"system\""),
+            "prefix 必须是合法 system 消息 JSON: {json_str}"
+        );
+        serde_json::from_str::<serde_json::Value>(&json_str)
+            .unwrap_or_else(|e| panic!("prefix JSON 非法: {e} / {json_str}"));
+    }
+
+    #[test]
+    fn test_extend_prefix_empty_is_noop() {
+        let mut ctx = Context::new("system prompt");
+        let before = ctx.prefix_len();
+        ctx.extend_prefix(b"");
+        assert_eq!(ctx.prefix_len(), before);
+    }
+
+    #[test]
+    fn test_set_system_prompt_preserves_volatile_layer() {
+        let mut ctx = Context::new("original");
+        ctx.extend_prefix(b"\nvolatile-keep-me");
+        ctx.set_system_prompt("switched");
+        let msgs = ctx.get_messages();
+        assert!(msgs[0].content.contains("switched"));
+        assert!(
+            msgs[0].content.contains("volatile-keep-me"),
+            "模式切换时 volatile 层不应丢失"
+        );
+    }
+
+    #[test]
+    fn test_all_messages_has_no_leading_duplicate_system() {
+        let mut ctx = Context::new("sys");
+        ctx.push_to_log(Message::new(Role::User, "q1"));
+        let msgs = ctx.all_messages();
+        assert_eq!(msgs.len(), 2, "应为 1 条 system + 1 条用户消息");
+        assert_eq!(msgs[0].role, Role::System);
+        assert_eq!(msgs[1].role, Role::User);
     }
 }
