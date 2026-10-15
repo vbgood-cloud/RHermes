@@ -1,7 +1,25 @@
 # CHANGELOG
 
-> ⚠️ **发布状态（2026-10-09 核对）**：已发布的最新版为 **v0.7.27**（tag `v0.7.27` → `521ba66`，2026-10-01）。
-> 下列 **v0.7.28 – v0.7.40 全部为「本地未发布」** —— 提交已在本地 `master` 上，但**未推送远端、未打 tag**。
+> ⚠️ **发布状态（2026-10-15 核对）**：已发布的最新版为 **v0.7.27**（tag `v0.7.27` → `521ba66`，2026-10-01）。
+> 下列 **v0.7.28 – v0.7.41 全部为「本地未发布」** —— 提交已在本地 `master` 上，但**未推送远端、未打 tag**。
+
+## v0.7.41 — 2026-10-15
+
+### 修复
+- **上下文自动压缩从未触发**（`core/context.rs`）：`approx_tokens` 缓存字段的唯一写入者 `build_request_body` 不在生产路径上被调用，导致 `needs_compress` 恒为 false、80% 阈值压缩逻辑整体为死代码。改为实时 `estimated_tokens()`，压缩链路恢复可达
+- **`extend_prefix` 产出非法 JSON**：早期实现直接往已冻结的 prefix bytes 尾部拼接裸文本。改为并入 layer3（volatile）后重新 `freeze()`，保证 `immutable_prefix` 始终是合法的 system 消息 JSON
+- **volatile 层从不进请求体**：`all_messages()` 改用 `prefix_mgr.full_system_prompt()`（layer1+layer2+layer3）注入 system 消息，替代只含 layer1 的 `system_prompt`
+- **工具路径逃逸**（`tools/builtin.rs`）：旧实现只做字符串 `starts_with` 检查、却用未规范化的原始路径实际读盘。新增 `resolve_within_workspace` / `resolve_within_roots` 双重校验（lexical normalize 消解 `..` + 已存在祖先 canonicalize，防 junction / 8.3 短名 / 符号链接逃逸）；读类工具放行 data_root，写类工具保持原边界不放行。liteparse 与 office 三个工具（excel/word/pptx）同步接线
+
+### 加固
+- **测试全局状态隔离**：`GLOBAL_WORKSPACE`（`OnceLock`）被 dispatcher / builtin / office 三个测试模块以不同语义初始化，导致「单独跑全过、混在全量跑必挂」的顺序依赖失败（office 两个 roundtrip 与 dispatcher 四个用例全量跑必挂）。三个模块统一为「以全局量当前值为临时目录基址 + 显式初始化」，`root_for_test()` 确保返回的根目录真实存在；437 项单测在 1 / 4 / 默认线程数下均稳定全绿
+- **企微长连接**（`channel/wecom/stream.rs`）：`req_id` 随机源从 `subsec_nanos()%36` 改 `rand::random()`；subscribe ack 判定改为 `req_id` 精确匹配或 cmd 匹配；`heartbeat.reset()` 消除首次 tick 与 subscribe 的竞争；`force_close()` 主动 abort 后台任务，释放「机器人唯一长连接槽位」；**修复真机 payload 字段名臆测**——单聊实际只有 `chattype`+`from.userid`，旧代码猜测的 `chatid`/`sender` 导致消息 100% 丢弃；handler 注册提前到 `connect()` 之前修竞态。附约 400 行回归测试（含 3 个 mock ws 网关）
+
+### 工程
+- `.gitignore` 补充 `test-output.txt`、`Microsoft/`（PowerShell 缓存）、`.acl-reports/`（ACL 诊断报告）
+
+### 文档
+- 新增 [`docs/decisions/D20-edu-transport-split.md`](decisions/D20-edu-transport-split.md)：edu 传输层可插拔可行性验证 —— iroh 三件套引入 184 个 crate（占依赖图 21%），但**生产代码硬耦合仅 2 处**（`model.rs` 的 `SectionKey.teacher` 字段与构造器），用 Cargo feature 门控即可摘除，无需 IPC
 
 ## v0.7.40 — 2026-10-04
 
