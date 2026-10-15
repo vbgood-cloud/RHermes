@@ -73,4 +73,21 @@ impl Channel for WeComChannel {
     fn name(&self) -> &'static str {
         "wecom"
     }
+
+    /// 转发内部长连接状态
+    ///
+    /// 不转发的话，ChannelManager 拿到的是 trait 默认实现（全 false / detail=None），
+    /// gateway 的「等待通道就绪」会空等满 30 秒，状态栏恒显 `⏳ wecom`。
+    fn status(&self) -> crate::channel::ChannelStatus {
+        match self {
+            WeComChannel::Stream(s) => s.link_status(),
+            WeComChannel::Disabled => crate::channel::ChannelStatus {
+                name: "wecom".into(),
+                connected: false,
+                detail: Some("未配置 BotID / WECOM_BOT_SECRET，通道已禁用".into()),
+                msg_count: 0,
+                last_error: Some("凭证缺失".into()),
+            },
+        }
+    }
 }

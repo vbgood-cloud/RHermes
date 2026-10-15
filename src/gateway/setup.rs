@@ -120,17 +120,26 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         println!("  ⚠ 后台必须选择「使用长连接」，不要配置回调地址（两者互斥）");
         println!();
 
-        let bot_id: String = Input::with_theme(&ColorfulTheme::default())
+        let mut bot_id: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("机器人 BotID")
             .default(String::new())
             .interact_text().map_err(|e| e.to_string())?;
 
         // Secret 用明文输入：粘贴时可核对完整性（853000 凭证错误多为复制不完整所致）
-        let secret: String = Input::with_theme(&ColorfulTheme::default())
+        let mut secret: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("机器人 Secret（明文显示以便核对；注意周边环境）")
             .default(String::new())
             .interact_text().map_err(|e| e.to_string())?;
-        let mut keep_config = !secret.trim().is_empty();
+
+        // 凭证去首尾空白：从后台复制常带入尾随换行/空格，原样写入 .env 并原样
+        // 发送 subscribe 会导致鉴权失败（症状为 errcode≠0，而非连接被 reset）
+        bot_id = bot_id.trim().to_string();
+        secret = secret.trim().to_string();
+        if secret.chars().any(char::is_whitespace) {
+            println!("   ⚠ Secret 含内部空白，请确认复制完整（Secret 本身不含空格）");
+        }
+
+        let mut keep_config = !secret.is_empty();
         if !keep_config {
             println!("   ⚠ Secret 为空，已跳过企业微信配置");
             println!();
