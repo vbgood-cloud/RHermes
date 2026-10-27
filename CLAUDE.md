@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ/Web）、多 Provider 熔断；带 GUI 客户端（gateway 内嵌 WS）。
+RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ/Web）、多 Provider 熔断。
 
 ## 构建与开发命令
 
@@ -45,7 +45,6 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 | `mcp/` | MCP 客户端（JSON-RPC stdio/SSE） |
 | `gateway/` | 守护进程模式 |
 | `scheduler/` | Cron 定时任务调度器 |
-| `bin/` | `rhermes_gui.rs` GUI 客户端 bin 入口 |
 
 ## 核心架构
 

@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "rhermes"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Reasonix 閻ㄥ嫮娓?Token 閼插矁鍊?+ Hermes 閻ㄥ嫯鍤滄潻娑樺婢堆嗗壋 + Rust 閻ㄥ嫰娴傚鈧柨鈧銊︾仸"
 authors = ["RHermes Contributors"]
@@ -14,10 +14,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "rhermes"
 path = "src/main.rs"
-
-[[bin]]
-name = "rhermes-gui"
-path = "src/bin/rhermes_gui.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -62,7 +58,7 @@ ratatui = "0.29"
 crossterm = "0.28"
 qrcodegen = "1.8.0"
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8" }
 tower-http = { version = "0.6", features = ["cors"] }
 # 閳光偓閳光偓 閸樿鑵戣箛鍐ㄥ閺佹瑥顒熼柅姘繆閿涘湧2P 閺佹瑥顒熼悵顓ㄧ礆閳光偓閳光偓
 liteparse = { version = "2.6", default-features = false }

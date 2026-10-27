@@ -1,7 +1,12 @@
-# CHANGELOG
+﻿# CHANGELOG
 
 > ⚠️ **发布状态（2026-10-15 核对）**：已发布的最新版为 **v0.7.27**（tag `v0.7.27` → `521ba66`，2026-10-01）。
 > 下列 **v0.7.28 – v0.7.41 全部为「本地未发布」** —— 提交已在本地 `master` 上，但**未推送远端、未打 tag**。
+
+## v0.8.1 — 2026-10-27
+
+### 移除
+- **GUI 通道整体移除**（v0.7.41 引入的方案 A 图形客户端）：删除 src/channel/gui/（mod/page/sink）、src/bin/rhermes_gui.rs 与 [[bin]] rhermes-gui；un_gui_app() 入口、gateway 的 gui 通道注册/状态展示/启停命令、GuiConfig/[channels.gui] 配置段、GUI_TOKEN 读取、router 的 GuiSink 分支全部移除；axum 裁剪 ws feature。smoke-gui/ 冒烟目录随 GUI 一并废弃。
 
 ## v0.8.0 — 2026-10-27
 

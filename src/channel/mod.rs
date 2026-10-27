@@ -1,4 +1,4 @@
-//! Channel 抽象层 — 消息收发接口
+﻿//! Channel 抽象层 — 消息收发接口
 //!
 //! 定义统一的 Channel trait，支持多种消息来源：
 //! - TUI (ratatui 终端界面)
@@ -12,7 +12,6 @@ mod types;
 pub use manager::ChannelManager;
 pub use types::InboundMessage;
 
-pub mod gui;
 pub mod qq;
 pub mod telegram;
 pub mod web;

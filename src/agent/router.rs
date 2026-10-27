@@ -1,4 +1,4 @@
-//! SessionRouter — 多会话路由
+﻿//! SessionRouter — 多会话路由
 //!
 //! 管理多个 AgentSession，按 `channel:chat_id` 分配会话。
 //! 每个外部消息来源自动获得或复用对应的会话实例。
@@ -1005,7 +1005,6 @@ impl SessionRouter {
     /// 按来源通道选择事件 sink（会话创建时调用一次，随会话终身使用）
     ///
     /// - `tui`：TuiSink（事件进终端渲染循环；event_tx 未就绪时回退 ChannelSink）
-    /// - `gui`：GuiSink（事件经 GuiHub 推送到 rhermes-gui 客户端）
     /// - `telegram`：TelegramSink（MarkdownV2 格式）
     /// - 其余：ChannelSink（文本缓冲后整条发送）
     fn make_sink(&self, channel: &str, chat_id: &str) -> Arc<dyn EventSink> {
@@ -1018,7 +1017,6 @@ impl SessionRouter {
                     chat_id.to_string(),
                 )),
             },
-            "gui" => Arc::new(crate::channel::gui::GuiSink::new(chat_id)),
             "telegram" => Arc::new(TelegramSink::new(
                 self.channel_mgr.clone(),
                 chat_id.to_string(),

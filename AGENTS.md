@@ -1,8 +1,8 @@
-# RHermes — 终端 AI 编程 Agent（Rust）
+﻿# RHermes — 终端 AI 编程 Agent（Rust）
 
 DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行工具调度、长期记忆与自主技能进化。
 
-- **入口**: `src/lib.rs` 提供两个应用入口 `run_default_app()`（通用 TUI）/ `run_gui_app()`（GUI 客户端），对应 `src/main.rs` 与 `src/bin/rhermes_gui.rs`
+- **入口**: `src/lib.rs` 提供 `run_default_app()`（通用 TUI），对应 `src/main.rs`
 - **部署**: 可移动模式 (`home/` 目录旁)，绿色部署
 - **配置**: `config.toml`(非敏感) + `.env`(API Key)
 
@@ -29,9 +29,8 @@ DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行�
 
 ```
 src/
-├── lib.rs            库入口：CLI 定义 (clap) + 两个应用入口
+├── lib.rs            库入口：CLI 定义 (clap) + 应用入口
 ├── main.rs           通用 bin（转发 run_default_app）
-├── bin/              rhermes_gui.rs（GUI 客户端）
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    三段式 Context (prefix/log/scratch)
@@ -58,7 +57,7 @@ src/
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
 │   └── liteparse.rs  文档解析 / 截图 / 复杂度检查
 ├── knowledge/        知识库学习系统 (SQLite store / 图谱 svg / bento 面板 / SM-2 间隔复习)
-├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ / Web / GUI
+├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ / Web
 ├── mcp/              MCP 客户端 (JSON-RPC stdio/SSE)
 ├── plugin/           WASM 插件宿主 (extism) + skill.md 适配器；插件文件放仓库根 plugins/
 ├── scheduler/        Cron 定时任务调度器
@@ -96,12 +95,10 @@ src/
 | 产物 | 部署目录 | 入口 |
 |------|----------|------|
 | `target/release/rhermes.exe` | `e:\ai\new\` | 通用模式 |
-| `target/release/rhermes-gui.exe` | `smoke-gui\` | GUI 客户端 |
 
 ```bash
 cd /e/lab/RHermes && cargo build --release
 cp target/release/rhermes.exe /e/ai/new/
-cp target/release/rhermes-gui.exe smoke-gui/
 ```
 
 - 文件被占用时先 `taskkill //F //IM <进程名>.exe`（Windows 下 taskkill 用双斜杠语法）再拷贝

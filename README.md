@@ -1,4 +1,4 @@
-# RHermes
+﻿# RHermes
 
 > **RHermes** = **R**easonix + **Hermes**，也是 Rust 版 Hermes。
 
@@ -180,7 +180,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 测试 | 静态计数 399 个单测（`src/`）+ 6 个集成测试；v0.7.27 实测为 414+6=420，**删除 `cost.rs` 后尚未重测** |
 | 顶层模块 | 15 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram（QQ 未收尾、Web 半成品） |
-| 可执行程序 | rhermes / rhermes-gui |
+| 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 

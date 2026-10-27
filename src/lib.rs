@@ -1,10 +1,9 @@
-//! RHermes — Reasonix 的省 Token 肌肉 + Hermes 的自进化大脑 + Rust 的零开销骨架
+﻿//! RHermes — Reasonix 的省 Token 肌肉 + Hermes 的自进化大脑 + Rust 的零开销骨架
 //!
 //! 终端 AI 编程 Agent，融合极致 Token 缓存优化与自进化学习闭环。
 //!
 //! 这是库入口，提供两个应用入口：
 //! - `run_default_app()` — 通用模式（TUI / Gateway / 工具链）
-//! - `run_gui_app()` — GUI 图形客户端
 
 pub mod agent;
 pub mod api;
@@ -204,12 +203,12 @@ enum GatewayChannelCommand {
     List,
     /// 启用指定通道
     Enable {
-        /// 通道名称（wechat / wecom / gui）
+        /// 通道名称（wechat / wecom）
         name: String,
     },
     /// 禁用指定通道
     Disable {
-        /// 通道名称（wechat / wecom / gui）
+        /// 通道名称（wechat / wecom）
         name: String,
     },
 }

@@ -1,4 +1,4 @@
-//! RHermes Gateway 守护进程
+﻿//! RHermes Gateway 守护进程
 //!
 //! 无 TUI 的后台运行模式，通过 Channel 系统连接微信/企业微信等外部通道。
 //! 支持 start/stop/status/channel 子命令管理。
@@ -172,13 +172,6 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
                         tracing::error!("QQ 通道创建失败: {e}");
                     }
                 }
-            }
-            "gui" if config.channels.gui.enabled => {
-                // GUI 通道：初始化事件枢纽（GuiSink ↔ WS 桥接依赖）
-                crate::channel::gui::GuiHub::init();
-                let ch = Arc::new(crate::channel::gui::GuiChannel::new(&config));
-                channel_mgr.register(ch);
-                tracing::info!("GUI 通道已注册");
             }
             n => {
                 tracing::warn!("未知或未启用的通道: {}", n);
@@ -363,7 +356,7 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
         status_task.abort();
     } else {
         tracing::warn!("Gateway: Transport 未初始化，无法处理消息");
-        // 即使无 LLM 也要消费 inbound 并回错，避免 gui/web 等通道消息静默丢失
+        // 即使无 LLM 也要消费 inbound 并回错，避免 web 等通道消息静默丢失
         while let Some(inbound) = inbound_rx.recv().await {
             tracing::warn!(
                 "[Gateway] 丢弃消息 [{}]: {}",
@@ -592,29 +585,6 @@ fn channel_list(config_path: &Path) -> Result<(), String> {
         println!("    bot_token: {}", token_display);
     }
     println!();
-    println!("  gui — GUI 图形客户端（rhermes-gui 经本机 WebSocket 连接）");
-    println!(
-        "    启用: {}",
-        if config.channels.gui.enabled {
-            "✅"
-        } else {
-            "⏹"
-        }
-    );
-    if config.channels.gui.enabled {
-        println!(
-            "    地址: ws://{}:{}",
-            config.channels.gui.host, config.channels.gui.port
-        );
-        println!(
-            "    令牌: {}",
-            if config.channels.gui.token.is_empty() {
-                "未启用"
-            } else {
-                "已启用"
-            }
-        );
-    }
     Ok(())
 }
 
@@ -627,10 +597,9 @@ fn channel_enable_disable(config_path: &Path, name: &str, enable: bool) -> Resul
         "wecom" => config.channels.wecom.enabled = enable,
         "telegram" => config.channels.telegram.enabled = enable,
         "qq" => config.channels.qq.enabled = enable,
-        "gui" => config.channels.gui.enabled = enable,
         _ => {
             return Err(format!(
-                "不支持的通道: {name}，可用: wechat, wecom, telegram, qq, gui"
+                "不支持的通道: {name}，可用: wechat, wecom, telegram, qq"
             ));
         }
     }

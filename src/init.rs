@@ -1,4 +1,4 @@
-//! RHermes init 命令 —— 交互式初始化向导
+﻿//! RHermes init 命令 —— 交互式初始化向导
 //!
 //! 引导用户完成首次配置：API Key、模型选择、部署方式。
 
@@ -499,7 +499,6 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
             wecom: wecom_config,
             wechat: wechat_config,
             qq: existing_config.channels.qq.clone(),
-            gui: existing_config.channels.gui.clone(),
         },
         gateway: crate::core::GatewayConfig {
             enabled: true,

@@ -1,7 +1,7 @@
 ﻿# RHermes 架构总览
 
 > 多 Provider 终端 AI Agent · Rust 2024 edition · **110 个 `.rs` 文件 / 47,878 行** ·
-> **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习 · GUI 客户端
+> **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习
 >
 > 本文对应当前代码：**v0.7.40**（`Cargo.toml`；⚠️ **最新已发布版为 v0.7.27** —— v0.7.28–v0.7.40 尚未推送/tag）。文中所有数字均按源码实测，权威计数见 `codegraph.md`。
 
@@ -11,7 +11,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│  main.rs / lib.rs              clap CLI（rhermes / rhermes-gui）│
+│  main.rs / lib.rs              clap CLI（rhermes）│
 ├─────────────────────────────────────────────────────────────────────┤
 │  接入层                                                              │
 │   tui/          ratatui 终端 UI（主入口）                             │
@@ -37,7 +37,7 @@
 ├─────────────────────────────────────────────────────────────────────┤
 │  工具系统            tools/ 33 内置 + MCP + Wasm/SKILL 插件           │
 ├─────────────────────────────────────────────────────────────────────┤
-│  领域模块             knowledge/（知识库学习） channel/gui（GUI WS 通道）    │
+│  领域模块             knowledge/（知识库学习） channel/web（Web 通道，半成品）    │
 ├─────────────────────────────────────────────────────────────────────┤
 │  基础设施             core/（config·context·path·http·prefix_cache·archive）│
 │                      judge/（判断层）debug.rs（调试） init.rs（向导） │
@@ -64,7 +64,7 @@
 | `plugin/` | 4 | 733 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
 | `judge/` | 3 | 705 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
 | `scheduler/` | 1 | 219 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
-| `bin/` | 1 | 300+ | `rhermes-gui` GUI 客户端入口 | — |
+| `bin/` | 0 | — | （v0.8.1 起 GUI 已移除，无独立 bin） | — |
 | **合计** | **110** | **47,878** | | |
 
 > 📂 **模块级文档**见 `docs/modules/`：`scheduler.md` · `plugin.md` · `mcp.md` · `provider.md` · `judge.md` · `gateway.md` · `channel.md`。
@@ -452,7 +452,6 @@ rhermes                       # TUI
   gateway setup|start|stop|status + channel list|enable|disable
   mcp setup|remove|list|import
 
-rhermes-gui                   # GUI 客户端（连 gateway 内嵌 WS）
 
 ---
 
@@ -480,4 +479,4 @@ rhermes-gui                   # GUI 客户端（连 gateway 内嵌 WS）
 
 **RHermes 是一个以"省 Token"为第一性原理的多渠道终端 AI Agent**：三段式 Context 最大化前缀缓存命中，
 工具并行调度 + Tool-Call 修复管线保证鲁棒性，自进化技能与三层记忆让它越用越强，
-Jev 判断层给高频决策降本，知识库学习与 GUI 通道把能力延伸到教学与远程控制场景。
+Jev 判断层给高频决策降本，知识库学习把能力延伸到个人成长场景。
