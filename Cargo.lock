@@ -5933,7 +5933,7 @@ dependencies = [
 
 [[package]]
 name = "rhermes"
-version = "0.7.40"
+version = "0.7.41"
 dependencies = [
  "anyhow",
  "argon2",

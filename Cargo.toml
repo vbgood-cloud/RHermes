@@ -23,6 +23,10 @@ path = "src/bin/rhermes_stu.rs"
 name = "rhermes-teacher"
 path = "src/bin/rhermes_teacher.rs"
 
+[[bin]]
+name = "rhermes-gui"
+path = "src/bin/rhermes_gui.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

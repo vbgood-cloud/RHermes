@@ -47,3 +47,12 @@ vendor_simple.zip
 
 # Windows ACL 诊断报告（本地工具产物）
 .acl-reports/
+
+# GUI 冒烟测试绿色部署目录（exe / 日志 / home 数据不入库，脚本留本地）
+smoke-gui/
+
+# GUI 构建检查目录（cargo target 副本）
+target-guicheck/
+
+# 二进制产物
+*.exe

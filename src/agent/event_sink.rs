@@ -84,10 +84,10 @@ impl ChannelSink {
     }
 
     /// 剥离思考流残留：session 层把 reasoning 用 format_thinking_block 注入正文流，
-    /// TUI 能特殊渲染，外部通道（微信/企微/QQ/web）必须剪掉，否则内部规划暴露给学生。
+    /// TUI 能特殊渲染，外部通道（微信/企微/QQ/web/GUI）必须剪掉，否则内部规划暴露给学生。
     /// 正则必须匹配 session.rs::format_thinking_block 的真实输出（🤔 **思考过程**），
     /// 回归样例见本文件 tests。
-    fn strip_thinking(text: &str) -> String {
+    pub(crate) fn strip_thinking(text: &str) -> String {
         static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
         let re = RE.get_or_init(|| {
             regex::Regex::new(r"(?s)🤔\s*\*\*思考过程.*?(?:\r?\n\r?\n|\z)").expect("静态正则必合法")

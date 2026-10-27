@@ -17,6 +17,7 @@ pub mod wecom;
 pub mod telegram;
 pub mod qq;
 pub mod web;
+pub mod gui;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

@@ -480,6 +480,7 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
             wecom: wecom_config,
             wechat: wechat_config,
             qq: existing_config.channels.qq.clone(),
+            gui: existing_config.channels.gui.clone(),
         },
         gateway: crate::core::GatewayConfig {
             enabled: true,

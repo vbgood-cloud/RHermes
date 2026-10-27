@@ -249,6 +249,9 @@ pub struct ChannelsConfig {
     /// QQ Bot 通道配置
     #[serde(default)]
     pub qq: QqConfig,
+    /// GUI 通道配置（本机 WebSocket，供 rhermes-gui 连接）
+    #[serde(default)]
+    pub gui: GuiConfig,
 }
 
 impl Default for ChannelsConfig {
@@ -258,6 +261,7 @@ impl Default for ChannelsConfig {
             wechat: WeChatConfig::default(),
             telegram: TelegramConfig::default(),
             qq: QqConfig::default(),
+            gui: GuiConfig::default(),
         }
     }
 }
@@ -415,6 +419,37 @@ impl Default for QqConfig {
             allowed_groups: Vec::new(),
             allow_private_chat: default_qq_allow_private(),
             sandbox: false,
+        }
+    }
+}
+
+/// GUI 通道配置（本机 WebSocket 网关，供 rhermes-gui 图形客户端连接）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuiConfig {
+    /// 是否启用
+    #[serde(default)]
+    pub enabled: bool,
+    /// 监听地址（默认仅本机；0.0.0.0 会暴露给局域网，不建议）
+    #[serde(default = "default_gui_host")]
+    pub host: String,
+    /// WebSocket 服务端口
+    #[serde(default = "default_gui_port")]
+    pub port: u16,
+    /// 访问令牌（从 .env 的 GUI_TOKEN 读取；为空 = 不校验）
+    #[serde(default, skip)]
+    pub token: String,
+}
+
+fn default_gui_host() -> String { "127.0.0.1".into() }
+fn default_gui_port() -> u16 { 8790 }
+
+impl Default for GuiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_gui_host(),
+            port: default_gui_port(),
+            token: String::new(),
         }
     }
 }
@@ -993,6 +1028,11 @@ impl Config {
                         cfg.channels.wecom.bot_secret = value.clone();
                         continue;
                     }
+                    // GUI_TOKEN → channels.gui.token（GUI 通道访问令牌）
+                    if key == "GUI_TOKEN" {
+                        cfg.channels.gui.token = value.clone();
+                        continue;
+                    }
                     // TELEGRAM_BOT_TOKEN → channels.telegram.bot_token
                     if key == "TELEGRAM_BOT_TOKEN" {
                         cfg.channels.telegram.bot_token = value.clone();
@@ -1282,6 +1322,14 @@ impl Config {
         s.push_str("# Bot Token 请在 .env 中设置 TELEGRAM_BOT_TOKEN\n");
         s.push_str("# allowed_chats = []\n");
         s.push_str(&format!("poll_timeout_secs = {}\n\n", d.channels.telegram.poll_timeout_secs));
+
+        // gui
+        s.push_str("# GUI 图形客户端通道（rhermes-gui 通过本机 WebSocket 连接）\n[channels.gui]\n");
+        s.push_str(&format!("enabled = {}\n", d.channels.gui.enabled));
+        s.push_str("# 监听地址（默认仅本机；改成 0.0.0.0 会暴露给局域网，不建议）\n");
+        s.push_str(&format!("host = {:?}\n", d.channels.gui.host));
+        s.push_str(&format!("port = {}\n", d.channels.gui.port));
+        s.push_str("# 访问令牌请在 .env 中设置 GUI_TOKEN=xxx（为空则不校验）\n\n");
 
         // ── 代理 ──
         s.push_str("# ── 网络代理 ──\n[proxy]\n");

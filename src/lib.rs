@@ -325,12 +325,12 @@ enum GatewayChannelCommand {
     List,
     /// 启用指定通道
     Enable {
-        /// 通道名称（wechat / wecom）
+        /// 通道名称（wechat / wecom / gui）
         name: String,
     },
     /// 禁用指定通道
     Disable {
-        /// 通道名称（wechat / wecom）
+        /// 通道名称（wechat / wecom / gui）
         name: String,
     },
 }

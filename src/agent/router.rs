@@ -435,28 +435,7 @@ impl SessionRouter {
 
         // 如果 session 不存在，创建一个新的
         if !self.sessions.contains_key(&key) {
-            let sink: Arc<dyn EventSink> = if inbound.channel == "tui" {
-                // TUI 通道：事件直接进终端渲染循环（流式/工具进度/成本统计全保留）
-                match self.tui_event_tx.clone() {
-                    Some(tx) => Arc::new(TuiSink::new(tx)),
-                    None => Arc::new(ChannelSink::new(
-                        self.channel_mgr.clone(),
-                        inbound.channel.clone(),
-                        inbound.chat_id.clone(),
-                    )),
-                }
-            } else if inbound.channel == "telegram" {
-                Arc::new(TelegramSink::new(
-                    self.channel_mgr.clone(),
-                    inbound.chat_id.clone(),
-                ))
-            } else {
-                Arc::new(ChannelSink::new(
-                    self.channel_mgr.clone(),
-                    inbound.channel.clone(),
-                    inbound.chat_id.clone(),
-                ))
-            };
+            let sink = self.make_sink(&inbound.channel, &inbound.chat_id);
 
             let mut session = AgentSession::new(
                 key.clone(),
@@ -843,27 +822,7 @@ impl SessionRouter {
 
         // 确保 session 存在（若首次消息就是 /learn，session 尚未创建，需要先建）
         if !self.sessions.contains_key(&key) {
-            let sink: Arc<dyn EventSink> = if inbound.channel == "tui" {
-                match self.tui_event_tx.clone() {
-                    Some(tx) => Arc::new(TuiSink::new(tx)),
-                    None => Arc::new(ChannelSink::new(
-                        self.channel_mgr.clone(),
-                        inbound.channel.clone(),
-                        inbound.chat_id.clone(),
-                    )),
-                }
-            } else if inbound.channel == "telegram" {
-                Arc::new(TelegramSink::new(
-                    self.channel_mgr.clone(),
-                    inbound.chat_id.clone(),
-                ))
-            } else {
-                Arc::new(ChannelSink::new(
-                    self.channel_mgr.clone(),
-                    inbound.channel.clone(),
-                    inbound.chat_id.clone(),
-                ))
-            };
+            let sink = self.make_sink(&inbound.channel, &inbound.chat_id);
             let session = AgentSession::new(
                 key.clone(),
                 self.system_prompt.clone(),
@@ -1612,6 +1571,35 @@ impl SessionRouter {
     async fn reply_to_channel(&self, channel: &str, chat_id: &str, text: &str) {
         if let Some(ch) = self.channel_mgr.get(channel) {
             let _ = ch.send_message(chat_id, text).await;
+        }
+    }
+
+    /// 按来源通道选择事件 sink（会话创建时调用一次，随会话终身使用）
+    ///
+    /// - `tui`：TuiSink（事件进终端渲染循环；event_tx 未就绪时回退 ChannelSink）
+    /// - `gui`：GuiSink（事件经 GuiHub 推送到 rhermes-gui 客户端）
+    /// - `telegram`：TelegramSink（MarkdownV2 格式）
+    /// - 其余：ChannelSink（文本缓冲后整条发送）
+    fn make_sink(&self, channel: &str, chat_id: &str) -> Arc<dyn EventSink> {
+        match channel {
+            "tui" => match self.tui_event_tx.clone() {
+                Some(tx) => Arc::new(TuiSink::new(tx)),
+                None => Arc::new(ChannelSink::new(
+                    self.channel_mgr.clone(),
+                    channel.to_string(),
+                    chat_id.to_string(),
+                )),
+            },
+            "gui" => Arc::new(crate::channel::gui::GuiSink::new(chat_id)),
+            "telegram" => Arc::new(TelegramSink::new(
+                self.channel_mgr.clone(),
+                chat_id.to_string(),
+            )),
+            _ => Arc::new(ChannelSink::new(
+                self.channel_mgr.clone(),
+                channel.to_string(),
+                chat_id.to_string(),
+            )),
         }
     }
 
