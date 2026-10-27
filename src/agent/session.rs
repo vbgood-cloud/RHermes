@@ -166,6 +166,9 @@ impl AgentSession {
         let mut round = 0u32;
         let mut tool_call_counter: u32 = 0;
         // 空响应兜底重试计数（模型只调工具未给文字/直接空响应时，nudge 后重试）
+        // fatal_api_error：API 层已报错（如 401 鉴权失败）时置位，此时空响应不可靠 nudge 挽回，
+        // 直接终止循环——错误原文已通过 on_error 回显给用户
+        let mut fatal_api_error = false;
         let mut empty_response_retries: u32 = 0;
         loop {
             round += 1;
@@ -362,6 +365,7 @@ impl AgentSession {
                     Ok(Some(crate::api::ApiEvent::Error(e))) => {
                         tracing::error!("流式 API 错误: {e}");
                         self.sink.on_error(&format!("API 错误: {e}")).await;
+                        fatal_api_error = true;
                         break;
                     }
                     Ok(None) => break,
@@ -612,9 +616,14 @@ impl AgentSession {
             }
 
             // 空响应兜底：模型只调工具（如判分）后未输出文字、或直接空响应时，
-            // 注入 nudge 重试（最多 2 次）；仍空则显式提示，避免用户侧"没反应"
+            // 注入 nudge 重试（最多 2 次）；仍空则显式提示，避免用户侧"没反应"。
+            // 例外：API 层已报致命错误（401/403 鉴权失败、连接拒绝等）时不再 nudge——
+            // 重试同样的请求只会重复失败，错误原文已在 on_error 里回显。
             if final_text.is_empty() {
-                if empty_response_retries < 2 {
+                if fatal_api_error {
+                    tracing::warn!("API 致命错误导致的空响应，跳过 nudge 直接结束");
+                    self.sink.on_done().await;
+                } else if empty_response_retries < 2 {
                     empty_response_retries += 1;
                     tracing::warn!("空响应（第 {empty_response_retries} 次），注入 nudge 重试");
                     self.context.push_to_log(Message::new(
