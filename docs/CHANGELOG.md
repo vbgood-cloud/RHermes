@@ -6,6 +6,11 @@
 > `657e0ef` v0.8.1 移除 GUI · `c43c968` v0.8.0 移除教育版 · `c4ec520` GUI 通道 · `5d32d2b` D20 文档 · `fe7711a` 企微长连接加固 · `a91cf40` 上下文压缩链与路径逃逸修复。
 > （更早的 v0.7.28 – v0.7.41 推送状态需另行核对；本表仅列本次 `git log origin/master..HEAD` 的直接结果。）
 
+## v0.8.2 — 2026-10-27
+
+### 移除
+- **Web 通道整体删除**：src/channel/web/（axum 内嵌聊天页 + /api/chat + /api/reply）为不可用半成品（send_message 空实现、eplies 缓存无写入方、全仓库无调用方、dmin_token 从不校验、含教育版遗留 course_suffix），且 gateway 无注册分支、配置无 [channels.web]。文档同步为 5 渠道（TUI/微信/企微/Telegram/QQ）。
+
 ## v0.8.1 — 2026-10-27
 
 ### 移除

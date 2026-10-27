@@ -1,4 +1,4 @@
-//! Agent 事件输出抽象
+﻿//! Agent 事件输出抽象
 //!
 //! 定义 EventSink trait，将 Agent Loop 的事件输出与具体消费端解耦。
 //! - TuiSink: 通过 mpsc channel 推送给 TUI 渲染
@@ -89,7 +89,7 @@ impl ChannelSink {
     }
 
     /// 剥离思考流残留：session 层把 reasoning 用 format_thinking_block 注入正文流，
-    /// TUI 能特殊渲染，外部通道（微信/企微/QQ/web/GUI）必须剪掉，否则内部规划暴露给学生。
+    /// TUI 能特殊渲染，外部通道（微信/企微/QQ）必须剪掉，否则内部规划暴露给学生。
     /// 正则必须匹配 session.rs::format_thinking_block 的真实输出（🤔 **思考过程**），
     /// 回归样例见本文件 tests。
     pub(crate) fn strip_thinking(text: &str) -> String {

@@ -15,7 +15,7 @@
 ├─────────────────────────────────────────────────────────────────────┤
 │  接入层                                                              │
 │   tui/          ratatui 终端 UI（主入口）                             │
-│   channel/      Channel trait + 6 渠道（微信/企微/TG/QQ/Web/TUI）      │
+│   channel/      Channel trait + 5 渠道（微信/企微/TG/QQ/TUI）      │
 │   gateway/      无 TUI 守护进程（多通道常驻 + 状态文件）                 │
 │   scheduler/    cron 定时任务（gateway 模式）                          │
 ├─────────────────────────────────────────────────────────────────────┤
@@ -37,7 +37,7 @@
 ├─────────────────────────────────────────────────────────────────────┤
 │  工具系统            tools/ 33 内置 + MCP + Wasm/SKILL 插件           │
 ├─────────────────────────────────────────────────────────────────────┤
-│  领域模块             knowledge/（知识库学习） channel/web（Web 通道，半成品）    │
+│  领域模块             knowledge/（知识库学习）    │
 ├─────────────────────────────────────────────────────────────────────┤
 │  基础设施             core/（config·context·path·http·prefix_cache·archive）│
 │                      judge/（判断层）debug.rs（调试） init.rs（向导） │
@@ -98,11 +98,9 @@ async fn send_typing(...)      // 默认空实现
 | 企业微信 | ✅ | 智能机器人 **WebSocket 长连接**（API 模式，免回调）：`aibot_subscribe` 认证 → `aibot_msg_callback` 收 → `aibot_send_msg` 发 | ping 30s；断线指数退避重连 1s→30s；凭证缺失走 `Disabled`（不静默降级）；⚠️ TLS 必须 `native-tls`（rustls 指纹被网关拒）；⚠️ 打字机流式通路已备但 **Sink 未接线** |
 | Telegram | ✅ | `getUpdates` 长轮询 + MarkdownV2 + `sendChatAction` typing | **仅 gateway 模式注册** |
 | QQ | ⚠️ | app_id/secret → WSS Gateway + op10/11/0 协议；群 + C2C | 见下「已知缺口」 |
-| Web | ❌ | axum 内嵌页 + `POST /api/chat` | 半成品，见下 |
 
 **QQ 已知缺口**：① `state_connected()` 恒 `false` → `status()` 永远报未连接；② setup 向导 / `channel list` / 配置模板均不含 QQ；③ 每次 Hello 都 spawn 无退出条件的心跳任务；④ 仅 gateway 模式。
 
-**Web 已知缺口**：① `send_message` 空实现；② `replies` 缓存只读不写；③ **无任何调用方**；④ 无 `WebConfig`；⑤ `admin_token` 从未校验。
 
 > **模式差异**：TUI 模式只注册 `tui` + `wechat` + `wecom`（`lib.rs:841-857`）；
 > `telegram` / `qq` 只在 gateway 模式可用。
@@ -465,8 +463,7 @@ rhermes                       # TUI
 | `DeepSeekClient` | `api/mod.rs:494` | ⚠️ 死代码，与 `provider::DeepSeekTransport` 重复 |
 | `OutboundMessage` | `channel/types.rs:38` | ⚠️ 定义后零引用 |
 | `ProviderEntry.weight` | `provider/pool.rs` | ⚠️ 从不被读取（无加权轮询） |
-| Web 通道 | `channel/web/` | ❌ 半成品，无调用方 |
-| QQ 通道状态 | `channel/qq/mod.rs:297` | ⚠️ `state_connected()` 恒 `false` |
+| ~~Web 通道~~ | — | ✅ **v0.8.2 已整体删除**（半成品、无调用方；如需浏览器端可基于 gateway 重建） |`n| QQ 通道状态 | `channel/qq/mod.rs:297` | ⚠️ `state_connected()` 恒 `false` |
 | MCP 工具热刷新 | `mcp/adapter.rs` | ⚠️ 只更新内部快照，Registry 条目需重启 |
 | MCP resources / sampling | `mcp/` | ⚠️ resources 已实现未包装为 Tool；sampling 无实现 |
 | `Curator` umbrella 合并 | `agent/curator.rs` | ⚠️ 仅 `UmbrellaAction` 枚举占位 |

@@ -1,4 +1,4 @@
-# 消息通道抽象层（`src/channel/`）
+﻿# 消息通道抽象层（`src/channel/`）
 
 > 11 个文件 · 3399 行。把「消息从哪来、往哪回」抽象为 `Channel` trait，由 `ChannelManager` 统一管理生命周期。
 > 代码：`channel/mod.rs`（trait + `ChannelStatus` + `ChannelState`）· `channel/manager.rs` · `channel/types.rs`
@@ -50,8 +50,7 @@ pub trait Channel: Send + Sync {
 | **企业微信** `wecom` | ✅ 文本可用 | 收发 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）：`aibot_subscribe`(BotID+Secret) → `aibot_msg_callback` 收 → `aibot_send_msg` 发；ping 30s；断线指数退避重连 1s→30s；凭证缺失走 `Disabled` 变体（**不静默降级**，且必须覆写 `status()` 否则 gateway 空等 30s）；⚠️ TLS 必须 `native-tls`（rustls 指纹被网关拒）；⚠️ 打字机通路 `reply_chat()` 已备但 **Sink 未接线**，6 分钟窗口 / `846608` 降级未实现。**旧 webhook + 轮询链路已删除（v0.7.34）** |
 | **Telegram** `telegram` | ✅ 可用 | 收发 | Long Polling（`poll_timeout_secs`）；**唯一覆写 `send_formatted`（MarkdownV2 转义，解析失败回退纯文本）与 `send_typing` 的通道**；`allowed_chats` 白名单；token 从 `.env` 的 `TELEGRAM_BOT_TOKEN` |
 | **QQ** `qq` | ⚠️ **未收尾** | 收（私聊/群） | Bot API + `sandbox` 开关；`allowed_groups` / `allow_private_chat`（默认 true）。🔴 **`state_connected()` 硬编码返回 `false`** → `status()` 无法反映真实连接状态 |
-| **Web** `web` | ❌ 半成品 | — | `WebChannel` 存在于代码中，但 **全项目没有任何地方构造它**（`ChannelsConfig` 无 `web` 字段）；`send_message` 为**空实现**；`/api/reply` 无写入方。**当前不可用** |
-
+| ~~**Web** `web`~~ | ✅ v0.8.2 已删除 | — | 半成品无调用方，整体移除 |\n
 > 注册路径只有一处：`gateway/mod.rs` 按 `[gateway].channels` 遍历。TUI 模式不注册任何外部通道。
 
 ## 配置片段

@@ -116,7 +116,6 @@ rhermes config check            # 检查配置有没有写对
 | **企业微信** | ✅ 文本可用 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）；⚠️ 打字机流式未接线，当前为一问一答 |
 | **Telegram** | ✅ 稳定 | Long Polling + MarkdownV2 + typing；**仅 gateway 模式注册** |
 | **QQ** | ⚠️ 未收尾 | WSS+REST 收发已实现，但状态上报恒为"未连接"、不在 setup 向导与配置模板中，仅 gateway 模式可用 |
-| **Web** | ❌ 半成品 | `send_message` 为空实现、回复缓存无写入方、无任何调用点；**暂不可用** |
 
 > TUI 模式与 gateway 模式注册的通道集合不同：TUI 只挂 TUI + 微信 + 企微；Telegram / QQ 需走 gateway。
 
@@ -179,7 +178,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 内置工具 | 33 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
 | 测试 | 静态计数 399 个单测（`src/`）+ 6 个集成测试；v0.7.27 实测为 414+6=420，**删除 `cost.rs` 后尚未重测** |
 | 顶层模块 | 15 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
-| 支持渠道 | TUI / 微信 / 企业微信 / Telegram（QQ 未收尾、Web 半成品） |
+| 支持渠道 | TUI / 微信 / 企业微信 / Telegram（QQ 未收尾） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |

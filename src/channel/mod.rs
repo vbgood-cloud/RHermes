@@ -14,7 +14,6 @@ pub use types::InboundMessage;
 
 pub mod qq;
 pub mod telegram;
-pub mod web;
 pub mod wechat;
 pub mod wecom;
 

@@ -1,4 +1,4 @@
-# 文档-代码一致性审计报告
+﻿# 文档-代码一致性审计报告
 
 > **审计对象**：RHermes `v0.7.27`（HEAD `521ba66`）
 > **范围**：`README.md` · `FEATURES.md` · `docs/**` 全部描述性文档 ↔ `src/**` 实际实现
@@ -80,7 +80,7 @@
 | **A5** | `channel/types.rs:38` | `OutboundMessage` 定义后零引用 | 死类型 | 删除 |
 | **A6** | `agent/repair.rs` | **Flatten 工序在生产路径从不调用**：`repair_with_api()` 只走 Scavenge + Truncation；`FlattenRepair::flatten` 仅出现在 `#[cfg(test)]` | `RepairAction::Flattened` / `RestoredNested` **永不产生**；文档声称的「三工序生效」需修正为「两工序」 | 接线 Flatten，或在文档中明确其为未启用工序（`guardrails.md` 已标注） |
 | **A7** | `agent/curator.rs:47` | `UmbrellaAction` 仅枚举定义，无构造/使用 | 死枚举 | 删除或实现 |
-| **A8** | `channel/web/` | `WebChannel` **全项目无任何构造点**；`send_message()` 是空实现；`/api/reply` 无写入方 | Web 对话通道**不可用**（`edu-guide.md` 旧版误称可用，已修正） | 补完并注册，或删除以缩小体积 |
+| **A8** | `channel/web/` | `WebChannel` **全项目无任何构造点**；`send_message()` 是空实现；`/api/reply` 无写入方 | Web 对话通道**不可用**（`edu-guide.md` 旧版误称可用，已修正） | ✅ v0.8.2 已整体删除 |
 | **A9** | `src/edu/p2p.rs`（**761 行**） | ⚠️ **本行原判定有误，2026-10-09 更正**：并非零引用——`edu/net/mod.rs:255` 调用 `super::p2p::encode_course_code`，`:279`（测试）引用 `p2p::EDU_ALPN` | 误判原因：首轮只 grep 了 `edu::p2p`，漏了 `super::p2p::` 这种相对路径写法 | 模块**不能删**；但 761 行中实为**大量未使用**（仅 1 个函数 + 1 个常量对外），建议收敛为只保留 `encode_course_code` + `EDU_ALPN` |
 
 > **复核（2026-10-09）**：A1（`reasoning_content` 空块，`transport.rs:223-226`）、A2（`weight` 仍只写不读）、A4、A5、A6（`cargo check` 仍报 `Flattened`/`RestoredNested`/`StormSuppressed` 变体永不构造）、A7、A8 结论**均仍成立**；A3 已解决；**A9 已更正**。

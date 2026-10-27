@@ -57,7 +57,7 @@ src/
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
 │   └── liteparse.rs  文档解析 / 截图 / 复杂度检查
 ├── knowledge/        知识库学习系统 (SQLite store / 图谱 svg / bento 面板 / SM-2 间隔复习)
-├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ / Web
+├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ
 ├── mcp/              MCP 客户端 (JSON-RPC stdio/SSE)
 ├── plugin/           WASM 插件宿主 (extism) + skill.md 适配器；插件文件放仓库根 plugins/
 ├── scheduler/        Cron 定时任务调度器

@@ -24,7 +24,7 @@
 | 优化 | search_content 改用 ripgrep 库 | ✅ |
 | | 输入排队 | ✅ |
 | | 配置化 (Display/Debug/AgentConfig) | ✅ 现为 **19 个配置段** |
-| 平台化 | 多渠道接入（TUI/微信/企微/TG/QQ/Web） | ✅ 4 稳定 + QQ 未收尾 + Web 半成品 |
+| 平台化 | 多渠道接入（TUI/微信/企微/TG/QQ） | ✅ 4 稳定 + QQ 未收尾 |
 | | Gateway 守护进程 + cron 定时任务 | ✅ |
 | | MCP 客户端（stdio/SSE/Direct 三传输） | ✅ |
 | | 统一 Plugin 系统（Extism Wasm + SKILL.md） | ✅ |
