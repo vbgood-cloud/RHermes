@@ -6,8 +6,8 @@
 use std::io::Read;
 
 use async_trait::async_trait;
-use quick_xml::events::Event;
 use quick_xml::Reader;
+use quick_xml::events::Event;
 use serde_json::Value;
 
 use crate::tools::office::check_workspace;
@@ -30,7 +30,11 @@ impl Tool for ReadPptx {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("path", ParamType::String, "PowerPoint 文件路径(.pptx)"),
-            ParamDef::optional("max_slides", ParamType::Integer, "最多返回的幻灯片数（默认 100）"),
+            ParamDef::optional(
+                "max_slides",
+                ParamType::Integer,
+                "最多返回的幻灯片数（默认 100）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -44,8 +48,8 @@ impl Tool for ReadPptx {
 
         let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
             let file = std::fs::File::open(&abs).map_err(|e| format!("打开文件失败: {e}"))?;
-            let mut archive = zip::ZipArchive::new(file)
-                .map_err(|e| format!("解析 ZIP 失败: {e}"))?;
+            let mut archive =
+                zip::ZipArchive::new(file).map_err(|e| format!("解析 ZIP 失败: {e}"))?;
 
             // 收集所有 ppt/slides/slideN.xml 文件
             let mut slide_files: Vec<(usize, Vec<u8>)> = Vec::new();
@@ -89,9 +93,7 @@ impl Tool for ReadPptx {
             }
 
             if total > limited {
-                output.push_str(&format!(
-                    "\n（截断，共 {total} 页，显示前 {limited} 页）"
-                ));
+                output.push_str(&format!("\n（截断，共 {total} 页，显示前 {limited} 页）"));
             }
 
             Ok(output)

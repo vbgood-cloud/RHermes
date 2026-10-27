@@ -5,8 +5,8 @@
 //! 以及主动取消正在进行的请求。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -41,7 +41,9 @@ impl std::fmt::Display for McpError {
 }
 
 impl From<std::io::Error> for McpError {
-    fn from(e: std::io::Error) -> Self { Self::Io(e) }
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -66,7 +68,8 @@ impl McpTransport {
         env: &HashMap<String, String>,
     ) -> Result<Self, McpError> {
         let mut cmd = Command::new(command);
-        cmd.args(args).envs(env)
+        cmd.args(args)
+            .envs(env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -79,11 +82,17 @@ impl McpTransport {
         }
 
         let mut child = cmd.spawn()?;
-        let stdin = child.stdin.take()
+        let stdin = child
+            .stdin
+            .take()
             .ok_or_else(|| McpError::Transport("无法获取子进程 stdin".into()))?;
-        let stdout = child.stdout.take()
+        let stdout = child
+            .stdout
+            .take()
             .ok_or_else(|| McpError::Transport("无法获取子进程 stdout".into()))?;
-        let stderr = child.stderr.take()
+        let stderr = child
+            .stderr
+            .take()
             .ok_or_else(|| McpError::Transport("无法获取子进程 stderr".into()))?;
 
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, McpError>>>>> =
@@ -132,7 +141,8 @@ impl McpTransport {
                                         let mut p = pending_clone.lock().await;
                                         if let Some(tx) = p.remove(&id) {
                                             if let Some(error) = val.get("error") {
-                                                let _ = tx.send(Err(McpError::Server(error.clone())));
+                                                let _ =
+                                                    tx.send(Err(McpError::Server(error.clone())));
                                             } else {
                                                 let _ = tx.send(Ok(val));
                                             }
@@ -243,8 +253,8 @@ impl McpTransport {
     }
 
     async fn write_line(&self, msg: &Value) -> Result<(), McpError> {
-        let mut line = serde_json::to_string(msg)
-            .map_err(|e| McpError::Parse(format!("序列化失败: {e}")))?;
+        let mut line =
+            serde_json::to_string(msg).map_err(|e| McpError::Parse(format!("序列化失败: {e}")))?;
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
         stdin.write_all(line.as_bytes()).await?;

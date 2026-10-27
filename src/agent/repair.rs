@@ -7,7 +7,6 @@
 //! 3. **Truncation** — 检测并补全截断的 JSON
 //! 4. **Storm** — 抑制相同 (tool, args) 的重复调用
 
-
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -65,11 +64,7 @@ impl FlattenRepair {
         Value::Object(flat)
     }
 
-    fn flatten_recursive(
-        value: &Value,
-        prefix: &str,
-        result: &mut serde_json::Map<String, Value>,
-    ) {
+    fn flatten_recursive(value: &Value, prefix: &str, result: &mut serde_json::Map<String, Value>) {
         match value {
             Value::Object(map) => {
                 for (key, val) in map {
@@ -184,7 +179,9 @@ impl ScavengeRepair {
     /// 解析 Mistral [TOOL_CALLS] 格式
     fn scavenge_mistral(text: &str, found: &mut Vec<RepairedToolCall>) {
         let marker = "[TOOL_CALLS]";
-        let Some(marker_pos) = text.find(marker) else { return; };
+        let Some(marker_pos) = text.find(marker) else {
+            return;
+        };
         let rest = &text[marker_pos + marker.len()..];
 
         // 简化策略：逐字符扫描，提取 func_name + JSON 对
@@ -223,22 +220,32 @@ impl ScavengeRepair {
 
     /// 从 { 开始提取完整的 JSON 对象（匹配大括号）
     fn extract_json_object(text: &str) -> String {
-        if !text.starts_with('{') { return String::new(); }
+        if !text.starts_with('{') {
+            return String::new();
+        }
         let mut depth = 0i32;
         let mut in_string = false;
         let mut escaped = false;
         for (i, ch) in text.char_indices() {
             match ch {
-                '\\' if in_string => { escaped = !escaped; }
-                '"' if !escaped => { in_string = !in_string; }
-                '{' if !in_string => { depth += 1; }
+                '\\' if in_string => {
+                    escaped = !escaped;
+                }
+                '"' if !escaped => {
+                    in_string = !in_string;
+                }
+                '{' if !in_string => {
+                    depth += 1;
+                }
                 '}' if !in_string => {
                     depth -= 1;
                     if depth == 0 {
                         return text[..=i].to_string();
                     }
                 }
-                _ => { escaped = false; }
+                _ => {
+                    escaped = false;
+                }
             }
         }
         String::new()
@@ -435,8 +442,9 @@ impl StormSuppression {
         let mut suppressed = false;
 
         // 清理过期记录
-        self.history
-            .retain(|(_, _, time)| now.duration_since(*time) < Duration::from_secs(self.window_secs));
+        self.history.retain(|(_, _, time)| {
+            now.duration_since(*time) < Duration::from_secs(self.window_secs)
+        });
 
         let mut allowed = Vec::new();
 
@@ -534,7 +542,8 @@ impl RepairPipeline {
                         Err(_) => {
                             // 截断修复
                             let repaired = TruncationRepair::repair(args_str);
-                            serde_json::from_str(&repaired).unwrap_or(Value::Object(serde_json::Map::new()))
+                            serde_json::from_str(&repaired)
+                                .unwrap_or(Value::Object(serde_json::Map::new()))
                         }
                     }
                 };
@@ -775,7 +784,8 @@ mod tests {
     #[test]
     fn test_pipeline_scavenge_and_storm() {
         let mut pipeline = RepairPipeline::new(60, 1);
-        let text = r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
+        let text =
+            r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
 
         let result = pipeline.repair(text);
         assert_eq!(result.tool_calls.len(), 1);
@@ -785,7 +795,8 @@ mod tests {
     #[test]
     fn test_pipeline_deduplicates() {
         let mut pipeline = RepairPipeline::new(60, 1); // 允许 1 次重复，第 2 次开始抑制
-        let text = r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
+        let text =
+            r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
 
         let r1 = pipeline.repair(text);
         assert_eq!(r1.tool_calls.len(), 1);

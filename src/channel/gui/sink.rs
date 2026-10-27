@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 
-use crate::agent::{EventSink, ChannelSink};
+use crate::agent::{ChannelSink, EventSink};
 use crate::api::{ToolCallData, Usage};
 
 use super::{GuiEvent, GuiHub};
@@ -21,7 +21,9 @@ pub struct GuiSink {
 
 impl GuiSink {
     pub fn new(chat_id: impl Into<String>) -> Self {
-        Self { chat_id: chat_id.into() }
+        Self {
+            chat_id: chat_id.into(),
+        }
     }
 }
 
@@ -42,7 +44,11 @@ impl EventSink for GuiSink {
     async fn on_tool_result(&self, name: &str, _output: &str, duration_ms: u64, success: bool) {
         GuiHub::publish(
             &self.chat_id,
-            GuiEvent::ToolResult { name: name.to_string(), duration_ms, success },
+            GuiEvent::ToolResult {
+                name: name.to_string(),
+                duration_ms,
+                success,
+            },
         );
     }
 

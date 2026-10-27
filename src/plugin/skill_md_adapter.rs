@@ -26,17 +26,19 @@ impl SkillMdPlugin {
         // 解析 YAML frontmatter（--- name: ... ---）
         let (fm_name, fm_desc, fm_version) = parse_frontmatter(&content);
 
-        let file_stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("skill");
-        let name = name_override.or(fm_name).unwrap_or_else(|| file_stem.to_string());
+        let file_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("skill");
+        let name = name_override
+            .or(fm_name)
+            .unwrap_or_else(|| file_stem.to_string());
 
         Ok(Self {
             descriptor: PluginDescriptor {
                 name,
-                description: fm_desc.unwrap_or_else(|| format!("Markdown 技能: {}", path.display())),
-                source: PluginSource::SkillMd { path: path.display().to_string() },
+                description: fm_desc
+                    .unwrap_or_else(|| format!("Markdown 技能: {}", path.display())),
+                source: PluginSource::SkillMd {
+                    path: path.display().to_string(),
+                },
                 parallel_safe: true, // 纯读取，无副作用
                 version: fm_version,
             },
@@ -101,7 +103,9 @@ impl super::Plugin for SkillMdPlugin {
 
     async fn reload(&self) -> Result<(), PluginError> {
         // SkillMd 内容在构造时快照——重载需重建实例（由 PluginRouter::reload 驱动）
-        Err(PluginError::Config("SkillMd 热重载需通过 PluginRouter::reload 实现".into()))
+        Err(PluginError::Config(
+            "SkillMd 热重载需通过 PluginRouter::reload 实现".into(),
+        ))
     }
 }
 
@@ -132,7 +136,11 @@ mod tests {
     async fn test_skill_md_plugin_load_and_execute() {
         let dir = std::env::temp_dir();
         let p = dir.join("rhermes-test-skill.md");
-        std::fs::write(&p, "---\nname: demo-skill\ndescription: 演示\n---\n\n# 步骤\n1. xxx").unwrap();
+        std::fs::write(
+            &p,
+            "---\nname: demo-skill\ndescription: 演示\n---\n\n# 步骤\n1. xxx",
+        )
+        .unwrap();
 
         let plugin = SkillMdPlugin::from_file(&p, None).unwrap();
         let d = plugin.descriptor().await;

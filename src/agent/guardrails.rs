@@ -75,7 +75,10 @@ impl ResponseValidator {
             }
         }
 
-        ValidationResult { valid_calls, errors }
+        ValidationResult {
+            valid_calls,
+            errors,
+        }
     }
 }
 
@@ -94,20 +97,17 @@ impl NudgeBuilder {
         for err in errors {
             match err {
                 ValidationError::UnknownTool(name) => {
-                    let available: Vec<String> = registry.all_names().into_iter().take(20).collect();
+                    let available: Vec<String> =
+                        registry.all_names().into_iter().take(20).collect();
                     let avail_str = if available.len() < registry.all_names().len() {
                         format!("{}...", available.join(", "))
                     } else {
                         available.join(", ")
                     };
-                    lines.push(format!(
-                        "  ❌ 工具 '{name}' 不存在。可用工具: {avail_str}"
-                    ));
+                    lines.push(format!("  ❌ 工具 '{name}' 不存在。可用工具: {avail_str}"));
                 }
                 ValidationError::MissingRequiredParam { tool, param } => {
-                    lines.push(format!(
-                        "  ❌ 工具 '{tool}' 缺少必填参数 '{param}'"
-                    ));
+                    lines.push(format!("  ❌ 工具 '{tool}' 缺少必填参数 '{param}'"));
                 }
             }
         }
@@ -119,12 +119,10 @@ impl NudgeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{ToolRegistry, ReadFile, WriteFile};
+    use crate::tools::{ReadFile, ToolRegistry, WriteFile};
 
     fn setup_validator() -> (ResponseValidator, Arc<ToolRegistry>) {
-        let registry = Arc::new(ToolRegistry::new()
-            .register(ReadFile)
-            .register(WriteFile));
+        let registry = Arc::new(ToolRegistry::new().register(ReadFile).register(WriteFile));
         let validator = ResponseValidator::new(registry.clone());
         (validator, registry)
     }

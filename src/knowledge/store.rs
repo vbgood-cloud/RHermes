@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::{NaiveDateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// 导出文件格式标识
 pub const EXPORT_FORMAT: &str = "rhermes-kb";
@@ -107,7 +107,10 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if v < 1 {
         // 新增列（幂等：重复执行会被 SQLite 报错，但幂等语义通过 PRAGMA 守护）
-        let _ = conn.execute("ALTER TABLE nodes ADD COLUMN stability REAL DEFAULT 1.0", []);
+        let _ = conn.execute(
+            "ALTER TABLE nodes ADD COLUMN stability REAL DEFAULT 1.0",
+            [],
+        );
         let _ = conn.execute("ALTER TABLE nodes ADD COLUMN next_review_at TEXT", []);
         // 回填 stability：复习次数越多半衰期越长（power(2, rc-1)，钳制 [0.5, 180]）
         let _ = conn.execute(
@@ -156,7 +159,7 @@ pub struct NodeRow {
     pub name: String,
     pub summary: String,
     pub layer: i64,
-    pub mastery: i64,             // 历史掌握度（EMA，测验时更新，不衰减）
+    pub mastery: i64, // 历史掌握度（EMA，测验时更新，不衰减）
     pub review_count: i64,
     pub quiz_count: i64,
     /// 记忆半衰期（天），默认 1.0
@@ -191,8 +194,12 @@ pub struct GraphSnapshot {
 /// Δt ≤ 0 视为 1.0（刚复习或未来时间，防御性）。
 /// S ≤ 0 视为 0（异常值）。
 pub fn retention(stability: f64, days_since: f64) -> f64 {
-    if stability <= 0.0 { return 0.0; }
-    if days_since <= 0.0 { return 1.0; }
+    if stability <= 0.0 {
+        return 0.0;
+    }
+    if days_since <= 0.0 {
+        return 1.0;
+    }
     0.5_f64.powf(days_since / stability)
 }
 
@@ -207,14 +214,18 @@ pub fn days_since_now(last_review: Option<&str>) -> Option<i64> {
     let lr = parse_sqlite_dt(s)?;
     let now = Utc::now().naive_utc();
     let secs = (now - lr).num_seconds();
-    if secs <= 0 { return Some(0); }
+    if secs <= 0 {
+        return Some(0);
+    }
     Some((secs as f64 / 86400.0).floor() as i64)
 }
 
 /// 计算有效掌握度：未学返回 0；从未复习（last_review=None）或今天刚复习返回 mastery；
 /// 否则 `round(mastery * 2^(-Δt/S))` 钳制 [0, 100]。
 pub fn compute_effective(mastery: i64, stability: f64, last_review: Option<&str>) -> i64 {
-    if mastery <= 0 { return 0; }
+    if mastery <= 0 {
+        return 0;
+    }
     let days = match days_since_now(last_review) {
         Some(d) if d > 0 => d as f64,
         _ => return mastery,
@@ -226,10 +237,15 @@ pub fn compute_effective(mastery: i64, stability: f64, last_review: Option<&str>
 
 /// 测验得分 → 半衰期增长因子
 fn stability_factor(score: i64) -> f64 {
-    if score >= 90 { 2.5 }
-    else if score >= 70 { 2.0 }
-    else if score >= 50 { 1.5 }
-    else { 0.7 }
+    if score >= 90 {
+        2.5
+    } else if score >= 70 {
+        2.0
+    } else if score >= 50 {
+        1.5
+    } else {
+        0.7
+    }
 }
 
 /// 测验得分 → SM-2 质量分 q（0–5，100 分制按 20 分一档折算，四舍五入）
@@ -258,21 +274,34 @@ pub fn next_stability(current: f64, score: i64, easiness: f64) -> f64 {
 /// 创建知识库（重名报错）
 pub fn create_topic(conn: &Connection, name: &str, source: &str) -> rusqlite::Result<i64> {
     let existing: Option<i64> = conn
-        .query_row("SELECT id FROM topics WHERE name = ?1", params![name], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM topics WHERE name = ?1",
+            params![name],
+            |r| r.get(0),
+        )
         .optional()?;
     if let Some(id) = existing {
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
-            Some(format!("知识库 '{name}' 已存在 (id={id})，如需重建请先删除"),
-        )));
+            Some(format!(
+                "知识库 '{name}' 已存在 (id={id})，如需重建请先删除"
+            )),
+        ));
     }
-    conn.execute("INSERT INTO topics (name, source) VALUES (?1, ?2)", params![name, source])?;
+    conn.execute(
+        "INSERT INTO topics (name, source) VALUES (?1, ?2)",
+        params![name, source],
+    )?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn topic_id(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
-    conn.query_row("SELECT id FROM topics WHERE name = ?1", params![name], |r| r.get(0))
-        .optional()
+    conn.query_row(
+        "SELECT id FROM topics WHERE name = ?1",
+        params![name],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// 批量写入节点（返回成功数；重名跳过）
@@ -289,7 +318,11 @@ pub fn add_nodes(conn: &Connection, tid: i64, nodes: &[NodeIn]) -> rusqlite::Res
 }
 
 /// 批量写入边（引用的节点不存在则跳过，返回 (成功, 跳过)）
-pub fn add_edges(conn: &Connection, tid: i64, edges: &[EdgeIn]) -> rusqlite::Result<(usize, usize)> {
+pub fn add_edges(
+    conn: &Connection,
+    tid: i64,
+    edges: &[EdgeIn],
+) -> rusqlite::Result<(usize, usize)> {
     let names: std::collections::HashSet<String> = conn
         .prepare("SELECT name FROM nodes WHERE topic_id = ?1")?
         .query_map(params![tid], |r| r.get::<_, String>(0))?
@@ -317,7 +350,10 @@ pub fn recompute_layers(conn: &Connection, tid: i64) -> rusqlite::Result<()> {
     let layers = super::layout::compute_layers(&snapshot);
     for node in &snapshot.nodes {
         if let Some(l) = layers.get(&node.name) {
-            conn.execute("UPDATE nodes SET layer = ?1 WHERE id = ?2", params![l, node.id])?;
+            conn.execute(
+                "UPDATE nodes SET layer = ?1 WHERE id = ?2",
+                params![l, node.id],
+            )?;
         }
     }
     Ok(())
@@ -344,15 +380,25 @@ pub struct NextNode {
 /// → ② 未学（mastery=0，layer/id 升序）
 /// → ③ 薄弱巩固（60 ≤ effective < 80，effective 升序）
 /// → ④ None（全部 effective ≥80，学习完成；遗忘随时间让节点重新掉入①）
-pub fn next_node(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result<Option<NextNode>> {
+pub fn next_node(
+    conn: &Connection,
+    tid: i64,
+    review_floor: i64,
+) -> rusqlite::Result<Option<NextNode>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, summary, layer, mastery, review_count, quiz_count, stability, last_review, easiness
          FROM nodes WHERE topic_id = ?1",
     )?;
-    let nodes: Vec<NodeRow> = stmt.query_map(params![tid], row_to_node)?.filter_map(|r| r.ok()).collect();
+    let nodes: Vec<NodeRow> = stmt
+        .query_map(params![tid], row_to_node)?
+        .filter_map(|r| r.ok())
+        .collect();
 
     // ① 到期复习
-    let mut due: Vec<&NodeRow> = nodes.iter().filter(|n| n.mastery > 0 && n.effective_mastery < review_floor).collect();
+    let mut due: Vec<&NodeRow> = nodes
+        .iter()
+        .filter(|n| n.mastery > 0 && n.effective_mastery < review_floor)
+        .collect();
     if let Some(n) = pick_due(&mut due) {
         return Ok(Some(build_next(n, true, review_floor)));
     }
@@ -364,7 +410,12 @@ pub fn next_node(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Re
     }
 
     // ③ 薄弱巩固
-    let mut weak: Vec<&NodeRow> = nodes.iter().filter(|n| n.mastery > 0 && n.effective_mastery >= review_floor && n.effective_mastery < 80).collect();
+    let mut weak: Vec<&NodeRow> = nodes
+        .iter()
+        .filter(|n| {
+            n.mastery > 0 && n.effective_mastery >= review_floor && n.effective_mastery < 80
+        })
+        .collect();
     if let Some(n) = pick_due(&mut weak) {
         return Ok(Some(build_next(n, false, review_floor)));
     }
@@ -373,7 +424,12 @@ pub fn next_node(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Re
 }
 
 /// 按名称取节点（含到期状态与有效掌握度；用户点名学习/复习时使用）
-pub fn find_node(conn: &Connection, tid: i64, name: &str, review_floor: i64) -> rusqlite::Result<Option<NextNode>> {
+pub fn find_node(
+    conn: &Connection,
+    tid: i64,
+    name: &str,
+    review_floor: i64,
+) -> rusqlite::Result<Option<NextNode>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, summary, layer, mastery, review_count, quiz_count, stability, last_review, easiness
          FROM nodes WHERE topic_id = ?1 AND name = ?2",
@@ -382,8 +438,17 @@ pub fn find_node(conn: &Connection, tid: i64, name: &str, review_floor: i64) -> 
     Ok(n.map(|n| {
         let eff = n.effective_mastery;
         let is_review = n.mastery > 0 && eff < review_floor;
-        let days_since = if n.mastery > 0 { days_since_now(n.last_review.as_deref()) } else { None };
-        NextNode { node: n, is_review, days_since, effective_mastery: eff }
+        let days_since = if n.mastery > 0 {
+            days_since_now(n.last_review.as_deref())
+        } else {
+            None
+        };
+        NextNode {
+            node: n,
+            is_review,
+            days_since,
+            effective_mastery: eff,
+        }
     }))
 }
 
@@ -412,8 +477,17 @@ fn pick_new<'a>(v: &mut Vec<&'a NodeRow>) -> Option<&'a NodeRow> {
 }
 
 fn build_next(n: &NodeRow, is_review: bool, _review_floor: i64) -> NextNode {
-    let days_since = if n.mastery > 0 { days_since_now(n.last_review.as_deref()) } else { None };
-    NextNode { node: n.clone(), is_review, days_since, effective_mastery: n.effective_mastery }
+    let days_since = if n.mastery > 0 {
+        days_since_now(n.last_review.as_deref())
+    } else {
+        None
+    };
+    NextNode {
+        node: n.clone(),
+        is_review,
+        days_since,
+        effective_mastery: n.effective_mastery,
+    }
 }
 
 /// 记录一次学习（session 步数）
@@ -427,7 +501,10 @@ pub fn log_session(conn: &Connection, tid: i64, node_name: &str) -> rusqlite::Re
 
 /// 复位某知识库的学习进度：掌握度/复习/测验计数归零，清空测验史与会话记录。
 /// 保留知识结构（topics/nodes/edges）不变。返回 (节点数, 测验记录数, 会话数)。
-pub fn reset_topic_progress(conn: &Connection, tid: i64) -> rusqlite::Result<(usize, usize, usize)> {
+pub fn reset_topic_progress(
+    conn: &Connection,
+    tid: i64,
+) -> rusqlite::Result<(usize, usize, usize)> {
     let nodes: usize = conn.query_row(
         "SELECT COUNT(*) FROM nodes WHERE topic_id = ?1",
         params![tid],
@@ -484,7 +561,14 @@ pub fn record_quiz(
     let old: (i64, i64, f64, f64) = conn.query_row(
         "SELECT mastery, review_count, stability, easiness FROM nodes WHERE id = ?1",
         params![node_id],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?)),
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, f64>(3)?,
+            ))
+        },
     )?;
     let new_mastery = if old.1 == 0 {
         score
@@ -509,17 +593,29 @@ pub fn record_quiz(
 }
 
 pub fn node_mastery(conn: &Connection, node_id: i64) -> rusqlite::Result<i64> {
-    conn.query_row("SELECT mastery FROM nodes WHERE id = ?1", params![node_id], |r| r.get(0))
+    conn.query_row(
+        "SELECT mastery FROM nodes WHERE id = ?1",
+        params![node_id],
+        |r| r.get(0),
+    )
 }
 
 /// 从预留题库抽题（MVP 通常为空）
-pub fn draw_questions(conn: &Connection, node_id: i64, count: usize) -> rusqlite::Result<Vec<(String, String, String)>> {
+pub fn draw_questions(
+    conn: &Connection,
+    node_id: i64,
+    count: usize,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT question, options, answer FROM question_bank WHERE node_id = ?1 ORDER BY RANDOM() LIMIT ?2",
     )?;
     let rows = stmt
         .query_map(params![node_id, count as i64], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?
         .filter_map(|r| r.ok())
         .collect();
@@ -552,50 +648,71 @@ fn row_to_node(r: &rusqlite::Row<'_>) -> rusqlite::Result<NodeRow> {
 }
 
 pub fn snapshot(conn: &Connection, tid: i64) -> rusqlite::Result<GraphSnapshot> {
-    let topic: String = conn.query_row("SELECT name FROM topics WHERE id = ?1", params![tid], |r| r.get(0))?;
+    let topic: String =
+        conn.query_row("SELECT name FROM topics WHERE id = ?1", params![tid], |r| {
+            r.get(0)
+        })?;
     let mut stmt = conn.prepare(
         "SELECT id, name, summary, layer, mastery, review_count, quiz_count, stability, last_review, easiness
          FROM nodes WHERE topic_id = ?1 ORDER BY layer ASC, id ASC",
     )?;
-    let nodes: Vec<NodeRow> = stmt.query_map(params![tid], row_to_node)?.filter_map(|r| r.ok()).collect();
+    let nodes: Vec<NodeRow> = stmt
+        .query_map(params![tid], row_to_node)?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    let mut stmt = conn.prepare(
-        "SELECT from_node, to_node, relation FROM edges WHERE topic_id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT from_node, to_node, relation FROM edges WHERE topic_id = ?1")?;
     let edges: Vec<EdgeRow> = stmt
         .query_map(params![tid], |r| {
-            Ok(EdgeRow { from: r.get(0)?, to: r.get(1)?, relation: r.get(2)? })
+            Ok(EdgeRow {
+                from: r.get(0)?,
+                to: r.get(1)?,
+                relation: r.get(2)?,
+            })
         })?
         .filter_map(|r| r.ok())
         .collect();
 
-    Ok(GraphSnapshot { topic, nodes, edges })
+    Ok(GraphSnapshot {
+        topic,
+        nodes,
+        edges,
+    })
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct KbStats {
     pub topic: String,
     pub total_nodes: usize,
-    pub lit_nodes: usize,             // mastery > 0（曾学过的节点数，不衰减）
-    pub mastered_nodes: usize,        // effective >= 80（当前仍达标的节点数）
-    pub avg_mastery: i64,             // 当前有效掌握度均值（会随遗忘下降）
-    pub avg_retention: i64,           // 平均记忆保持率（0-100）
+    pub lit_nodes: usize,      // mastery > 0（曾学过的节点数，不衰减）
+    pub mastered_nodes: usize, // effective >= 80（当前仍达标的节点数）
+    pub avg_mastery: i64,      // 当前有效掌握度均值（会随遗忘下降）
+    pub avg_retention: i64,    // 平均记忆保持率（0-100）
     pub quiz_total: i64,
     pub quiz_avg: i64,
     pub learn_steps: i64,
     pub today_steps: i64,
-    pub weakest: Vec<(String, i64)>,  // 有效掌握度 <80 中最弱 3 个
+    pub weakest: Vec<(String, i64)>, // 有效掌握度 <80 中最弱 3 个
     pub quiz_today: i64,
-    pub due_reviews: usize,           // 到期该复习的节点数（effective < review_floor）
+    pub due_reviews: usize, // 到期该复习的节点数（effective < review_floor）
     pub due_review_names: Vec<(String, i64)>, // 到期复习清单前 5（名, effective）
 }
 
 pub fn stats(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result<KbStats> {
-    let topic: String = conn.query_row("SELECT name FROM topics WHERE id = ?1", params![tid], |r| r.get(0))?;
+    let topic: String =
+        conn.query_row("SELECT name FROM topics WHERE id = ?1", params![tid], |r| {
+            r.get(0)
+        })?;
     let (total, lit): (i64, i64) = conn.query_row(
         "SELECT COUNT(*), SUM(mastery > 0) FROM nodes WHERE topic_id = ?1",
         params![tid],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))),
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+            ))
+        },
     )?;
     let (quiz_total, quiz_avg): (i64, f64) = conn.query_row(
         "SELECT COUNT(*), IFNULL(AVG(q.score), 0) FROM quiz_log q
@@ -606,7 +723,13 @@ pub fn stats(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result
     let (steps, today_steps, quiz_today): (i64, i64, i64) = conn.query_row(
         "SELECT COUNT(*), SUM(date(created_at) = date('now')), 0 FROM sessions WHERE topic_id = ?1",
         params![tid],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, i64>(2)?)),
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                r.get::<_, i64>(2)?,
+            ))
+        },
     )?;
     let quiz_today: i64 = conn.query_row(
         "SELECT COUNT(*) FROM quiz_log q JOIN nodes n ON q.node_id = n.id
@@ -622,41 +745,64 @@ pub fn stats(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result
         "SELECT id, name, summary, layer, mastery, review_count, quiz_count, stability, last_review, easiness
          FROM nodes WHERE topic_id = ?1",
     )?;
-    let all_nodes: Vec<NodeRow> = stmt.query_map(params![tid], row_to_node)?.filter_map(|r| r.ok()).collect();
+    let all_nodes: Vec<NodeRow> = stmt
+        .query_map(params![tid], row_to_node)?
+        .filter_map(|r| r.ok())
+        .collect();
 
-    let mastered = all_nodes.iter().filter(|n| n.mastery > 0 && n.effective_mastery >= 80).count();
+    let mastered = all_nodes
+        .iter()
+        .filter(|n| n.mastery > 0 && n.effective_mastery >= 80)
+        .count();
     let avg_eff = if all_nodes.is_empty() {
         0.0
     } else {
-        all_nodes.iter().map(|n| n.effective_mastery as f64).sum::<f64>() / all_nodes.len() as f64
+        all_nodes
+            .iter()
+            .map(|n| n.effective_mastery as f64)
+            .sum::<f64>()
+            / all_nodes.len() as f64
     };
     let avg_retention_pct = if all_nodes.is_empty() {
         0
     } else {
-        let sum_r: f64 = all_nodes.iter().map(|n| {
-            if n.mastery == 0 {
-                0.0
-            } else {
-                let days = days_since_now(n.last_review.as_deref()).unwrap_or(0) as f64;
-                retention(n.stability, days)
-            }
-        }).sum();
+        let sum_r: f64 = all_nodes
+            .iter()
+            .map(|n| {
+                if n.mastery == 0 {
+                    0.0
+                } else {
+                    let days = days_since_now(n.last_review.as_deref()).unwrap_or(0) as f64;
+                    retention(n.stability, days)
+                }
+            })
+            .sum();
         ((sum_r / all_nodes.len() as f64) * 100.0).round() as i64
     };
 
     // 到期复习清单（effective 升序取前 5）
-    let mut due_nodes: Vec<&NodeRow> = all_nodes.iter()
-        .filter(|n| n.mastery > 0 && n.effective_mastery < review_floor).collect();
+    let mut due_nodes: Vec<&NodeRow> = all_nodes
+        .iter()
+        .filter(|n| n.mastery > 0 && n.effective_mastery < review_floor)
+        .collect();
     due_nodes.sort_by_key(|n| n.effective_mastery);
-    let due_review_names: Vec<(String, i64)> = due_nodes.iter().take(5)
-        .map(|n| (n.name.clone(), n.effective_mastery)).collect();
+    let due_review_names: Vec<(String, i64)> = due_nodes
+        .iter()
+        .take(5)
+        .map(|n| (n.name.clone(), n.effective_mastery))
+        .collect();
 
     // 薄弱（effective <80）按 effective 升序取前 3
-    let mut weak_nodes: Vec<&NodeRow> = all_nodes.iter()
-        .filter(|n| n.mastery > 0 && n.effective_mastery < 80).collect();
+    let mut weak_nodes: Vec<&NodeRow> = all_nodes
+        .iter()
+        .filter(|n| n.mastery > 0 && n.effective_mastery < 80)
+        .collect();
     weak_nodes.sort_by_key(|n| n.effective_mastery);
-    let weakest: Vec<(String, i64)> = weak_nodes.iter().take(3)
-        .map(|n| (n.name.clone(), n.effective_mastery)).collect();
+    let weakest: Vec<(String, i64)> = weak_nodes
+        .iter()
+        .take(3)
+        .map(|n| (n.name.clone(), n.effective_mastery))
+        .collect();
 
     Ok(KbStats {
         topic,
@@ -676,7 +822,9 @@ pub fn stats(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result
     })
 }
 
-pub fn list_topics(conn: &Connection) -> rusqlite::Result<Vec<(String, String, usize, usize, i64)>> {
+pub fn list_topics(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<(String, String, usize, usize, i64)>> {
     let mut stmt = conn.prepare(
         "SELECT t.name, t.source,
                 (SELECT COUNT(*) FROM nodes n WHERE n.topic_id = t.id),
@@ -686,7 +834,13 @@ pub fn list_topics(conn: &Connection) -> rusqlite::Result<Vec<(String, String, u
     )?;
     let rows = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, usize>(2)?, r.get::<_, usize>(3)?, r.get::<_, i64>(4)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, usize>(2)?,
+                r.get::<_, usize>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
         })?
         .filter_map(|r| r.ok())
         .collect();
@@ -694,15 +848,27 @@ pub fn list_topics(conn: &Connection) -> rusqlite::Result<Vec<(String, String, u
 }
 
 /// 指定节点的关联信息（前置/后续）
-pub fn node_context(conn: &Connection, tid: i64, name: &str) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+pub fn node_context(
+    conn: &Connection,
+    tid: i64,
+    name: &str,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
     let mut prereq = Vec::new();
-    let mut stmt = conn.prepare("SELECT from_node FROM edges WHERE topic_id = ?1 AND to_node = ?2")?;
-    for r in stmt.query_map(params![tid, name], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()) {
+    let mut stmt =
+        conn.prepare("SELECT from_node FROM edges WHERE topic_id = ?1 AND to_node = ?2")?;
+    for r in stmt
+        .query_map(params![tid, name], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok())
+    {
         prereq.push(r);
     }
     let mut next = Vec::new();
-    let mut stmt = conn.prepare("SELECT to_node FROM edges WHERE topic_id = ?1 AND from_node = ?2")?;
-    for r in stmt.query_map(params![tid, name], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()) {
+    let mut stmt =
+        conn.prepare("SELECT to_node FROM edges WHERE topic_id = ?1 AND from_node = ?2")?;
+    for r in stmt
+        .query_map(params![tid, name], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok())
+    {
         next.push(r);
     }
     Ok((prereq, next))
@@ -832,7 +998,11 @@ pub struct ImportReport {
 ///
 /// - `with_learning = true`：附带学习记录（掌握度状态 + 测验史 + 学习会话）
 /// - `with_learning = false`：纯库导出（只含节点/关系/层级），适合分享给他人从零学
-pub fn export_topic(conn: &Connection, tid: i64, with_learning: bool) -> rusqlite::Result<KbExport> {
+pub fn export_topic(
+    conn: &Connection,
+    tid: i64,
+    with_learning: bool,
+) -> rusqlite::Result<KbExport> {
     let (name, source): (String, String) = conn.query_row(
         "SELECT name, source FROM topics WHERE id = ?1",
         params![tid],
@@ -844,15 +1014,24 @@ pub fn export_topic(conn: &Connection, tid: i64, with_learning: bool) -> rusqlit
     )?;
     let nodes: Vec<NodeOut> = stmt
         .query_map(params![tid], |r| {
-            Ok(NodeOut { name: r.get(0)?, summary: r.get(1)?, layer: r.get(2)? })
+            Ok(NodeOut {
+                name: r.get(0)?,
+                summary: r.get(1)?,
+                layer: r.get(2)?,
+            })
         })?
         .filter_map(|r| r.ok())
         .collect();
 
-    let mut stmt = conn.prepare("SELECT from_node, to_node, relation FROM edges WHERE topic_id = ?1")?;
+    let mut stmt =
+        conn.prepare("SELECT from_node, to_node, relation FROM edges WHERE topic_id = ?1")?;
     let edges: Vec<EdgeOut> = stmt
         .query_map(params![tid], |r| {
-            Ok(EdgeOut { from: r.get(0)?, to: r.get(1)?, relation: r.get(2)? })
+            Ok(EdgeOut {
+                from: r.get(0)?,
+                to: r.get(1)?,
+                relation: r.get(2)?,
+            })
         })?
         .filter_map(|r| r.ok())
         .collect();
@@ -901,12 +1080,19 @@ pub fn export_topic(conn: &Connection, tid: i64, with_learning: bool) -> rusqlit
         )?;
         let sessions: Vec<SessionOut> = stmt
             .query_map(params![tid], |r| {
-                Ok(SessionOut { node: r.get(0)?, created_at: r.get(1)? })
+                Ok(SessionOut {
+                    node: r.get(0)?,
+                    created_at: r.get(1)?,
+                })
             })?
             .filter_map(|r| r.ok())
             .collect();
 
-        Some(LearningOut { nodes: lnodes, quiz_log, sessions })
+        Some(LearningOut {
+            nodes: lnodes,
+            quiz_log,
+            sessions,
+        })
     } else {
         None
     };
@@ -960,7 +1146,9 @@ pub fn import_topic(
     }
 
     // 2. 事务写入
-    let tx = conn.unchecked_transaction().map_err(|e| format!("开启事务失败: {e}"))?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启事务失败: {e}"))?;
     tx.execute(
         "INSERT INTO topics (name, source) VALUES (?1, ?2)",
         params![name, data.topic.source],
@@ -1003,7 +1191,11 @@ pub fn import_topic(
         .graph
         .edges
         .iter()
-        .map(|e| EdgeIn { from: e.from.clone(), to: e.to.clone(), relation: e.relation.clone() })
+        .map(|e| EdgeIn {
+            from: e.from.clone(),
+            to: e.to.clone(),
+            relation: e.relation.clone(),
+        })
         .collect();
     let (ok, skip) = add_edges(&tx, tid, &edges_in).map_err(|e| format!("写入关系失败: {e}"))?;
     report.edges_ok = ok;
@@ -1060,11 +1252,31 @@ mod tests {
 
     fn sample(conn: &Connection) -> i64 {
         let tid = create_topic(conn, "t1", "topic").unwrap();
-        add_nodes(conn, tid, &[
-            NodeIn { name: "基础".into(), summary: "b".into() },
-            NodeIn { name: "进阶".into(), summary: "a".into() },
-        ]).unwrap();
-        add_edges(conn, tid, &[EdgeIn { from: "基础".into(), to: "进阶".into(), relation: "依赖".into() }]).unwrap();
+        add_nodes(
+            conn,
+            tid,
+            &[
+                NodeIn {
+                    name: "基础".into(),
+                    summary: "b".into(),
+                },
+                NodeIn {
+                    name: "进阶".into(),
+                    summary: "a".into(),
+                },
+            ],
+        )
+        .unwrap();
+        add_edges(
+            conn,
+            tid,
+            &[EdgeIn {
+                from: "基础".into(),
+                to: "进阶".into(),
+                relation: "依赖".into(),
+            }],
+        )
+        .unwrap();
         recompute_layers(conn, tid).unwrap();
         tid
     }
@@ -1081,7 +1293,11 @@ mod tests {
         let conn = test_db();
         let tid = sample(&conn);
         let snap = snapshot(&conn, tid).unwrap();
-        let m: HashMap<String, i64> = snap.nodes.iter().map(|n| (n.name.clone(), n.layer)).collect();
+        let m: HashMap<String, i64> = snap
+            .nodes
+            .iter()
+            .map(|n| (n.name.clone(), n.layer))
+            .collect();
         assert_eq!(m["基础"], 0);
         assert_eq!(m["进阶"], 1);
     }
@@ -1090,10 +1306,23 @@ mod tests {
     fn test_edge_validation() {
         let conn = test_db();
         let tid = sample(&conn);
-        let (ok, skip) = add_edges(&conn, tid, &[
-            EdgeIn { from: "基础".into(), to: "不存在".into(), relation: "x".into() },
-            EdgeIn { from: "基础".into(), to: "基础".into(), relation: "自环".into() },
-        ]).unwrap();
+        let (ok, skip) = add_edges(
+            &conn,
+            tid,
+            &[
+                EdgeIn {
+                    from: "基础".into(),
+                    to: "不存在".into(),
+                    relation: "x".into(),
+                },
+                EdgeIn {
+                    from: "基础".into(),
+                    to: "基础".into(),
+                    relation: "自环".into(),
+                },
+            ],
+        )
+        .unwrap();
         assert_eq!((ok, skip), (0, 2)); // 不存在/自环都跳过
     }
 
@@ -1111,10 +1340,18 @@ mod tests {
         let conn = test_db();
         let tid = sample(&conn);
         let base: i64 = conn
-            .query_row("SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'", params![tid], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'",
+                params![tid],
+                |r| r.get(0),
+            )
             .unwrap();
         let adv: i64 = conn
-            .query_row("SELECT id FROM nodes WHERE topic_id = ?1 AND name = '进阶'", params![tid], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '进阶'",
+                params![tid],
+                |r| r.get(0),
+            )
             .unwrap();
 
         // 基础已达标（85）今日刚复习 → effective=85 > 60 未到期，应继续学新点「进阶」
@@ -1129,7 +1366,11 @@ mod tests {
         assert!(!n.is_review);
 
         // 基础改为 8 天前复习 → effective = 85 × 2^(-8/1) ≈ 0.3 < 60 → 到期
-        conn.execute("UPDATE nodes SET last_review = datetime('now','-8 day') WHERE id = ?1", params![base]).unwrap();
+        conn.execute(
+            "UPDATE nodes SET last_review = datetime('now','-8 day') WHERE id = ?1",
+            params![base],
+        )
+        .unwrap();
         let n = next_node(&conn, tid, 60).unwrap().unwrap();
         assert_eq!(n.node.name, "基础");
         assert!(n.is_review);
@@ -1154,40 +1395,89 @@ mod tests {
         let conn = test_db();
         let tid = sample(&conn);
         let base: i64 = conn
-            .query_row("SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'", params![tid], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'",
+                params![tid],
+                |r| r.get(0),
+            )
             .unwrap();
         // 用严格递增分数避开 24h 防刷分（每日最高分生效）
         // 第 1 次测验前 EF 仍为中性 2.5 → 难度乘数 1.0，与引入 EF 前行为完全一致
         let (_m, applied) = record_quiz(&conn, base, 30, "q", "a").unwrap(); // <50
         assert!(applied);
-        let s: f64 = conn.query_row("SELECT stability FROM nodes WHERE id = ?1", params![base], |r| r.get(0)).unwrap();
-        assert!((s - 0.7).abs() < 0.01, "<50 应 ×0.7（1.0×0.7×1.0=0.7），得 {s}");
+        let s: f64 = conn
+            .query_row(
+                "SELECT stability FROM nodes WHERE id = ?1",
+                params![base],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            (s - 0.7).abs() < 0.01,
+            "<50 应 ×0.7（1.0×0.7×1.0=0.7），得 {s}"
+        );
         // 30 分 → q=2 → EF 由 2.5 降到 2.18，之后难度乘数 2.18/2.5=0.872 作用于稳定性
-        let ef: f64 = conn.query_row("SELECT easiness FROM nodes WHERE id = ?1", params![base], |r| r.get(0)).unwrap();
+        let ef: f64 = conn
+            .query_row(
+                "SELECT easiness FROM nodes WHERE id = ?1",
+                params![base],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!((ef - 2.18).abs() < 1e-9, "30 分后 EF 应为 2.18，得 {ef}");
 
         let (_m, applied) = record_quiz(&conn, base, 80, "q", "a").unwrap(); // 70-89
         assert!(applied);
-        let s: f64 = conn.query_row("SELECT stability FROM nodes WHERE id = ?1", params![base], |r| r.get(0)).unwrap();
+        let s: f64 = conn
+            .query_row(
+                "SELECT stability FROM nodes WHERE id = ?1",
+                params![base],
+                |r| r.get(0),
+            )
+            .unwrap();
         // 0.7 × 2.0（70-89 档）× 0.872（EF 乘数）≈ 1.2208
-        assert!((s - 1.2208).abs() < 0.01, "70-89 档 ×2.0 经 EF(2.18) 调制（0.7×2.0×0.872≈1.2208），得 {s}");
+        assert!(
+            (s - 1.2208).abs() < 0.01,
+            "70-89 档 ×2.0 经 EF(2.18) 调制（0.7×2.0×0.872≈1.2208），得 {s}"
+        );
         // 80 分 → q=4 → EF 不变（仍 2.18）
-        let ef: f64 = conn.query_row("SELECT easiness FROM nodes WHERE id = ?1", params![base], |r| r.get(0)).unwrap();
+        let ef: f64 = conn
+            .query_row(
+                "SELECT easiness FROM nodes WHERE id = ?1",
+                params![base],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!((ef - 2.18).abs() < 1e-9, "80 分后 EF 维持 2.18，得 {ef}");
 
         let (_m, applied) = record_quiz(&conn, base, 95, "q", "a").unwrap(); // ≥90
         assert!(applied);
-        let s: f64 = conn.query_row("SELECT stability FROM nodes WHERE id = ?1", params![base], |r| r.get(0)).unwrap();
+        let s: f64 = conn
+            .query_row(
+                "SELECT stability FROM nodes WHERE id = ?1",
+                params![base],
+                |r| r.get(0),
+            )
+            .unwrap();
         // 1.2208 × 2.5（≥90 档）× 0.872 ≈ 2.6613
-        assert!((s - 2.6613).abs() < 0.01, "≥90 档 ×2.5 经 EF(2.18) 调制（1.2208×2.5×0.872≈2.6613），得 {s}");
+        assert!(
+            (s - 2.6613).abs() < 0.01,
+            "≥90 档 ×2.5 经 EF(2.18) 调制（1.2208×2.5×0.872≈2.6613），得 {s}"
+        );
 
         // 保持率与有效掌握度
         let r0 = retention(2.0, 0.0);
         assert!((r0 - 1.0).abs() < 0.001);
         let r1 = retention(2.0, 2.0);
-        assert!((r1 - 0.5).abs() < 0.001, "半衰期 2 天，2 天后保持率应为 0.5");
+        assert!(
+            (r1 - 0.5).abs() < 0.001,
+            "半衰期 2 天，2 天后保持率应为 0.5"
+        );
         let r7 = retention(7.0, 7.0);
-        assert!((r7 - 0.5).abs() < 0.001, "半衰期 7 天，7 天后保持率应为 0.5");
+        assert!(
+            (r7 - 0.5).abs() < 0.001,
+            "半衰期 7 天，7 天后保持率应为 0.5"
+        );
 
         // mastery=80, S=1.0, 1 天前 → effective = 80 × 2^(-1/1) = 40 < 60 到期
         conn.execute("UPDATE nodes SET mastery = 80, stability = 1.0, last_review = datetime('now','-1 day') WHERE id = ?1", params![base]).unwrap();
@@ -1211,11 +1501,11 @@ mod tests {
     #[test]
     fn test_sm2_quality_mapping() {
         assert_eq!(quality(0), 0);
-        assert_eq!(quality(49), 2);  // 2.45 → 2
-        assert_eq!(quality(50), 3);  // 2.5 → 3
-        assert_eq!(quality(70), 4);  // 3.5 → 4
-        assert_eq!(quality(89), 4);  // 4.45 → 4
-        assert_eq!(quality(90), 5);  // 4.5 → 5
+        assert_eq!(quality(49), 2); // 2.45 → 2
+        assert_eq!(quality(50), 3); // 2.5 → 3
+        assert_eq!(quality(70), 4); // 3.5 → 4
+        assert_eq!(quality(89), 4); // 4.45 → 4
+        assert_eq!(quality(90), 5); // 4.5 → 5
         assert_eq!(quality(100), 5);
     }
 
@@ -1227,19 +1517,32 @@ mod tests {
         assert!((next_easiness(2.5, 0) - 1.7).abs() < 1e-9);
         // 连续低分不击穿下界
         let mut ef = EF_INIT;
-        for _ in 0..20 { ef = next_easiness(ef, 0); }
-        assert!((ef - EF_MIN).abs() < 1e-9, "EF 应被钳制在 EF_MIN，实际 {ef}");
+        for _ in 0..20 {
+            ef = next_easiness(ef, 0);
+        }
+        assert!(
+            (ef - EF_MIN).abs() < 1e-9,
+            "EF 应被钳制在 EF_MIN，实际 {ef}"
+        );
         // 连续满分不突破上界
         let mut ef = EF_INIT;
-        for _ in 0..20 { ef = next_easiness(ef, 100); }
-        assert!((ef - EF_MAX).abs() < 1e-9, "EF 应被钳制在 EF_MAX，实际 {ef}");
+        for _ in 0..20 {
+            ef = next_easiness(ef, 100);
+        }
+        assert!(
+            (ef - EF_MAX).abs() < 1e-9,
+            "EF 应被钳制在 EF_MAX，实际 {ef}"
+        );
     }
 
     #[test]
     fn test_ef_modulates_stability() {
         // EF 中性（2.5）时乘数为 1，与引入 EF 前行为完全一致（向后兼容锚点）
         let neutral = next_stability(4.0, 100, EF_INIT);
-        assert!((neutral - 4.0 * 2.5).abs() < 1e-9, "EF=2.5 时乘数应为 1，实际 {neutral}");
+        assert!(
+            (neutral - 4.0 * 2.5).abs() < 1e-9,
+            "EF=2.5 时乘数应为 1，实际 {neutral}"
+        );
         // 高 EF（简单）→ 半衰期增长更快；低 EF（难）→ 更慢
         let easy = next_stability(4.0, 100, EF_MAX);
         let hard = next_stability(4.0, 100, EF_MIN);
@@ -1251,15 +1554,22 @@ mod tests {
     fn test_record_quiz_updates_easiness() {
         let conn = test_db();
         let tid = sample(&conn);
-        let node_id: i64 = conn.query_row(
-            "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'", params![tid], |r| r.get(0),
-        ).unwrap();
+        let node_id: i64 = conn
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'",
+                params![tid],
+                |r| r.get(0),
+            )
+            .unwrap();
         // 首次满分：S 用旧 EF（中性 2.5）算 → 1.0 × 2.5 × 1 = 2.5；EF 更新 2.5 → 2.6
         record_quiz(&conn, node_id, 100, "q", "a").unwrap();
-        let (ef, s): (f64, f64) = conn.query_row(
-            "SELECT easiness, stability FROM nodes WHERE id = ?1", params![node_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).unwrap();
+        let (ef, s): (f64, f64) = conn
+            .query_row(
+                "SELECT easiness, stability FROM nodes WHERE id = ?1",
+                params![node_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
         assert!((ef - 2.6).abs() < 1e-9, "首次满分后 EF 应为 2.6，实际 {ef}");
         assert!((s - 2.5).abs() < 1e-9, "S 应为 1.0 × 2.5 = 2.5，实际 {s}");
     }
@@ -1267,22 +1577,35 @@ mod tests {
     #[test]
     fn test_migrate_adds_easiness() {
         let conn = test_db();
-        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, 2, "新建库应迁移到 user_version = 2");
         let tid = sample(&conn);
-        let ef: f64 = conn.query_row(
-            "SELECT easiness FROM nodes WHERE topic_id = ?1 AND name = '基础'", params![tid], |r| r.get(0),
-        ).unwrap();
-        assert!((ef - EF_INIT).abs() < 1e-9, "新节点 EF 应为中性 2.5，实际 {ef}");
+        let ef: f64 = conn
+            .query_row(
+                "SELECT easiness FROM nodes WHERE topic_id = ?1 AND name = '基础'",
+                params![tid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            (ef - EF_INIT).abs() < 1e-9,
+            "新节点 EF 应为中性 2.5，实际 {ef}"
+        );
     }
 
     #[test]
     fn test_ema_and_antibrush() {
         let conn = test_db();
         let tid = sample(&conn);
-        let node_id: i64 = conn.query_row(
-            "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'", params![tid], |r| r.get(0),
-        ).unwrap();
+        let node_id: i64 = conn
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = '基础'",
+                params![tid],
+                |r| r.get(0),
+            )
+            .unwrap();
         // 首次：直接取分
         let (m, applied) = record_quiz(&conn, node_id, 80, "q", "a").unwrap();
         assert!(applied);
@@ -1406,7 +1729,11 @@ mod tests {
         let conn = test_db();
         let tid = sample(&conn);
         let node_id: i64 = conn
-            .query_row("SELECT id FROM nodes WHERE topic_id = ?1 LIMIT 1", params![tid], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 LIMIT 1",
+                params![tid],
+                |r| r.get(0),
+            )
             .unwrap();
         record_quiz(&conn, node_id, 90, "q", "a").unwrap();
 
@@ -1431,9 +1758,16 @@ mod tests {
             format: "other".to_string(),
             version: 1,
             exported_at: "x".to_string(),
-            topic: TopicOut { name: "a".to_string(), source: "topic".to_string() },
+            topic: TopicOut {
+                name: "a".to_string(),
+                source: "topic".to_string(),
+            },
             graph: GraphOut {
-                nodes: vec![NodeOut { name: "n".to_string(), summary: String::new(), layer: 0 }],
+                nodes: vec![NodeOut {
+                    name: "n".to_string(),
+                    summary: String::new(),
+                    layer: 0,
+                }],
                 edges: vec![],
             },
             learning: None,

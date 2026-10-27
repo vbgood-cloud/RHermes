@@ -189,7 +189,9 @@ impl WeChatChannel {
     /// 创建新的微信个号通道
     pub fn new(config: &Config) -> Self {
         let client = crate::core::http_client::create_proxied_client(
-            &config.proxy, "wechat", Duration::from_secs(15),
+            &config.proxy,
+            "wechat",
+            Duration::from_secs(15),
         );
 
         Self {
@@ -209,18 +211,9 @@ impl WeChatChannel {
             reqwest::header::AUTHORIZATION,
             format!("Bearer {}", bot_token).parse().unwrap(),
         );
-        headers.insert(
-            "AuthorizationType",
-            "ilink_bot_token".parse().unwrap(),
-        );
-        headers.insert(
-            "X-WECHAT-UIN",
-            generate_uin().parse().unwrap(),
-        );
-        headers.insert(
-            "iLink-App-ClientVersion",
-            "1".parse().unwrap(),
-        );
+        headers.insert("AuthorizationType", "ilink_bot_token".parse().unwrap());
+        headers.insert("X-WECHAT-UIN", generate_uin().parse().unwrap());
+        headers.insert("iLink-App-ClientVersion", "1".parse().unwrap());
         headers
     }
 
@@ -254,16 +247,20 @@ impl WeChatChannel {
             .await
             .map_err(|e| format!("二维码响应解析失败: {e}"))?;
 
-        let qrcode = result.qrcode.ok_or_else(|| "二维码响应中缺少 qrcode 字段".to_string())?;
-        let img_content = result.qrcode_img_content.ok_or_else(|| "二维码响应中缺少图片数据".to_string())?;
+        let qrcode = result
+            .qrcode
+            .ok_or_else(|| "二维码响应中缺少 qrcode 字段".to_string())?;
+        let img_content = result
+            .qrcode_img_content
+            .ok_or_else(|| "二维码响应中缺少图片数据".to_string())?;
 
         tracing::info!("WeChat: 请用微信扫描二维码或访问链接登录");
         tracing::info!("WeChat: 二维码链接: {}", img_content);
 
         // 如果返回的是 URL 而非 base64 图片，生成二维码图片并返回 URL
         if img_content.starts_with("http://") || img_content.starts_with("https://") {
-            let png_data = generate_qr_png(&img_content)
-                .map_err(|e| format!("QR 码图片生成失败: {e}"))?;
+            let png_data =
+                generate_qr_png(&img_content).map_err(|e| format!("QR 码图片生成失败: {e}"))?;
             // 返回 URL 作为第一元素（用于 ASCII 二维码和显示）
             // `qrcode` hash 保存在 `img_content` URL 中（作为 query 参数）
             return Ok((img_content, png_data));
@@ -274,7 +271,8 @@ impl WeChatChannel {
         if let Some(pos) = img_b64.find(',') {
             img_b64 = img_b64[pos + 1..].to_string();
         }
-        let img_b64_cleaned: String = img_b64.chars()
+        let img_b64_cleaned: String = img_b64
+            .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '+' || *c == '/' || *c == '=')
             .collect();
 
@@ -304,10 +302,7 @@ impl WeChatChannel {
 
     /// 轮询扫码登录状态
     async fn poll_login_status(&self, qrcode: &str) -> Result<QrCodeStatusResponse, String> {
-        let url = format!(
-            "{}/ilink/bot/get_qrcode_status?qrcode={}",
-            API_BASE, qrcode
-        );
+        let url = format!("{}/ilink/bot/get_qrcode_status?qrcode={}", API_BASE, qrcode);
 
         let resp = self
             .client
@@ -328,7 +323,11 @@ impl WeChatChannel {
     }
 
     /// 拉取消息
-    async fn get_updates(&self, sync_buf: &str, bot_token: &str) -> Result<GetUpdatesResponse, String> {
+    async fn get_updates(
+        &self,
+        sync_buf: &str,
+        bot_token: &str,
+    ) -> Result<GetUpdatesResponse, String> {
         let url = format!("{}/ilink/bot/getupdates", API_BASE);
 
         let body = GetUpdatesRequest {
@@ -381,7 +380,9 @@ impl WeChatChannel {
                 message_state: 2,
                 item_list: vec![SendMessageItem {
                     item_type: 1,
-                    text_item: TextItem { text: text.to_string() },
+                    text_item: TextItem {
+                        text: text.to_string(),
+                    },
                 }],
                 context_token: context_token.to_string(),
             },
@@ -405,7 +406,11 @@ impl WeChatChannel {
         // 检查是否有错误
         if let Some(errcode) = result.get("errcode").and_then(|v| v.as_i64()) {
             if errcode != 0 {
-                return Err(format!("发送消息错误码: {} ({:?})", errcode, result.get("errmsg")));
+                return Err(format!(
+                    "发送消息错误码: {} ({:?})",
+                    errcode,
+                    result.get("errmsg")
+                ));
             }
         }
 
@@ -414,7 +419,12 @@ impl WeChatChannel {
     }
 
     /// 获取 bot 配置（含 typing_ticket）
-    async fn get_config_api(&self, chat_id: &str, bot_token: &str, context_token: &str) -> Result<Option<String>, String> {
+    async fn get_config_api(
+        &self,
+        chat_id: &str,
+        bot_token: &str,
+        context_token: &str,
+    ) -> Result<Option<String>, String> {
         let url = format!("{}/ilink/bot/getconfig", API_BASE);
         let body = serde_json::json!({
             "ilink_user_id": chat_id,
@@ -493,7 +503,12 @@ impl WeChatChannel {
     }
 
     /// 确保 typing_ticket 已加载（惰性加载，首次调用时获取）
-    async fn ensure_typing_ticket(&self, chat_id: &str, bot_token: &str, context_token: &str) -> Option<String> {
+    async fn ensure_typing_ticket(
+        &self,
+        chat_id: &str,
+        bot_token: &str,
+        context_token: &str,
+    ) -> Option<String> {
         // 先查缓存（按 chat_id 缓存）
         let cache_key = format!("{}", chat_id);
         if let Ok(cache) = self.typing_ticket.lock() {
@@ -592,8 +607,8 @@ impl WeChatChannel {
 
             // 2. 保存二维码图片
             let qr_path = "wechat_qrcode.png";
-            let mut file = std::fs::File::create(qr_path)
-                .map_err(|e| format!("创建二维码文件失败: {e}"))?;
+            let mut file =
+                std::fs::File::create(qr_path).map_err(|e| format!("创建二维码文件失败: {e}"))?;
             file.write_all(&img_data)
                 .map_err(|e| format!("写入二维码文件失败: {e}"))?;
             drop(file);
@@ -622,7 +637,10 @@ impl WeChatChannel {
 
                 // 连续失败 5 次后重新获取二维码
                 if poll_failures >= 5 {
-                    tracing::warn!("WeChat: 连续 {} 次查询失败，重新获取二维码...", poll_failures);
+                    tracing::warn!(
+                        "WeChat: 连续 {} 次查询失败，重新获取二维码...",
+                        poll_failures
+                    );
                     break;
                 }
 
@@ -631,9 +649,9 @@ impl WeChatChannel {
                         poll_failures = 0;
                         match status.status.as_deref() {
                             Some(s) if s.eq_ignore_ascii_case("Confirmed") => {
-                                let token = status.bot_token.ok_or_else(|| {
-                                    "扫码确认后未返回 bot_token".to_string()
-                                })?;
+                                let token = status
+                                    .bot_token
+                                    .ok_or_else(|| "扫码确认后未返回 bot_token".to_string())?;
                                 tracing::info!("WeChat: 扫码登录成功");
                                 self.state.set_connected(true);
                                 self.state.clear_error();
@@ -643,7 +661,10 @@ impl WeChatChannel {
                                 tracing::warn!("WeChat: 二维码已过期，重新获取...");
                                 break; // 跳出内层循环，重新获取二维码
                             }
-                            Some(s) if s.eq_ignore_ascii_case("Waiting") || s.eq_ignore_ascii_case("Scanned") => {
+                            Some(s)
+                                if s.eq_ignore_ascii_case("Waiting")
+                                    || s.eq_ignore_ascii_case("Scanned") =>
+                            {
                                 tracing::info!("WeChat: 已扫码，请在手机上确认登录...");
                             }
                             Some(s) => {
@@ -818,21 +839,29 @@ impl Channel for WeChatChannel {
     }
 
     async fn send_message(&self, chat_id: &str, text: &str) -> Result<(), String> {
-        let bot_token = self.load_token().ok_or_else(|| {
-            "WeChat: 未登录，无法发送消息".to_string()
-        })?;
+        let bot_token = self
+            .load_token()
+            .ok_or_else(|| "WeChat: 未登录，无法发送消息".to_string())?;
 
         // 获取缓存的 context_token
-        let ctx_token = self.context_tokens.lock()
+        let ctx_token = self
+            .context_tokens
+            .lock()
             .ok()
             .and_then(|map| map.get(chat_id).cloned())
             .unwrap_or_default();
 
-        tracing::info!("WeChat: 正在回复 {}: {:.100} (ctx_token={})", chat_id, text, ctx_token.len());
+        tracing::info!(
+            "WeChat: 正在回复 {}: {:.100} (ctx_token={})",
+            chat_id,
+            text,
+            ctx_token.len()
+        );
 
         // 将长消息分片发送
         for (i, chunk) in split_message(text, 4000).iter().enumerate() {
-            self.send_message_api(chat_id, chunk, &ctx_token, &bot_token).await
+            self.send_message_api(chat_id, chunk, &ctx_token, &bot_token)
+                .await
                 .map_err(|e| format!("WeChat 发送第{}片失败: {}", i + 1, e))?;
         }
 
@@ -845,10 +874,17 @@ impl Channel for WeChatChannel {
     }
 
     fn status(&self) -> crate::channel::ChannelStatus {
-        let logged_in = self.bot_token.lock().ok()
+        let logged_in = self
+            .bot_token
+            .lock()
+            .ok()
             .map(|t| t.is_some())
             .unwrap_or(false);
-        let detail = if logged_in { Some("已登录".to_string()) } else { Some("未登录".to_string()) };
+        let detail = if logged_in {
+            Some("已登录".to_string())
+        } else {
+            Some("未登录".to_string())
+        };
         self.state.snapshot("wechat", detail)
     }
 
@@ -860,13 +896,18 @@ impl Channel for WeChatChannel {
         };
 
         // 获取缓存的 context_token
-        let ctx_token = self.context_tokens.lock()
+        let ctx_token = self
+            .context_tokens
+            .lock()
             .ok()
             .and_then(|map| map.get(chat_id).cloned())
             .unwrap_or_default();
 
         // 惰性获取 typing_ticket（需要 chat_id + context_token）
-        let ticket = match self.ensure_typing_ticket(chat_id, &bot_token, &ctx_token).await {
+        let ticket = match self
+            .ensure_typing_ticket(chat_id, &bot_token, &ctx_token)
+            .await
+        {
             Some(t) => t,
             None => return Ok(()),
         };
@@ -905,13 +946,13 @@ fn generate_qr_png(text: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("QR 码编码失败: {:?}", e))?;
 
     let module_size = qr.size() as u32;
-    let scale = 6u32;         // 每个模块 6×6 像素
-    let border = 6u32;        // 白色边框 6 像素
+    let scale = 6u32; // 每个模块 6×6 像素
+    let border = 6u32; // 白色边框 6 像素
     let dim = module_size * scale + border * 2;
 
     // ---- BMP 编码 ----
     // 每行补零到 4 字节对齐（BMP 要求）
-    let row_size = (dim * 3 + 3) / 4 * 4;  // 24-bit BGR, 每行字节数（4 对齐）
+    let row_size = (dim * 3 + 3) / 4 * 4; // 24-bit BGR, 每行字节数（4 对齐）
     let pixel_offset = 14 + 40; // file header + info header
     let file_size = pixel_offset + row_size * dim;
 
@@ -919,17 +960,17 @@ fn generate_qr_png(text: &str) -> Result<Vec<u8>, String> {
 
     // BITMAPFILEHEADER (14 bytes)
     bmp.extend(b"BM");
-    bmp.extend(&(file_size as u32).to_le_bytes());  // file size
-    bmp.extend(&[0u8; 4]);                           // reserved
+    bmp.extend(&(file_size as u32).to_le_bytes()); // file size
+    bmp.extend(&[0u8; 4]); // reserved
     bmp.extend(&(pixel_offset as u32).to_le_bytes()); // pixel offset
 
     // BITMAPINFOHEADER (40 bytes)
-    bmp.extend(&(40u32).to_le_bytes());              // header size
-    bmp.extend(&dim.to_le_bytes());                  // width
-    bmp.extend(&dim.to_le_bytes());                  // height (positive = bottom-up)
-    bmp.extend(&(1u16).to_le_bytes());               // planes
-    bmp.extend(&(24u16).to_le_bytes());              // bit count (24-bit BGR)
-    bmp.extend(&[0u8; 24]);                          // compression=0, size, resolution, colors
+    bmp.extend(&(40u32).to_le_bytes()); // header size
+    bmp.extend(&dim.to_le_bytes()); // width
+    bmp.extend(&dim.to_le_bytes()); // height (positive = bottom-up)
+    bmp.extend(&(1u16).to_le_bytes()); // planes
+    bmp.extend(&(24u16).to_le_bytes()); // bit count (24-bit BGR)
+    bmp.extend(&[0u8; 24]); // compression=0, size, resolution, colors
 
     // 像素数据（BMP 是 bottom-up, 所以从最后一行开始）
     for y in (0..dim).rev() {

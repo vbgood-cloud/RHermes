@@ -39,7 +39,11 @@ pub struct Judge {
 impl Judge {
     /// 直接构建（测试/脚本用；业务代码请用 from_config）
     pub fn new(client: JudgeClient, min_confidence: f64, model: impl Into<String>) -> Self {
-        Self { client, min_confidence, model: model.into() }
+        Self {
+            client,
+            min_confidence,
+            model: model.into(),
+        }
     }
 
     /// confidence 门控阈值（fan-out 调用方自行比对用）
@@ -117,7 +121,12 @@ impl Judge {
         let resp = self.ask(state, questions).await.ok()?;
         let (choice, confidence) = resp.answers.get("q")?.as_choice()?;
         if confidence < self.min_confidence {
-            tracing::debug!(choice, confidence, min = self.min_confidence, "判断层置信度不足，走回退");
+            tracing::debug!(
+                choice,
+                confidence,
+                min = self.min_confidence,
+                "判断层置信度不足，走回退"
+            );
             return None;
         }
         Some(choice.to_string())

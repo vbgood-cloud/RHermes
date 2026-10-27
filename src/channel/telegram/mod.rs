@@ -35,7 +35,9 @@ impl TelegramChannel {
         let token = if !config.channels.telegram.bot_token.is_empty() {
             config.channels.telegram.bot_token.clone()
         } else {
-            return Err("Telegram bot_token 未配置（config.toml 或 .env 的 TELEGRAM_BOT_TOKEN）".into());
+            return Err(
+                "Telegram bot_token 未配置（config.toml 或 .env 的 TELEGRAM_BOT_TOKEN）".into(),
+            );
         };
 
         let poll_timeout = config.channels.telegram.poll_timeout_secs;
@@ -57,7 +59,9 @@ impl TelegramChannel {
     }
 
     fn is_allowed(&self, chat_id: &str) -> bool {
-        if self.allowed_chats.is_empty() { return true; }
+        if self.allowed_chats.is_empty() {
+            return true;
+        }
         self.allowed_chats.iter().any(|a| a == chat_id)
     }
 
@@ -108,8 +112,7 @@ impl TelegramChannel {
 
     /// Telegram MarkdownV2 特殊字符
     const MARKDOWN_SPECIAL: &'static [char] = &[
-        '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+',
-        '-', '=', '|', '{', '}', '.', '!',
+        '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
     ];
 
     /// 对文本进行 MarkdownV2 转义（将每个特殊字符前加反斜杠）
@@ -231,7 +234,9 @@ impl TelegramChannel {
         parse_mode: Option<&str>,
     ) -> Result<(), String> {
         if text.len() <= 4096 {
-            self.api.send_message(chat_id, text, parse_mode).await
+            self.api
+                .send_message(chat_id, text, parse_mode)
+                .await
                 .map_err(|e| format!("{e}"))
         } else {
             let mut remaining = text;
@@ -246,7 +251,9 @@ impl TelegramChannel {
                     remaining.len()
                 };
                 let chunk = &remaining[..cut];
-                self.api.send_message(chat_id, chunk, parse_mode).await
+                self.api
+                    .send_message(chat_id, chunk, parse_mode)
+                    .await
                     .map_err(|e| format!("{e}"))?;
                 remaining = &remaining[cut..];
             }
@@ -268,7 +275,11 @@ impl Channel for TelegramChannel {
             // 启动时验证 Bot Token 并获取 bot username
             let bot_username = match self.api.get_me().await {
                 Ok(bot) => {
-                    tracing::info!("Telegram Bot 已连接: {} (@{})", bot.first_name, bot.username);
+                    tracing::info!(
+                        "Telegram Bot 已连接: {} (@{})",
+                        bot.first_name,
+                        bot.username
+                    );
                     self.state.set_connected(true);
                     self.state.clear_error();
                     if let Ok(mut u) = self.bot_username.lock() {
@@ -309,10 +320,7 @@ impl Channel for TelegramChannel {
                                     }
 
                                     if !self.is_allowed(&chat_id) {
-                                        tracing::warn!(
-                                            "Telegram 消息被过滤 (chat_id={})",
-                                            chat_id
-                                        );
+                                        tracing::warn!("Telegram 消息被过滤 (chat_id={})", chat_id);
                                         continue;
                                     }
 
@@ -331,18 +339,16 @@ impl Channel for TelegramChannel {
                                         "Telegram 收到消息: [{}] {}",
                                         Self::format_sender(msg),
                                         if clean_text.chars().count() > 50 {
-                                            let trunc: String = clean_text.chars().take(50).collect();
+                                            let trunc: String =
+                                                clean_text.chars().take(50).collect();
                                             format!("{}...", trunc)
                                         } else {
                                             clean_text.clone()
                                         }
                                     );
 
-                                    let inbound = InboundMessage::new(
-                                        "telegram",
-                                        &chat_id,
-                                        clean_text,
-                                    );
+                                    let inbound =
+                                        InboundMessage::new("telegram", &chat_id, clean_text);
 
                                     self.state.inc_msg();
                                     if inbound_tx.send(inbound).is_err() {
@@ -387,12 +393,16 @@ impl Channel for TelegramChannel {
         let safe_md = Self::to_markdown_v2(text);
 
         // 先尝试 MarkdownV2
-        let result = self.send_with_parse_mode(chat_id, &safe_md, Some("MarkdownV2")).await;
+        let result = self
+            .send_with_parse_mode(chat_id, &safe_md, Some("MarkdownV2"))
+            .await;
 
         if let Err(e) = &result {
             // MarkdownV2 解析失败 → 回退纯文本
             tracing::warn!("Telegram MarkdownV2 发送失败，回退纯文本: {e}");
-            return self.send_with_parse_mode(chat_id, text, None).await
+            return self
+                .send_with_parse_mode(chat_id, text, None)
+                .await
                 .map_err(|e2| format!("{e2}"));
         }
         result
@@ -403,14 +413,19 @@ impl Channel for TelegramChannel {
     }
 
     fn status(&self) -> crate::channel::ChannelStatus {
-        let detail = self.bot_username.lock().ok()
+        let detail = self
+            .bot_username
+            .lock()
+            .ok()
             .and_then(|u| u.as_ref().map(|s| format!("@{s}")));
         self.state.snapshot("telegram", detail)
     }
 
     /// 发送 Telegram typing 状态
     async fn send_typing(&self, chat_id: &str) -> Result<(), String> {
-        self.api.send_chat_action(chat_id, "typing").await
+        self.api
+            .send_chat_action(chat_id, "typing")
+            .await
             .map_err(|e| format!("{e}"))
     }
 }

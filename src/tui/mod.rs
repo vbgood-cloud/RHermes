@@ -3,8 +3,8 @@
 //! 基于 ratatui + crossterm 的终端交互界面。
 //! 通过 channel 与 API 客户端异步通信。
 
-mod markdown;
 pub mod channel;
+mod markdown;
 mod qrcode;
 pub use qrcode::render_ascii_qr;
 
@@ -17,15 +17,15 @@ use crossterm::{
     cursor::Show,
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
-    Frame, Terminal,
 };
 use tokio::sync::mpsc;
 
@@ -38,18 +38,37 @@ use crate::api::{ApiEvent, Usage};
 /// 这些命令在 router 模式下转发给 SessionRouter（与 Telegram 等外部通道行为一致）
 fn is_router_routed_command(input: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "/learn", "/stop", "/summary", "/总结", "/model", "/sw",
-        "/course", "/class", "/lesson", "/student", "/roster", "/courses",
-        "/profile", "/report", "/mode ", "/auth", "/assignment", "/assignments",
-        "/submit", "/feedback", "/import", "/set ", "/setup",
+        "/learn",
+        "/stop",
+        "/summary",
+        "/总结",
+        "/model",
+        "/sw",
+        "/course",
+        "/class",
+        "/lesson",
+        "/student",
+        "/roster",
+        "/courses",
+        "/profile",
+        "/report",
+        "/mode ",
+        "/auth",
+        "/assignment",
+        "/assignments",
+        "/submit",
+        "/feedback",
+        "/import",
+        "/set ",
+        "/setup",
     ];
     PREFIXES.iter().any(|p| input.starts_with(p))
 }
 
+use crate::agent::MemorySystem;
 use crate::channel::InboundMessage;
 use crate::core::Config;
 use crate::core::Context;
-use crate::agent::MemorySystem;
 use crate::tools::ToolDispatcher;
 use crate::tui::markdown::render_markdown;
 use serde::{Deserialize, Serialize};
@@ -164,7 +183,7 @@ impl Default for Stats {
 }
 
 /// DeepSeek 价格（人民币元/百万 token）
-const INPUT_PRICE_CNY: f64 = 1.08;   // flash: $0.15 ≈ ¥1.08
+const INPUT_PRICE_CNY: f64 = 1.08; // flash: $0.15 ≈ ¥1.08
 const OUTPUT_PRICE_CNY: f64 = 4.32; // flash: $0.60 ≈ ¥4.32
 
 impl Stats {
@@ -183,8 +202,7 @@ impl Stats {
         // 缓存命中率
         let cache_total = usage.prompt_cache_hit_tokens + usage.prompt_cache_miss_tokens;
         if cache_total > 0 {
-            self.cache_hit_rate =
-                usage.prompt_cache_hit_tokens as f64 / cache_total as f64 * 100.0;
+            self.cache_hit_rate = usage.prompt_cache_hit_tokens as f64 / cache_total as f64 * 100.0;
         }
     }
 }
@@ -297,27 +315,30 @@ pub struct App {
 
 /// 可用命令列表（命令, 说明）
 const ALL_COMMANDS: &[(&str, &str)] = &[
-    ("/help",      "显示此帮助"),
-    ("/version",   "显示版本信息"),
-    ("/init",      "运行初始化向导"),
-    ("/config",    "查看和修改配置（/config set <key> <value>）"),
-    ("/compress",  "手动触发上下文压缩"),
-    ("/note",      "记录关键笔记到 MEMORY.md"),
-    ("/笔记",      "记录关键笔记到 MEMORY.md"),
-    ("/clear",     "清空对话"),
-    ("/quit",      "退出程序"),
-    ("/exit",      "退出程序"),
-    ("/tool",      "查看工具信息"),
-    ("/skill",     "管理技能（list/create/search/delete）"),
-    ("/skills",    "管理技能（list/create/search/delete）"),
-    ("/归档",      "归档当前对话到长期记忆"),
-    ("/archive",   "归档当前对话到长期记忆"),
-    ("/回忆",      "搜索跨会话记忆"),
-    ("/recall",    "搜索跨会话记忆"),
-    ("/remember",  "搜索跨会话记忆"),
-    ("/plan",      "先输出结构化计划，确认后再执行（/plan <任务描述>）"),
-    ("/model",     "查看当前模型（/model set <名称> 切换模型）"),
-    ("/thinking",  "切换思考流展示（默认开启）"),
+    ("/help", "显示此帮助"),
+    ("/version", "显示版本信息"),
+    ("/init", "运行初始化向导"),
+    ("/config", "查看和修改配置（/config set <key> <value>）"),
+    ("/compress", "手动触发上下文压缩"),
+    ("/note", "记录关键笔记到 MEMORY.md"),
+    ("/笔记", "记录关键笔记到 MEMORY.md"),
+    ("/clear", "清空对话"),
+    ("/quit", "退出程序"),
+    ("/exit", "退出程序"),
+    ("/tool", "查看工具信息"),
+    ("/skill", "管理技能（list/create/search/delete）"),
+    ("/skills", "管理技能（list/create/search/delete）"),
+    ("/归档", "归档当前对话到长期记忆"),
+    ("/archive", "归档当前对话到长期记忆"),
+    ("/回忆", "搜索跨会话记忆"),
+    ("/recall", "搜索跨会话记忆"),
+    ("/remember", "搜索跨会话记忆"),
+    (
+        "/plan",
+        "先输出结构化计划，确认后再执行（/plan <任务描述>）",
+    ),
+    ("/model", "查看当前模型（/model set <名称> 切换模型）"),
+    ("/thinking", "切换思考流展示（默认开启）"),
     ("/learn", "进入/继续知识库学习模式"),
     ("/learn list", "列出所有知识库"),
     ("/stop", "退出学习模式（自动总结）"),
@@ -329,7 +350,17 @@ const ALL_COMMANDS: &[(&str, &str)] = &[
 impl App {
     /// 创建新的 App 实例
     /// 创建新的 App 实例
-    pub fn new(mode: &str, dispatcher: ToolDispatcher, memory: Option<Arc<Mutex<MemorySystem>>>, skill_engine: Option<Arc<Mutex<crate::agent::SkillEngine>>>, resume: bool, config_path: PathBuf, max_memory_md_chars: usize, memories_dir: PathBuf, debug: Arc<Mutex<crate::debug::SessionDebug>>) -> Self {
+    pub fn new(
+        mode: &str,
+        dispatcher: ToolDispatcher,
+        memory: Option<Arc<Mutex<MemorySystem>>>,
+        skill_engine: Option<Arc<Mutex<crate::agent::SkillEngine>>>,
+        resume: bool,
+        config_path: PathBuf,
+        max_memory_md_chars: usize,
+        memories_dir: PathBuf,
+        debug: Arc<Mutex<crate::debug::SessionDebug>>,
+    ) -> Self {
         let (_event_tx, event_rx) = mpsc::unbounded_channel();
 
         // 会话保存路径（可移动模式：exe 所在目录的 home/）
@@ -413,16 +444,26 @@ impl App {
         app.stats.mode = mode.to_string();
 
         if has_session {
-            app.messages.push(Message::system("📂 已恢复上一次会话内容（输入 /clear 清空）"));
+            app.messages.push(Message::system(
+                "📂 已恢复上一次会话内容（输入 /clear 清空）",
+            ));
         } else {
             app.messages.push(Message::system(format!(
                 "RHermes v{} 已启动 · 部署模式: {} · 输入 /help 查看命令",
                 env!("CARGO_PKG_VERSION"),
                 mode,
             )));
-            let tool_names: Vec<String> = app.dispatcher.as_ref().unwrap().registry().all_names()
-                .iter().map(|s| s.to_string()).collect();
-            let tools_str = tool_names.chunks(5)
+            let tool_names: Vec<String> = app
+                .dispatcher
+                .as_ref()
+                .unwrap()
+                .registry()
+                .all_names()
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            let tools_str = tool_names
+                .chunks(5)
                 .map(|chunk| chunk.join(", "))
                 .collect::<Vec<_>>()
                 .join("\n  ");
@@ -437,12 +478,20 @@ impl App {
     }
 
     /// 初始化 API 客户端 + Agent Loop
-    pub fn init_api(&mut self, config: Config, transport: Arc<dyn crate::provider::Transport>, path_mgr: &crate::core::PathManager) {
+    pub fn init_api(
+        &mut self,
+        config: Config,
+        transport: Arc<dyn crate::provider::Transport>,
+        path_mgr: &crate::core::PathManager,
+    ) {
         // 注册 panic 钩子，确保后台任务 panic 不会被静默吞噬
         let prev_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             tracing::error!("[PANIC] 后台任务崩溃: {info}");
-            let location = info.location().map(|l| format!(" ({}:{})", l.file(), l.line())).unwrap_or_default();
+            let location = info
+                .location()
+                .map(|l| format!(" ({}:{})", l.file(), l.line()))
+                .unwrap_or_default();
             eprintln!("[FATAL] RHermes 后台任务崩溃{location}: {info}");
             prev_hook(info);
         }));
@@ -485,10 +534,7 @@ impl App {
             if user_md_path.exists() {
                 match std::fs::read_to_string(&user_md_path) {
                     Ok(content) if !content.trim().is_empty() => {
-                        parts.push(format!(
-                            "\n## 持久记忆（跨会话保留）\n{}\n",
-                            content.trim()
-                        ));
+                        parts.push(format!("\n## 持久记忆（跨会话保留）\n{}\n", content.trim()));
                     }
                     _ => {}
                 }
@@ -569,7 +615,9 @@ impl App {
             if let Some(ref mem) = self.memory {
                 if let Ok(engine) = mem.lock() {
                     let summary = engine.load_profile().unwrap_or_default().summarize();
-                    if !summary.is_empty() { v.push_str(&format!("\n{summary}")); }
+                    if !summary.is_empty() {
+                        v.push_str(&format!("\n{summary}"));
+                    }
                 }
             }
             if let Ok(agents) = std::fs::read_to_string("AGENTS.md") {
@@ -583,7 +631,6 @@ impl App {
         // TUI-as-Channel：完整 prompt 与 volatile 层交给 SessionRouter
         self.full_system_prompt = Some(system_prompt);
         self.pending_volatile_text = Some(volatile_text);
-
     }
 
     /// /learn 命令：进入（或继续）知识库学习模式
@@ -597,10 +644,16 @@ impl App {
             if rows.is_empty() {
                 return Ok("📚 还没有任何知识库。/learn <名称> <主题> 创建，或直接 /learn <名称> 后告诉我想学什么。".to_string());
             }
-            let lines: Vec<String> = rows.iter().map(|(name, source, total, lit, avg)| {
-                format!("📚 {name}（{source}）— 点亮 {lit}/{total} · 平均掌握 {avg}%")
-            }).collect();
-            return Ok(format!("📚 我的知识库（用 /learn <名称> 继续）：\n{}", lines.join("\n")));
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|(name, source, total, lit, avg)| {
+                    format!("📚 {name}（{source}）— 点亮 {lit}/{total} · 平均掌握 {avg}%")
+                })
+                .collect();
+            return Ok(format!(
+                "📚 我的知识库（用 /learn <名称> 继续）：\n{}",
+                lines.join("\n")
+            ));
         }
 
         let arg = arg.trim();
@@ -610,8 +663,10 @@ impl App {
 
         // 参数是文件路径？-> 以文件内容为学习资料，库名取文件名（去扩展名）
         let first_token = arg.split_whitespace().next().unwrap_or("");
-        let looks_like_file = first_token.contains('.') || first_token.starts_with('/')
-            || first_token.starts_with("~/") || first_token.starts_with("./");
+        let looks_like_file = first_token.contains('.')
+            || first_token.starts_with('/')
+            || first_token.starts_with("~/")
+            || first_token.starts_with("./");
         if looks_like_file {
             let file_path = if first_token.starts_with("~/") {
                 let home = std::env::var("HOME").unwrap_or_default();
@@ -619,7 +674,8 @@ impl App {
             } else {
                 first_token.to_string()
             };
-            let meta = std::fs::metadata(&file_path).map_err(|e| format!("文件不存在: {file_path}（{e}）"))?;
+            let meta = std::fs::metadata(&file_path)
+                .map_err(|e| format!("文件不存在: {file_path}（{e}）"))?;
             if !meta.is_file() {
                 return Err(format!("{file_path} 不是普通文件"));
             }
@@ -630,11 +686,21 @@ impl App {
                 .and_then(|s| s.to_str())
                 .unwrap_or("study")
                 .to_string();
-            let rest_hint = arg.strip_prefix(first_token).unwrap_or("").trim().to_string();
+            let rest_hint = arg
+                .strip_prefix(first_token)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if let Some(tx) = &self.cmd_tx {
                 self.learn_topic = Some(stem.clone());
-                let _ = tx.send(AppCommand::EnterLearnModeFile(stem.clone(), file_path.clone(), rest_hint));
-                Ok(format!("📚 学习模式：{stem}（来源文件 {size_kb}KB）\n正在读取文件并构建知识库…"))
+                let _ = tx.send(AppCommand::EnterLearnModeFile(
+                    stem.clone(),
+                    file_path.clone(),
+                    rest_hint,
+                ));
+                Ok(format!(
+                    "📚 学习模式：{stem}（来源文件 {size_kb}KB）\n正在读取文件并构建知识库…"
+                ))
             } else {
                 Err("Agent 未就绪".to_string())
             }
@@ -657,11 +723,21 @@ impl App {
                 let _ = tx.send(AppCommand::EnterLearnMode(name.clone(), topic_hint.clone()));
                 Ok(match exists {
                     Some(tid) => {
-                        let review_floor = self.current_config.as_ref().map(|c| c.knowledge.review_floor).unwrap_or(kb::store::REVIEW_FLOOR_DEFAULT);
-                        let st = kb::store::stats(&conn, tid, review_floor).map_err(|e| e.to_string())?;
-                        format!("📚 学习模式：{name}（已点亮 {}/{} · 平均 {}%）\n正在载入下一个知识点…", st.lit_nodes, st.total_nodes, st.avg_mastery)
+                        let review_floor = self
+                            .current_config
+                            .as_ref()
+                            .map(|c| c.knowledge.review_floor)
+                            .unwrap_or(kb::store::REVIEW_FLOOR_DEFAULT);
+                        let st = kb::store::stats(&conn, tid, review_floor)
+                            .map_err(|e| e.to_string())?;
+                        format!(
+                            "📚 学习模式：{name}（已点亮 {}/{} · 平均 {}%）\n正在载入下一个知识点…",
+                            st.lit_nodes, st.total_nodes, st.avg_mastery
+                        )
                     }
-                    None => format!("📚 学习模式：{name}（新库）\n请告诉我想学的主题，或提供资料路径。"),
+                    None => {
+                        format!("📚 学习模式：{name}（新库）\n请告诉我想学的主题，或提供资料路径。")
+                    }
                 })
             } else {
                 Err("Agent 未就绪".to_string())
@@ -684,7 +760,10 @@ impl App {
     fn handle_learn_summary(&mut self) -> Result<String, String> {
         if let Some(tx) = &self.cmd_tx {
             if self.learn_topic.is_none() {
-                return Ok("当前不在学习模式中。/summary 仅学习模式可用；/learn <名称> 开始学习。".to_string());
+                return Ok(
+                    "当前不在学习模式中。/summary 仅学习模式可用；/learn <名称> 开始学习。"
+                        .to_string(),
+                );
             }
             let _ = tx.send(AppCommand::LearnSummary);
             Ok("📊 正在生成阶段学习总结（学习模式保持）…".to_string())
@@ -723,24 +802,27 @@ impl App {
                             self.handle_key(key);
                         }
                     }
-                    Event::Mouse(mouse) => {
-                        match mouse.kind {
-                            MouseEventKind::ScrollUp => {
-                                self.scroll_offset += 3;
-                            }
-                            MouseEventKind::ScrollDown => {
-                                self.scroll_offset = self.scroll_offset.saturating_sub(3);
-                            }
-                            _ => {}
+                    Event::Mouse(mouse) => match mouse.kind {
+                        MouseEventKind::ScrollUp => {
+                            self.scroll_offset += 3;
                         }
-                    }
+                        MouseEventKind::ScrollDown => {
+                            self.scroll_offset = self.scroll_offset.saturating_sub(3);
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
         }
 
         disable_raw_mode()?;
-        execute!(terminal.backend_mut(), LeaveAlternateScreen, event::DisableMouseCapture, Show)?;
+        execute!(
+            terminal.backend_mut(),
+            LeaveAlternateScreen,
+            event::DisableMouseCapture,
+            Show
+        )?;
         terminal.show_cursor()?;
         Ok(())
     }
@@ -752,7 +834,12 @@ impl App {
         if let Some(ref mut rx) = self.inbound_rx {
             // 非阻塞接收所有待处理消息（仅显示通知，实际处理由后台 SessionRouter 完成）
             while let Ok(inbound) = rx.try_recv() {
-                tracing::info!("[Channel] {} 收到消息 [{}]: {:.60}", inbound.channel, inbound.sender_id, inbound.content);
+                tracing::info!(
+                    "[Channel] {} 收到消息 [{}]: {:.60}",
+                    inbound.channel,
+                    inbound.sender_id,
+                    inbound.content
+                );
                 self.messages.push(Message::system(format!(
                     "📱 [{}] {}: {}",
                     inbound.channel, inbound.sender_id, inbound.content
@@ -771,7 +858,9 @@ impl App {
                 if elapsed > Duration::from_secs(20) {
                     self.stall_warned = true;
                     let secs = elapsed.as_secs();
-                    let warn_msg = format!("⚠ 请求已发送 {secs} 秒，仍未收到响应。网络可能较慢或 API 服务异常。");
+                    let warn_msg = format!(
+                        "⚠ 请求已发送 {secs} 秒，仍未收到响应。网络可能较慢或 API 服务异常。"
+                    );
                     self.messages.push(Message::system(&warn_msg));
                     tracing::warn!("{warn_msg}");
                 }
@@ -782,13 +871,17 @@ impl App {
             match event {
                 ApiEvent::StreamChunk(chunk) => {
                     // 移除之前的系统提示（⏳🔧），让位给实际回复
-                    self.messages.retain(|m| !(m.role == Role::System && m.content.starts_with("⏳")));
+                    self.messages
+                        .retain(|m| !(m.role == Role::System && m.content.starts_with("⏳")));
                     self.streaming_buffer.push_str(&chunk);
                     self.running = true;
                 }
                 ApiEvent::Done => {
                     // 清除所有系统提示（⏳🔧），只保留实际对话
-                    self.messages.retain(|m| !(m.role == Role::System && (m.content.starts_with("⏳") || m.content.starts_with("🔧"))));
+                    self.messages.retain(|m| {
+                        !(m.role == Role::System
+                            && (m.content.starts_with("⏳") || m.content.starts_with("🔧")))
+                    });
                     // 流结束，停止计时
                     if let Some(start) = self.response_start.take() {
                         self.last_response_secs = start.elapsed().as_secs();
@@ -798,13 +891,17 @@ impl App {
                         let thinking = self.thinking_buffer.clone();
                         let display = if thinking.chars().count() > 200 {
                             let head: String = thinking.chars().take(180).collect();
-                            format!("> 🤔 **思考过程** ({} 字)\n> {}\n> …（已截断，共 {} 字）",
+                            format!(
+                                "> 🤔 **思考过程** ({} 字)\n> {}\n> …（已截断，共 {} 字）",
                                 thinking.chars().count(),
                                 head.lines().collect::<Vec<_>>().join("\n> "),
-                                thinking.chars().count())
+                                thinking.chars().count()
+                            )
                         } else {
-                            format!("> 🤔 **思考过程**\n> {}",
-                                thinking.lines().collect::<Vec<_>>().join("\n> "))
+                            format!(
+                                "> 🤔 **思考过程**\n> {}",
+                                thinking.lines().collect::<Vec<_>>().join("\n> ")
+                            )
                         };
                         self.messages.push(Message::system(&display));
                     }
@@ -822,16 +919,16 @@ impl App {
                     self.stats.balance_cny = balance;
                 }
                 ApiEvent::ToolCalls(calls) => {
-                    let details: String = calls.iter()
+                    let details: String = calls
+                        .iter()
                         .map(|c| {
                             // 完整展示参数（不截断）
                             format!("{}({})", c.name, c.arguments)
                         })
                         .collect::<Vec<_>>()
                         .join(", ");
-                    self.messages.push(Message::system(format!(
-                        "🔧 正在执行: {}", details
-                    )));
+                    self.messages
+                        .push(Message::system(format!("🔧 正在执行: {}", details)));
                     self.running = true;
                 }
                 ApiEvent::Usage(usage) => {
@@ -918,13 +1015,12 @@ impl App {
 
                 // 处理命令
                 match input.as_str() {
-
                     "/quit" | "/exit" => {
                         self.archive_session();
                         self.export_debug();
                         self.save_session();
                         self.should_quit = true;
-                    },
+                    }
                     "/clear" => {
                         self.save_session();
                         self.messages.clear();
@@ -934,9 +1030,14 @@ impl App {
                     }
                     "/thinking" => {
                         self.show_thinking = !self.show_thinking;
-                        let status = if self.show_thinking { "开启" } else { "关闭" };
+                        let status = if self.show_thinking {
+                            "开启"
+                        } else {
+                            "关闭"
+                        };
                         self.messages.push(Message::system(format!(
-                            "🤔 思考流展示已{}（/thinking 切换）", status
+                            "🤔 思考流展示已{}（/thinking 切换）",
+                            status
                         )));
                     }
                     "/help" | "/?" => {
@@ -969,40 +1070,53 @@ impl App {
   Home/End     — 光标到行首/行尾";
                         self.messages.push(Message::system(help_text));
                     }
-                    "/init" => {
-                        match crate::init::run_init() {
-                            Ok(_) => {
-                                self.messages.push(Message::system("✅ 配置已更新，请重启程序生效"));
-                            }
-                            Err(e) => {
-                                self.messages.push(Message::system(format!("⚠ 初始化失败: {e}")));
-                            }
+                    "/init" => match crate::init::run_init() {
+                        Ok(_) => {
+                            self.messages
+                                .push(Message::system("✅ 配置已更新，请重启程序生效"));
                         }
-                    }
+                        Err(e) => {
+                            self.messages
+                                .push(Message::system(format!("⚠ 初始化失败: {e}")));
+                        }
+                    },
                     // 知识库学习模式
                     cmd if cmd == "/learn" || cmd.starts_with("/learn ") => {
                         let arg = cmd.strip_prefix("/learn").unwrap_or("").trim().to_string();
                         match self.handle_learn_command(&arg) {
-                            Ok(msg) => { self.messages.push(Message::system(msg)); }
-                            Err(e) => { self.messages.push(Message::system(format!("⚠ {e}"))); }
+                            Ok(msg) => {
+                                self.messages.push(Message::system(msg));
+                            }
+                            Err(e) => {
+                                self.messages.push(Message::system(format!("⚠ {e}")));
+                            }
                         }
                     }
-                    "/stop" => {
-                        match self.handle_stop_learn() {
-                            Ok(msg) => { self.messages.push(Message::system(msg)); }
-                            Err(e) => { self.messages.push(Message::system(format!("⚠ {e}"))); }
+                    "/stop" => match self.handle_stop_learn() {
+                        Ok(msg) => {
+                            self.messages.push(Message::system(msg));
                         }
-                    }
-                    "/summary" | "/总结" => {
-                        match self.handle_learn_summary() {
-                            Ok(msg) => { self.messages.push(Message::system(msg)); }
-                            Err(e) => { self.messages.push(Message::system(format!("⚠ {e}"))); }
+                        Err(e) => {
+                            self.messages.push(Message::system(format!("⚠ {e}")));
                         }
-                    }
+                    },
+                    "/summary" | "/总结" => match self.handle_learn_summary() {
+                        Ok(msg) => {
+                            self.messages.push(Message::system(msg));
+                        }
+                        Err(e) => {
+                            self.messages.push(Message::system(format!("⚠ {e}")));
+                        }
+                    },
                     cmd if cmd.starts_with("/note ") || cmd.starts_with("/笔记 ") => {
-                        let note = cmd.trim_start_matches("/note ").trim_start_matches("/笔记 ").trim();
+                        let note = cmd
+                            .trim_start_matches("/note ")
+                            .trim_start_matches("/笔记 ")
+                            .trim();
                         if note.is_empty() {
-                            self.messages.push(Message::system("用法: /note <内容>  — 记录一条笔记到 MEMORY.md"));
+                            self.messages.push(Message::system(
+                                "用法: /note <内容>  — 记录一条笔记到 MEMORY.md",
+                            ));
                         } else {
                             let md_path = self.memories_dir.join("MEMORY.md");
                             let _ = std::fs::create_dir_all(&self.memories_dir);
@@ -1010,9 +1124,13 @@ impl App {
                             let entry = format!("§ [{}] {}", now, note);
                             let mut content = crate::tools::memory_read_all(&md_path);
                             content.push_str(&entry);
-                            content = crate::tools::memory_truncate_by_section(&content, self.max_memory_md_chars);
+                            content = crate::tools::memory_truncate_by_section(
+                                &content,
+                                self.max_memory_md_chars,
+                            );
                             let _ = crate::tools::memory_atomic_write(&md_path, &content);
-                            self.messages.push(Message::system("📝 笔记已保存到 MEMORY.md"));
+                            self.messages
+                                .push(Message::system("📝 笔记已保存到 MEMORY.md"));
                         }
                     }
                     "/version" => {
@@ -1024,32 +1142,33 @@ impl App {
                         )));
                     }
                     "/compress" => {
-                        self.messages.push(Message::system(
-                            "⏳ 压缩指令已发送（下轮请求会自动触发）"));
-                    }
-                    // 教育模式斜杠命令
-                    cmd if cmd.starts_with("/course") || cmd.starts_with("/class") || cmd.starts_with("/lesson") || cmd.starts_with("/student") || cmd.starts_with("/roster") || cmd.starts_with("/courses") || cmd.starts_with("/profile") || cmd.starts_with("/report") || cmd.starts_with("/mode ") || cmd.starts_with("/auth login") || cmd.starts_with("/assignment") || cmd.starts_with("/assignments") || cmd.starts_with("/submit") || cmd.starts_with("/feedback") || cmd.starts_with("/import") || cmd.starts_with("/set ") || cmd == "/setup" => {
-                        let reply = crate::edu::handle_slash_command(cmd, &self.config_path);
-                        if !reply.is_empty() {
-                            self.messages.push(Message::system(reply));
-                        }
+                        self.messages
+                            .push(Message::system("⏳ 压缩指令已发送（下轮请求会自动触发）"));
                     }
                     cmd if cmd == "/model" || cmd.starts_with("/model ") => {
                         let rest = cmd.trim_start_matches("/model ").trim();
                         if rest.is_empty() || rest == "/model" {
-                            let provider_name = self.current_config.as_ref()
-                                .and_then(|c| if c.agent.default_provider.is_empty() { None } else { Some(c.agent.default_provider.as_str()) })
+                            let provider_name = self
+                                .current_config
+                                .as_ref()
+                                .and_then(|c| {
+                                    if c.agent.default_provider.is_empty() {
+                                        None
+                                    } else {
+                                        Some(c.agent.default_provider.as_str())
+                                    }
+                                })
                                 .unwrap_or("deepseek");
                             self.messages.push(Message::system(format!(
                                 "当前模型: {} (provider: {})\n\
                                  切换: /model set <模型名称>  ·  列表: /model list",
-                                self.stats.model,
-                                provider_name,
+                                self.stats.model, provider_name,
                             )));
                         } else if let Some(new_model) = rest.strip_prefix("set ") {
                             let new_model = new_model.trim();
                             if new_model.is_empty() {
-                                self.messages.push(Message::system("用法: /model set <模型名称>"));
+                                self.messages
+                                    .push(Message::system("用法: /model set <模型名称>"));
                             } else {
                                 // 更新 config.toml
                                 match self.set_config_value("api.model", new_model) {
@@ -1057,15 +1176,16 @@ impl App {
                                         self.stats.model = new_model.to_string();
                                         // 热切换：通过 cmd_tx 通知后台 task 立即生效
                                         if let Some(tx) = &self.cmd_tx {
-                                            let _ = tx.send(AppCommand::SetModel(new_model.to_string()));
+                                            let _ = tx
+                                                .send(AppCommand::SetModel(new_model.to_string()));
                                         }
                                         self.messages.push(Message::system(format!(
                                             "✅ 模型已切换为: {new_model}（已立即生效）\n{msg}"
                                         )));
                                     }
                                     Err(e) => {
-                                        self.messages.push(Message::system(format!(
-                                            "⚠ 切换失败: {e}")));
+                                        self.messages
+                                            .push(Message::system(format!("⚠ 切换失败: {e}")));
                                     }
                                 }
                             }
@@ -1074,7 +1194,11 @@ impl App {
                             let body = if let Some(c) = self.current_config.as_ref() {
                                 let mut lines = Vec::new();
                                 for (name, p) in &c.providers {
-                                    if p.api_key.is_empty() && !matches!(name.as_str(), "ollama" | "lmstudio") { continue; }
+                                    if p.api_key.is_empty()
+                                        && !matches!(name.as_str(), "ollama" | "lmstudio")
+                                    {
+                                        continue;
+                                    }
                                     let model = p.model.clone().unwrap_or_default();
                                     if model.is_empty() {
                                         lines.push(format!("  · {name}: (使用默认模型)"));
@@ -1082,13 +1206,17 @@ impl App {
                                         lines.push(format!("  · {name}: {model}"));
                                     }
                                 }
-                                if lines.is_empty() { "(无已配置的 provider)".into() }
-                                else { lines.join("\n") }
+                                if lines.is_empty() {
+                                    "(无已配置的 provider)".into()
+                                } else {
+                                    lines.join("\n")
+                                }
                             } else {
                                 "(未加载配置)".into()
                             };
                             self.messages.push(Message::system(format!(
-                                "可用模型列表:\n{body}\n切换: /model set <模型名称>")));
+                                "可用模型列表:\n{body}\n切换: /model set <模型名称>"
+                            )));
                         } else {
                             self.messages.push(Message::system(
                                 "用法:\n  /model            — 查看当前模型\n  /model set <名称> — 切换模型（立即生效）\n  /model list       — 列出可用模型"));
@@ -1098,11 +1226,13 @@ impl App {
                         let rest = cmd.trim_start_matches("/config ").trim();
                         if rest.is_empty() || rest == "/config" {
                             let config_path = &self.config_path;
-                            let cfg = crate::core::Config::load(config_path)
-                                .unwrap_or_default();
+                            let cfg = crate::core::Config::load(config_path).unwrap_or_default();
                             let has_key = !cfg.api_key.is_empty();
                             let key_display = if has_key {
-                                format!("sk-...{}", &cfg.api_key[cfg.api_key.len().saturating_sub(4)..])
+                                format!(
+                                    "sk-...{}",
+                                    &cfg.api_key[cfg.api_key.len().saturating_sub(4)..]
+                                )
                             } else {
                                 "未设置".into()
                             };
@@ -1125,14 +1255,16 @@ impl App {
                                 self.messages.push(Message::system(
                                     "用法: /config set <key> <value>\n\
                                      示例: /config set api.model deepseek-v4-pro\n\
-                                     /config set request.timeout_secs 120"));
+                                     /config set request.timeout_secs 120",
+                                ));
                             } else {
                                 let key = parts[0];
                                 let value = parts[1];
                                 match self.set_config_value(key, value) {
                                     Ok(msg) => self.messages.push(Message::system(msg)),
-                                    Err(e) => self.messages.push(Message::system(
-                                        format!("⚠ 配置修改失败: {e}"))),
+                                    Err(e) => self
+                                        .messages
+                                        .push(Message::system(format!("⚠ 配置修改失败: {e}"))),
                                 }
                             }
                         } else {
@@ -1142,53 +1274,71 @@ impl App {
                     }
 
                     cmd if cmd == "/skill" || cmd == "/skills" => {
-                        let skill_list = self.skill_engine.as_ref().map(|se| {
-                            se.lock().map(|engine| {
-                                let skills = engine.list();
-                                if skills.is_empty() {
-                                    "暂无技能。使用 /skill create <名称> 创建新技能。".into()
-                                } else {
-                                    let mut out = format!("可用技能 ({}):", skills.len());
-                                    for s in &skills {
-                                        out.push_str(&format!(
-                                            "\n  {} ({}) · 使用 {} 次 · 成功率 {:.0}%",
-                                            s.name,
-                                            s.model.as_deref().unwrap_or("flash"),
-                                            s.use_count,
-                                            s.success_rate() * 100.0,
-                                        ));
-                                    }
-                                    out
-                                }
-                            }).unwrap_or_else(|e| format!("技能引擎错误: {e}"))
-                        }).unwrap_or_else(|| "技能系统未初始化".into());
+                        let skill_list = self
+                            .skill_engine
+                            .as_ref()
+                            .map(|se| {
+                                se.lock()
+                                    .map(|engine| {
+                                        let skills = engine.list();
+                                        if skills.is_empty() {
+                                            "暂无技能。使用 /skill create <名称> 创建新技能。"
+                                                .into()
+                                        } else {
+                                            let mut out = format!("可用技能 ({}):", skills.len());
+                                            for s in &skills {
+                                                out.push_str(&format!(
+                                                    "\n  {} ({}) · 使用 {} 次 · 成功率 {:.0}%",
+                                                    s.name,
+                                                    s.model.as_deref().unwrap_or("flash"),
+                                                    s.use_count,
+                                                    s.success_rate() * 100.0,
+                                                ));
+                                            }
+                                            out
+                                        }
+                                    })
+                                    .unwrap_or_else(|e| format!("技能引擎错误: {e}"))
+                            })
+                            .unwrap_or_else(|| "技能系统未初始化".into());
                         self.messages.push(Message::system(skill_list));
                     }
                     cmd if cmd.starts_with("/skill ") || cmd.starts_with("/skills ") => {
-                        let rest = cmd.trim_start_matches("/skill ").trim_start_matches("/skills ");
+                        let rest = cmd
+                            .trim_start_matches("/skill ")
+                            .trim_start_matches("/skills ");
                         let parts: Vec<&str> = rest.splitn(2, ' ').collect();
                         let action = parts[0];
                         let arg = parts.get(1).copied().unwrap_or("");
                         match action {
                             "list" => {
                                 // 复用上面的展示逻辑
-                                let list = self.skill_engine.as_ref().map(|se| {
-                                    se.lock().map(|engine| {
-                                        let skills = engine.list();
-                                        if skills.is_empty() {
-                                            "暂无技能".into()
-                                        } else {
-                                            let mut out = format!("技能列表 ({}):", skills.len());
-                                            for s in &skills {
-                                                out.push_str(&format!(
-                                                    "\n  {} · {}次 · {:.0}%",
-                                                    s.name, s.use_count, s.success_rate() * 100.0,
-                                                ));
-                                            }
-                                            out
-                                        }
-                                    }).unwrap_or_else(|e| format!("错误: {e}"))
-                                }).unwrap_or_else(|| "技能系统未初始化".into());
+                                let list = self
+                                    .skill_engine
+                                    .as_ref()
+                                    .map(|se| {
+                                        se.lock()
+                                            .map(|engine| {
+                                                let skills = engine.list();
+                                                if skills.is_empty() {
+                                                    "暂无技能".into()
+                                                } else {
+                                                    let mut out =
+                                                        format!("技能列表 ({}):", skills.len());
+                                                    for s in &skills {
+                                                        out.push_str(&format!(
+                                                            "\n  {} · {}次 · {:.0}%",
+                                                            s.name,
+                                                            s.use_count,
+                                                            s.success_rate() * 100.0,
+                                                        ));
+                                                    }
+                                                    out
+                                                }
+                                            })
+                                            .unwrap_or_else(|e| format!("错误: {e}"))
+                                    })
+                                    .unwrap_or_else(|| "技能系统未初始化".into());
                                 self.messages.push(Message::system(list));
                             }
                             "create" if !arg.is_empty() => {
@@ -1210,13 +1360,19 @@ impl App {
                                 }
                             }
                             "optimize" | "suggest" => {
-                                let suggestions = self.skill_engine.as_ref().map(|se| {
-                                    se.lock().map(|engine| {
-                                        engine.suggest_optimizations().join("\n")
-                                    }).unwrap_or_else(|e| format!("错误: {e}"))
-                                }).unwrap_or_else(|| "技能系统未初始化".into());
-                                self.messages.push(Message::system(
-                                    format!("📊 进化建议:\n{}", suggestions)));
+                                let suggestions = self
+                                    .skill_engine
+                                    .as_ref()
+                                    .map(|se| {
+                                        se.lock()
+                                            .map(|engine| engine.suggest_optimizations().join("\n"))
+                                            .unwrap_or_else(|e| format!("错误: {e}"))
+                                    })
+                                    .unwrap_or_else(|| "技能系统未初始化".into());
+                                self.messages.push(Message::system(format!(
+                                    "📊 进化建议:\n{}",
+                                    suggestions
+                                )));
                             }
                             "search" if !arg.is_empty() => {
                                 let query = arg;
@@ -1224,12 +1380,17 @@ impl App {
                                     if let Ok(engine) = se.lock() {
                                         let results = engine.search(query);
                                         if results.is_empty() {
-                                            self.messages.push(Message::system(
-                                                format!("未找到与「{query}」相关的技能")));
+                                            self.messages.push(Message::system(format!(
+                                                "未找到与「{query}」相关的技能"
+                                            )));
                                         } else {
                                             let mut out = format!("搜索结果 ({}):", results.len());
                                             for s in &results {
-                                                out.push_str(&format!("\n  {} · {:.0}%", s.name, s.success_rate() * 100.0));
+                                                out.push_str(&format!(
+                                                    "\n  {} · {:.0}%",
+                                                    s.name,
+                                                    s.success_rate() * 100.0
+                                                ));
                                             }
                                             self.messages.push(Message::system(out));
                                         }
@@ -1243,14 +1404,23 @@ impl App {
                                 let new_body = parts.get(1).copied().unwrap_or("");
                                 if new_body.is_empty() {
                                     self.messages.push(Message::system(
-                                        "用法: /skill edit <名称> <新的正文内容>"));
+                                        "用法: /skill edit <名称> <新的正文内容>",
+                                    ));
                                 } else if let Some(ref se) = self.skill_engine {
                                     if let Ok(mut engine) = se.lock() {
-                                        match engine.update_skill(target_name, None, Some(new_body), None, None) {
-                                            Ok(_) => self.messages.push(Message::system(
-                                                format!("✅ 技能「{target_name}」已更新（补丁进化）"))),
-                                            Err(e) => self.messages.push(Message::system(
-                                                format!("⚠ 更新失败: {e}"))),
+                                        match engine.update_skill(
+                                            target_name,
+                                            None,
+                                            Some(new_body),
+                                            None,
+                                            None,
+                                        ) {
+                                            Ok(_) => self.messages.push(Message::system(format!(
+                                                "✅ 技能「{target_name}」已更新（补丁进化）"
+                                            ))),
+                                            Err(e) => self
+                                                .messages
+                                                .push(Message::system(format!("⚠ 更新失败: {e}"))),
                                         }
                                     }
                                 }
@@ -1261,11 +1431,14 @@ impl App {
                                     if let Ok(mut engine) = se.lock() {
                                         match engine.delete(name) {
                                             Ok(true) => self.messages.push(Message::system(
-                                                format!("🗑 技能「{name}」已删除"))),
+                                                format!("🗑 技能「{name}」已删除"),
+                                            )),
                                             Ok(false) => self.messages.push(Message::system(
-                                                format!("⚠ 技能「{name}」不存在"))),
-                                            Err(e) => self.messages.push(Message::system(
-                                                format!("⚠ 删除失败: {e}"))),
+                                                format!("⚠ 技能「{name}」不存在"),
+                                            )),
+                                            Err(e) => self
+                                                .messages
+                                                .push(Message::system(format!("⚠ 删除失败: {e}"))),
                                         }
                                     }
                                 }
@@ -1276,8 +1449,9 @@ impl App {
                                     if let Ok(mut engine) = se.lock() {
                                         let pinned = engine.is_pinned(&name);
                                         if pinned {
-                                            self.messages.push(Message::system(
-                                                format!("📌 技能「{name}」已被钉住")));
+                                            self.messages.push(Message::system(format!(
+                                                "📌 技能「{name}」已被钉住"
+                                            )));
                                         } else {
                                             match engine.set_pinned(&name, true) {
                                                 Ok(()) => self.messages.push(Message::system(
@@ -1294,10 +1468,12 @@ impl App {
                                 if let Some(ref se) = self.skill_engine {
                                     if let Ok(mut engine) = se.lock() {
                                         match engine.set_pinned(&name, false) {
-                                            Ok(()) => self.messages.push(Message::system(
-                                                format!("📌 技能「{name}」已取消钉住"))),
-                                            Err(e) => self.messages.push(Message::system(
-                                                format!("⚠ 取消钉住失败: {e}"))),
+                                            Ok(()) => self.messages.push(Message::system(format!(
+                                                "📌 技能「{name}」已取消钉住"
+                                            ))),
+                                            Err(e) => self.messages.push(Message::system(format!(
+                                                "⚠ 取消钉住失败: {e}"
+                                            ))),
                                         }
                                     }
                                 }
@@ -1308,8 +1484,11 @@ impl App {
                             }
                         }
                     }
-                    cmd if cmd.starts_with("/回忆 ") || cmd.starts_with("/回忆　")
-                        || cmd.starts_with("/recall ") || cmd.starts_with("/remember ") => {
+                    cmd if cmd.starts_with("/回忆 ")
+                        || cmd.starts_with("/回忆　")
+                        || cmd.starts_with("/recall ")
+                        || cmd.starts_with("/remember ") =>
+                    {
                         let query = cmd
                             .trim_start_matches("/回忆 ")
                             .trim_start_matches("/回忆　")
@@ -1320,12 +1499,16 @@ impl App {
                             if let Ok(mem_lock) = mem.lock() {
                                 match mem_lock.search(query, 10) {
                                     Ok(results) if results.is_empty() => {
-                                        self.messages.push(Message::system(
-                                            format!("未找到与「{}」相关的记忆", query)));
+                                        self.messages.push(Message::system(format!(
+                                            "未找到与「{}」相关的记忆",
+                                            query
+                                        )));
                                     }
                                     Ok(results) => {
-                                        self.messages.push(Message::system(
-                                            format!("找到 {} 条相关记忆:", results.len())));
+                                        self.messages.push(Message::system(format!(
+                                            "找到 {} 条相关记忆:",
+                                            results.len()
+                                        )));
                                         for entry in &results {
                                             self.messages.push(Message::system(format!(
                                                 "  [{:.9}] {}",
@@ -1335,8 +1518,8 @@ impl App {
                                         }
                                     }
                                     Err(e) => {
-                                        self.messages.push(Message::system(
-                                            format!("搜索失败: {e}")));
+                                        self.messages
+                                            .push(Message::system(format!("搜索失败: {e}")));
                                     }
                                 }
                             }
@@ -1345,13 +1528,21 @@ impl App {
                         }
                     }
                     "/归档" | "/archive" => {
-                        let text: String = self.messages.iter()
+                        let text: String = self
+                            .messages
+                            .iter()
                             .filter(|m| m.role != Role::System)
-                            .map(|m| format!("{}: {}", match m.role {
-                                Role::User => "用户",
-                                Role::Assistant => "AI",
-                                Role::System => "系统",
-                            }, m.content))
+                            .map(|m| {
+                                format!(
+                                    "{}: {}",
+                                    match m.role {
+                                        Role::User => "用户",
+                                        Role::Assistant => "AI",
+                                        Role::System => "系统",
+                                    },
+                                    m.content
+                                )
+                            })
                             .collect::<Vec<_>>()
                             .join("\n");
                         if text.is_empty() {
@@ -1360,12 +1551,15 @@ impl App {
                             if let Ok(mut mem_lock) = mem.lock() {
                                 let preview: String = text.chars().take(500).collect();
                                 let summary = format!("【会话摘要】\n{}", preview);
-                                match mem_lock.remember(&summary, &["归档", "会话"], "rhermes") {
+                                match mem_lock.remember(&summary, &["归档", "会话"], "rhermes")
+                                {
                                     Ok(_) => {
-                                        self.messages.push(Message::system("✅ 当前对话已归档到长期记忆"));
+                                        self.messages
+                                            .push(Message::system("✅ 当前对话已归档到长期记忆"));
                                     }
                                     Err(e) => {
-                                        self.messages.push(Message::system(format!("归档失败: {e}")));
+                                        self.messages
+                                            .push(Message::system(format!("归档失败: {e}")));
                                     }
                                 }
                             }
@@ -1374,10 +1568,13 @@ impl App {
                         }
                     }
                     _ => {
-                        let (is_plan, plan_input) = if let Some(task) = input.strip_prefix("/plan ") {
+                        let (is_plan, plan_input) = if let Some(task) = input.strip_prefix("/plan ")
+                        {
                             (true, task.to_string())
                         } else if input == "/plan" {
-                            self.messages.push(Message::system("用法: /plan <任务描述> — 先输出结构化计划，确认后执行"));
+                            self.messages.push(Message::system(
+                                "用法: /plan <任务描述> — 先输出结构化计划，确认后执行",
+                            ));
                             return;
                         } else {
                             (false, input.clone())
@@ -1413,7 +1610,11 @@ impl App {
                                 self.messages.push(Message::system("⚠ 通道未挂接"));
                             }
                         } else if let Some(tx) = &self.cmd_tx {
-                            let _ = tx.send(AppCommand::SendMessage(if is_plan { plan_input } else { input }));
+                            let _ = tx.send(AppCommand::SendMessage(if is_plan {
+                                plan_input
+                            } else {
+                                input
+                            }));
                             self.running = true;
                             self.response_start = Some(Instant::now());
                             self.stall_warned = false;
@@ -1514,7 +1715,8 @@ impl App {
                     self.suggestion_idx = (self.suggestion_idx + 1) % len;
                 } else {
                     // ↓：浏览输入历史（下一条）
-                    if !self.input_history.is_empty() && self.history_idx < self.input_history.len() {
+                    if !self.input_history.is_empty() && self.history_idx < self.input_history.len()
+                    {
                         self.history_idx += 1;
                         if self.history_idx < self.input_history.len() {
                             self.input = self.input_history[self.history_idx].clone();
@@ -1591,9 +1793,7 @@ impl App {
                 let search = lower.trim_start_matches('/');
                 matches = ALL_COMMANDS
                     .iter()
-                    .filter(|(cmd, _)| {
-                        cmd.contains(&lower) || cmd.contains(search)
-                    })
+                    .filter(|(cmd, _)| cmd.contains(&lower) || cmd.contains(search))
                     .map(|(cmd, _)| *cmd)
                     .collect();
             }
@@ -1674,13 +1874,12 @@ impl App {
     fn render_title_bar(&self, frame: &mut Frame, area: Rect) {
         let now = Local::now().format("%H:%M:%S");
         // 如果 OMNIRoute 路由到了与配置不同的后端模型，显示出来
-        let model_display = if !self.stats.routed_model.is_empty()
-            && self.stats.routed_model != self.stats.model
-        {
-            format!("{} → {}", self.stats.model, self.stats.routed_model)
-        } else {
-            self.stats.model.clone()
-        };
+        let model_display =
+            if !self.stats.routed_model.is_empty() && self.stats.routed_model != self.stats.model {
+                format!("{} → {}", self.stats.model, self.stats.routed_model)
+            } else {
+                self.stats.model.clone()
+            };
         let latency_display = if self.stats.last_latency_ms > 0 {
             format!(" · {}ms", self.stats.last_latency_ms)
         } else {
@@ -1757,7 +1956,8 @@ impl App {
 
         // 滚动偏移：从底部开始显示
         let scroll = if total_rows > visible_height {
-            self.scroll_offset.min(total_rows.saturating_sub(visible_height))
+            self.scroll_offset
+                .min(total_rows.saturating_sub(visible_height))
         } else {
             0
         };
@@ -1815,7 +2015,12 @@ impl App {
             };
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled(prefix, Style::default().fg(b.prefix_style.0).add_modifier(b.prefix_style.1)),
+                    Span::styled(
+                        prefix,
+                        Style::default()
+                            .fg(b.prefix_style.0)
+                            .add_modifier(b.prefix_style.1),
+                    ),
                     Span::raw(" │ "),
                 ])),
                 chunks[0],
@@ -1825,8 +2030,7 @@ impl App {
             if !b.content.is_empty() {
                 let md_lines = render_markdown(&b.content);
                 frame.render_widget(
-                    Paragraph::new(Text::from(md_lines))
-                        .style(Style::default().fg(Color::White)),
+                    Paragraph::new(Text::from(md_lines)).style(Style::default().fg(Color::White)),
                     chunks[1],
                 );
             }
@@ -1838,9 +2042,16 @@ impl App {
                     frame.render_widget(
                         Paragraph::new(Line::from(Span::styled(
                             "▊",
-                            Style::default().fg(Color::Cyan).add_modifier(Modifier::SLOW_BLINK),
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::SLOW_BLINK),
                         ))),
-                        Rect { x: chunks[1].x, y: cy, width: chunks[1].width, height: 1 },
+                        Rect {
+                            x: chunks[1].x,
+                            y: cy,
+                            width: chunks[1].width,
+                            height: 1,
+                        },
                     );
                 }
             }
@@ -1856,12 +2067,15 @@ impl App {
                     .fg(Color::DarkGray)
                     .add_modifier(Modifier::DIM),
             )));
-            frame.render_widget(scroll_bar, Rect {
-                x: inner.x,
-                y: inner.y,
-                width: inner.width,
-                height: 1,
-            });
+            frame.render_widget(
+                scroll_bar,
+                Rect {
+                    x: inner.x,
+                    y: inner.y,
+                    width: inner.width,
+                    height: 1,
+                },
+            );
         }
     }
 
@@ -1900,48 +2114,54 @@ impl App {
             // 响应时间 & 状态（最前面）
             Span::styled(
                 format!(" ⏱ {}s ", timer_secs),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 status_icon,
-                Style::default().fg(if self.running { Color::Yellow } else { Color::Green }),
+                Style::default().fg(if self.running {
+                    Color::Yellow
+                } else {
+                    Color::Green
+                }),
             ),
             Span::raw(" │ "),
-
             // 本轮成本
             Span::styled(
                 format!("⚡ ¥{:.4} ", s.round_cost_cny),
                 Style::default().fg(cost_color).add_modifier(Modifier::BOLD),
             ),
             Span::raw("│ "),
-
             // 累计
             Span::styled(
                 format!(" 📊 ¥{:.4} ", s.total_cost_cny),
                 Style::default().fg(Color::Yellow),
             ),
             Span::raw(" │ "),
-
             // Token 用量
             Span::styled(
                 format!("📝 {}→{} ", s.input_tokens, s.output_tokens),
                 Style::default().fg(Color::Cyan),
             ),
             Span::raw(" │ "),
-
             // 缓存命中
             Span::styled(
-                format!("🔄 {:.1}% h={} m={} ", s.cache_hit_rate, s.cache_hit_tokens, s.cache_miss_tokens),
+                format!(
+                    "🔄 {:.1}% h={} m={} ",
+                    s.cache_hit_rate, s.cache_hit_tokens, s.cache_miss_tokens
+                ),
                 Style::default().fg(cache_color),
             ),
             Span::raw(" │ "),
-
             // 余额
             {
                 if s.balance_cny > 0.0 {
                     Span::styled(
                         format!(" 💰 ¥{:.2} ", s.balance_cny),
-                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
                     )
                 } else {
                     Span::styled(" 💰 --- ", Style::default().fg(Color::DarkGray))
@@ -1951,10 +2171,11 @@ impl App {
         if let Some(t) = &self.learn_topic {
             parts.push(Span::styled(
                 format!(" 📚 {t} "),
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
             ));
         }
-
 
         let bar = Paragraph::new(Line::from(parts))
             .style(Style::default().bg(Color::Black).fg(Color::White));
@@ -1990,19 +2211,17 @@ impl App {
             let prefix = if i == idx { "▶" } else { " " };
             lines.push(Line::from(vec![
                 Span::styled(format!("{} {}", prefix, cmd), style),
-                Span::styled(format!("  — {}", desc), Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    format!("  — {}", desc),
+                    Style::default().fg(Color::DarkGray),
+                ),
             ]));
         }
 
         // 计算弹窗宽度（命令 + 描述 + 边距）
         let max_width = lines
             .iter()
-            .map(|l| {
-                l.spans
-                    .iter()
-                    .map(|s| s.content.len())
-                    .sum::<usize>()
-            })
+            .map(|l| l.spans.iter().map(|s| s.content.len()).sum::<usize>())
             .max()
             .unwrap_or(30)
             .min(60) as u16;
@@ -2029,18 +2248,16 @@ impl App {
     /// 从文件加载会话
     fn load_session(path: &PathBuf) -> Vec<Message> {
         match std::fs::read_to_string(path) {
-            Ok(json) => {
-                match serde_json::from_str::<Vec<Message>>(&json) {
-                    Ok(msgs) => {
-                        tracing::info!("已加载会话: {} 条消息", msgs.len());
-                        msgs
-                    }
-                    Err(e) => {
-                        tracing::warn!("会话文件解析失败: {e}");
-                        Vec::new()
-                    }
+            Ok(json) => match serde_json::from_str::<Vec<Message>>(&json) {
+                Ok(msgs) => {
+                    tracing::info!("已加载会话: {} 条消息", msgs.len());
+                    msgs
                 }
-            }
+                Err(e) => {
+                    tracing::warn!("会话文件解析失败: {e}");
+                    Vec::new()
+                }
+            },
             Err(_) => Vec::new(),
         }
     }
@@ -2053,11 +2270,16 @@ impl App {
         // 优先尝试保存到 SQLite
         if let Some(ref mem) = self.memory {
             if let Ok(engine) = mem.lock() {
-                let session_id = self.debug.as_ref()
+                let session_id = self
+                    .debug
+                    .as_ref()
                     .and_then(|d| d.lock().ok())
                     .map(|d| d.session_id.clone())
                     .unwrap_or_else(|| chrono::Utc::now().timestamp_millis().to_string());
-                if engine.save_session_messages(&session_id, &self.messages).is_ok() {
+                if engine
+                    .save_session_messages(&session_id, &self.messages)
+                    .is_ok()
+                {
                     tracing::debug!("会话已保存到 SQLite: {} 条消息", self.messages.len());
                     return;
                 }
@@ -2082,7 +2304,9 @@ impl App {
     fn export_debug(&self) {
         if let Some(ref d) = self.debug {
             if let Ok(dbg) = d.lock() {
-                let debug_dir = self.memories_dir.parent()
+                let debug_dir = self
+                    .memories_dir
+                    .parent()
                     .unwrap_or(std::path::Path::new("."))
                     .join("debug");
                 let _ = std::fs::create_dir_all(&debug_dir);
@@ -2111,7 +2335,10 @@ impl App {
                 if self.running && self.streaming_buffer.is_empty() {
                     self.running = false;
                     self.response_start.take();
-                    self.messages.retain(|m| !(m.role == Role::System && (m.content.starts_with("⏳") || m.content.starts_with("🔧"))));
+                    self.messages.retain(|m| {
+                        !(m.role == Role::System
+                            && (m.content.starts_with("⏳") || m.content.starts_with("🔧")))
+                    });
                 }
             }
         }
@@ -2156,8 +2383,8 @@ impl App {
     /// Set a config value by dotted key path (e.g. "api.model" -> deepseek-v4-pro)
     fn set_config_value(&self, key: &str, value: &str) -> Result<String, String> {
         let config_path = &self.config_path;
-        let mut cfg = crate::core::Config::load(config_path)
-            .map_err(|e| format!("加载配置失败: {e}"))?;
+        let mut cfg =
+            crate::core::Config::load(config_path).map_err(|e| format!("加载配置失败: {e}"))?;
 
         match key {
             "api.model" => {
@@ -2174,55 +2401,71 @@ impl App {
             }
             "api.base_url" => cfg.api.base_url = value.to_string(),
             "request.timeout_secs" => {
-                cfg.request.timeout_secs = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.request.timeout_secs =
+                    value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "request.max_retries" => {
-                cfg.request.max_retries = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.request.max_retries =
+                    value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "memory.max_memory_md_chars" => {
-                cfg.memory.max_memory_md_chars = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.memory.max_memory_md_chars =
+                    value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "memory.user_profile_enabled" => {
-                cfg.memory.user_profile_enabled = value.parse()
+                cfg.memory.user_profile_enabled = value
+                    .parse()
                     .map_err(|_| format!("无效的布尔值: {value}，请输入 true 或 false"))?;
             }
             "display.tool_result_max_chars" => {
-                cfg.display.tool_result_max_chars = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.display.tool_result_max_chars =
+                    value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "agent.max_rounds" => {
-                cfg.agent.max_rounds = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.agent.max_rounds = value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "agent.compression_ratio" => {
-                cfg.agent.compression_ratio = value.parse()
-                    .map_err(|_| format!("无效的数字: {value}"))?;
+                cfg.agent.compression_ratio =
+                    value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
             "debug.enabled" => {
-                cfg.debug.enabled = value.parse()
+                cfg.debug.enabled = value
+                    .parse()
                     .map_err(|_| format!("无效的布尔值: {value}，请输入 true 或 false"))?;
             }
-            _ => return Err(format!("不支持的配置项: {key}\n支持的项: api.model, api.base_url, request.timeout_secs, request.max_retries, memory.max_memory_md_chars, memory.user_profile_enabled, display.tool_result_max_chars, agent.max_rounds, agent.compression_ratio, debug.enabled")),
+            _ => {
+                return Err(format!(
+                    "不支持的配置项: {key}\n支持的项: api.model, api.base_url, request.timeout_secs, request.max_retries, memory.max_memory_md_chars, memory.user_profile_enabled, display.tool_result_max_chars, agent.max_rounds, agent.compression_ratio, debug.enabled"
+                ));
+            }
         }
 
         cfg.save(config_path)
             .map_err(|e| format!("保存配置失败: {e}"))?;
 
-        Ok(format!("✅ 已更新 {key} = {value}\n配置已保存到 {}\n重启程序后生效（部分配置支持热重载）", config_path.display()))
+        Ok(format!(
+            "✅ 已更新 {key} = {value}\n配置已保存到 {}\n重启程序后生效（部分配置支持热重载）",
+            config_path.display()
+        ))
     }
 
     fn archive_session(&self) {
         // USER.md 写入已全部收敛到 memory 工具，退出时不再额外写文件。
-        let text: String = self.messages.iter()
+        let text: String = self
+            .messages
+            .iter()
             .filter(|m| m.role != Role::System)
-            .map(|m| format!("{}: {}", match m.role {
-                Role::User => "用户",
-                Role::Assistant => "AI",
-                Role::System => "系统",
-            }, m.content))
+            .map(|m| {
+                format!(
+                    "{}: {}",
+                    match m.role {
+                        Role::User => "用户",
+                        Role::Assistant => "AI",
+                        Role::System => "系统",
+                    },
+                    m.content
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         if text.is_empty() {
@@ -2296,7 +2539,17 @@ mod tests {
 
     #[test]
     fn test_app_new_creates_welcome_messages() {
-        let app = App::new("portable", test_dispatcher(), None, None, false, PathBuf::from(""), 5000, PathBuf::from(""), Arc::new(Mutex::new(crate::debug::SessionDebug::new())));
+        let app = App::new(
+            "portable",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
         assert!(!app.messages.is_empty());
         assert!(app.messages[0].content.contains("RHermes v"));
         assert!(app.messages[0].content.contains("portable"));
@@ -2304,7 +2557,17 @@ mod tests {
 
     #[test]
     fn test_app_initial_state() {
-        let app = App::new("portable", test_dispatcher(), None, None, false, PathBuf::from(""), 5000, PathBuf::from(""), Arc::new(Mutex::new(crate::debug::SessionDebug::new())));
+        let app = App::new(
+            "portable",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
         assert!(!app.should_quit);
         assert!(!app.running);
         assert!(app.input.is_empty());
@@ -2321,8 +2584,8 @@ mod tests {
             total_tokens: 1100,
             prompt_cache_hit_tokens: 800,
             prompt_cache_miss_tokens: 200,
-        cached_tokens: None,
-        reasoning_tokens: None,
+            cached_tokens: None,
+            reasoning_tokens: None,
         };
 
         stats.update_from_usage(&usage);
@@ -2341,8 +2604,8 @@ mod tests {
             total_tokens: 110,
             prompt_cache_hit_tokens: 0,
             prompt_cache_miss_tokens: 0,
-        cached_tokens: None,
-        reasoning_tokens: None,
+            cached_tokens: None,
+            reasoning_tokens: None,
         };
 
         stats.update_from_usage(&usage);
@@ -2351,7 +2614,17 @@ mod tests {
 
     #[test]
     fn test_handle_key_enter_without_api() {
-        let mut app = App::new("test", test_dispatcher(), None, None, false, PathBuf::from(""), 5000, PathBuf::from(""), Arc::new(Mutex::new(crate::debug::SessionDebug::new())));
+        let mut app = App::new(
+            "test",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
         app.input = "hello".into();
         app.cursor_pos = 5;
 
@@ -2367,14 +2640,34 @@ mod tests {
 
     #[test]
     fn test_handle_key_quit() {
-        let mut app = App::new("test", test_dispatcher(), None, None, false, PathBuf::from(""), 5000, PathBuf::from(""), Arc::new(Mutex::new(crate::debug::SessionDebug::new())));
+        let mut app = App::new(
+            "test",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
         app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
         assert!(app.should_quit);
     }
 
     #[test]
     fn test_handle_key_text_input() {
-        let mut app = App::new("test", test_dispatcher(), None, None, false, PathBuf::from(""), 5000, PathBuf::from(""), Arc::new(Mutex::new(crate::debug::SessionDebug::new())));
+        let mut app = App::new(
+            "test",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         assert_eq!(app.input, "a");
         assert_eq!(app.cursor_pos, 1);

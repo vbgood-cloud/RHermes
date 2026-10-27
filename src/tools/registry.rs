@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -54,12 +53,7 @@ pub struct ParamDef {
 }
 
 impl ParamDef {
-    pub fn new(
-        name: &str,
-        param_type: ParamType,
-        description: &str,
-        required: bool,
-    ) -> Self {
+    pub fn new(name: &str, param_type: ParamType, description: &str, required: bool) -> Self {
         Self {
             name: name.to_string(),
             param_type,
@@ -247,7 +241,8 @@ impl ToolRegistry {
 
     /// 获取所有工具的（名称, 工具）对
     pub fn all_entries(&self) -> Vec<(String, Arc<dyn Tool>)> {
-        self.tools.iter()
+        self.tools
+            .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     }
@@ -311,8 +306,14 @@ mod tests {
     #[tokio::test]
     async fn test_tool_registry_register_and_get() {
         let registry = ToolRegistry::new()
-            .register(MockTool { name: "mock_read".into(), safe: true })
-            .register(MockTool { name: "mock_write".into(), safe: false });
+            .register(MockTool {
+                name: "mock_read".into(),
+                safe: true,
+            })
+            .register(MockTool {
+                name: "mock_write".into(),
+                safe: false,
+            });
 
         assert_eq!(registry.len(), 2);
 
@@ -325,7 +326,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_tool_execution() {
-        let tool = MockTool { name: "test".into(), safe: true };
+        let tool = MockTool {
+            name: "test".into(),
+            safe: true,
+        };
         let args = serde_json::json!({"input": "hello"});
         let result = tool.execute(args).await.unwrap();
         assert_eq!(result, "mock: hello");
@@ -333,7 +337,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_tool_missing_param() {
-        let tool = MockTool { name: "test".into(), safe: true };
+        let tool = MockTool {
+            name: "test".into(),
+            safe: true,
+        };
         let result = tool.execute(serde_json::json!({})).await;
         assert!(result.is_err());
     }
@@ -341,9 +348,18 @@ mod tests {
     #[test]
     fn test_registry_parallel_safe_names() {
         let registry = ToolRegistry::new()
-            .register(MockTool { name: "read".into(), safe: true })
-            .register(MockTool { name: "search".into(), safe: true })
-            .register(MockTool { name: "write".into(), safe: false });
+            .register(MockTool {
+                name: "read".into(),
+                safe: true,
+            })
+            .register(MockTool {
+                name: "search".into(),
+                safe: true,
+            })
+            .register(MockTool {
+                name: "write".into(),
+                safe: false,
+            });
 
         let safe_names = registry.parallel_safe_names();
         assert!(safe_names.iter().any(|n| n == "read"));

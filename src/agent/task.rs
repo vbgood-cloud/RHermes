@@ -48,12 +48,10 @@ pub async fn run_sub_agent(
 
     let request = ChatRequest {
         model: config.api.model.clone(),
-        messages: vec![
-            crate::api::ApiMessage {
-                role: "system".into(),
-                content: system_prompt,
-            },
-        ],
+        messages: vec![crate::api::ApiMessage {
+            role: "system".into(),
+            content: system_prompt,
+        }],
         stream: false,
         max_tokens: Some(2048),
         temperature: None,
@@ -114,12 +112,10 @@ pub async fn auto_refine_skill(
 
     let tools = crate::tools::all_tool_defs();
 
-    let mut messages = vec![
-        crate::api::ApiMessage {
-            role: "system".into(),
-            content: system_prompt,
-        },
-    ];
+    let mut messages = vec![crate::api::ApiMessage {
+        role: "system".into(),
+        content: system_prompt,
+    }];
 
     for _round in 0..max_iterations {
         let request = ChatRequest {
@@ -143,7 +139,9 @@ pub async fn auto_refine_skill(
 
                             // 执行 skill_manage 工具
                             if tool_name == "skill_manage" {
-                                if let Ok(args) = serde_json::from_str::<serde_json::Value>(args_str) {
+                                if let Ok(args) =
+                                    serde_json::from_str::<serde_json::Value>(args_str)
+                                {
                                     let engine_arc = match crate::tools::get_global_skill_engine() {
                                         Some(e) => e,
                                         None => {
@@ -154,7 +152,8 @@ pub async fn auto_refine_skill(
                                             continue;
                                         }
                                     };
-                                    let mut engine = engine_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                    let mut engine =
+                                        engine_arc.lock().unwrap_or_else(|e| e.into_inner());
 
                                     let name = args["name"].as_str().unwrap_or("unknown");
                                     let description = args["description"].as_str().unwrap_or("");
@@ -162,14 +161,28 @@ pub async fn auto_refine_skill(
                                     let category = args.get("category").and_then(|v| v.as_str());
 
                                     if engine.get(name).is_some() {
-                                        let _ = engine.update_skill(name, Some(description), Some(body), None, None);
+                                        let _ = engine.update_skill(
+                                            name,
+                                            Some(description),
+                                            Some(body),
+                                            None,
+                                            None,
+                                        );
                                         messages.push(crate::api::ApiMessage {
                                             role: "assistant".into(),
                                             content: format!("已更新技能「{name}」"),
                                         });
                                     } else {
-                                        let skill_body = format!("---\nname: {name}\ndescription: {description}\nrun_as: subagent\n---\n\n# {name}\n\n{body}");
-                                        let _ = engine.create_with_category(name, category, description, &skill_body, crate::agent::RunAs::Subagent);
+                                        let skill_body = format!(
+                                            "---\nname: {name}\ndescription: {description}\nrun_as: subagent\n---\n\n# {name}\n\n{body}"
+                                        );
+                                        let _ = engine.create_with_category(
+                                            name,
+                                            category,
+                                            description,
+                                            &skill_body,
+                                            crate::agent::RunAs::Subagent,
+                                        );
                                         messages.push(crate::api::ApiMessage {
                                             role: "assistant".into(),
                                             content: format!("已创建技能「{name}」"),
@@ -179,7 +192,9 @@ pub async fn auto_refine_skill(
                             } else {
                                 messages.push(crate::api::ApiMessage {
                                     role: "assistant".into(),
-                                    content: format!("工具「{tool_name}」执行失败（自动提炼仅支持 skill_manage）"),
+                                    content: format!(
+                                        "工具「{tool_name}」执行失败（自动提炼仅支持 skill_manage）"
+                                    ),
                                 });
                             }
                         }

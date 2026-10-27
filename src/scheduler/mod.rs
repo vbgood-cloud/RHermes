@@ -65,7 +65,8 @@ impl Scheduler {
                 Err(e) => {
                     tracing::warn!(
                         "[Scheduler] 任务 '{}' cron 表达式无效 '{}': {e}，跳过",
-                        t.name, t.cron
+                        t.name,
+                        t.cron
                     );
                 }
             }
@@ -131,10 +132,7 @@ impl Scheduler {
                 for next_time in schedule.upcoming(chrono::Utc) {
                     let now_utc = chrono::Utc::now();
                     if let Ok(dur) = (next_time - now_utc).to_std() {
-                        tracing::info!(
-                            "[Scheduler][{name}] 等待 {}s 后触发",
-                            dur.as_secs()
-                        );
+                        tracing::info!("[Scheduler][{name}] 等待 {}s 后触发", dur.as_secs());
                         tokio::time::sleep(dur).await;
                     }
 
@@ -147,17 +145,19 @@ impl Scheduler {
                     );
 
                     // 创建独立的 AgentSession 执行任务
-                    let sink = Arc::new(CaptureSink { result: Mutex::new(String::new()) });
+                    let sink = Arc::new(CaptureSink {
+                        result: Mutex::new(String::new()),
+                    });
                     let mut session = AgentSession::new(
                         format!("scheduler_{name}"),
                         system_prompt.clone(),
                         dispatcher.clone(),
-                        None,  // memory
-                        None,  // skill_engine
+                        None, // memory
+                        None, // skill_engine
                         transport.clone(),
                         sink.clone(),
                         session_config.clone(),
-                        None,  // debug
+                        None, // debug
                     );
 
                     session.handle_message(&prompt).await;

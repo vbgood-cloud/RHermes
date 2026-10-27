@@ -12,16 +12,16 @@ mod types;
 pub use manager::ChannelManager;
 pub use types::InboundMessage;
 
+pub mod gui;
+pub mod qq;
+pub mod telegram;
+pub mod web;
 pub mod wechat;
 pub mod wecom;
-pub mod telegram;
-pub mod qq;
-pub mod web;
-pub mod gui;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use tokio::sync::broadcast;

@@ -230,12 +230,19 @@ impl Context {
         }
 
         // 对中间历史消息生成结构化 6 段式摘要
-        let history_text: String = history_msgs.iter()
-            .map(|m| format!("{}: {}", match m.role {
-                crate::tui::Role::User => "用户",
-                crate::tui::Role::Assistant => "AI",
-                crate::tui::Role::System => "系统",
-            }, m.content))
+        let history_text: String = history_msgs
+            .iter()
+            .map(|m| {
+                format!(
+                    "{}: {}",
+                    match m.role {
+                        crate::tui::Role::User => "用户",
+                        crate::tui::Role::Assistant => "AI",
+                        crate::tui::Role::System => "系统",
+                    },
+                    m.content
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let summary = summarizer(&history_text);
@@ -244,7 +251,7 @@ impl Context {
         keep.push(Message::new(
             crate::tui::Role::System,
             format!(
-"【历史摘要】以下为中间 {} 条对话的结构化摘要：
+                "【历史摘要】以下为中间 {} 条对话的结构化摘要：
 
 ## Goal
 {}
@@ -322,7 +329,7 @@ impl Context {
         &self.system_prompt
     }
 
-    /// 热更新系统提示词（用于 edu 学习模式切换）
+    /// 热更新系统提示词（如知识库学习模式切换）
     ///
     /// 重建三层 prefix 并重新冻结。已有的对话日志保留。
     /// 注意：这会使 DeepSeek prefix cache 失效，应仅在模式切换时调用。
@@ -572,7 +579,10 @@ mod tests {
     fn test_needs_compress_triggers_after_threshold() {
         let mut ctx = Context::new("system prompt");
         for i in 0..50 {
-            ctx.push_to_log(Message::new(Role::User, format!("消息{i} {}", "x".repeat(200))));
+            ctx.push_to_log(Message::new(
+                Role::User,
+                format!("消息{i} {}", "x".repeat(200)),
+            ));
         }
         // 2000 token 窗口 / 50% 阈值 ⇒ 必然触发
         assert!(
@@ -612,17 +622,21 @@ mod tests {
             ctx.log_len()
         );
         // 摘要应落在 scratch 中
-        assert!(ctx
-            .all_messages()
-            .iter()
-            .any(|m| m.content.contains("历史摘要")));
+        assert!(
+            ctx.all_messages()
+                .iter()
+                .any(|m| m.content.contains("历史摘要"))
+        );
     }
 
     #[test]
     fn test_compress_does_not_duplicate_messages() {
         let mut ctx = Context::new("system prompt");
         for i in 0..60 {
-            ctx.push_to_log(Message::new(Role::User, format!("msg{i} {}", "y".repeat(500))));
+            ctx.push_to_log(Message::new(
+                Role::User,
+                format!("msg{i} {}", "y".repeat(500)),
+            ));
         }
         ctx.compress(4000, 0.5, |_| "## Goal\ng".to_string());
         // 压缩后 scratch 中不应出现重复内容（早期 keep.push(first) 会重复一条）

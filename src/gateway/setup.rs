@@ -5,8 +5,8 @@ use std::path::Path;
 use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
 
 use crate::core::Config;
-use crate::core::WeComConfig;
 use crate::core::WeChatConfig;
+use crate::core::WeComConfig;
 
 /// 运行 Gateway 交互式配置向导
 ///
@@ -14,7 +14,10 @@ use crate::core::WeChatConfig;
 pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
     println!();
     println!("┌────────────────────────────────────────────┐");
-    println!("│       RHermes Gateway 配置向导 v{}      │", env!("CARGO_PKG_VERSION"));
+    println!(
+        "│       RHermes Gateway 配置向导 v{}      │",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("├────────────────────────────────────────────┤");
     println!("│  配置 Gateway 守护进程的通道和运行参数       │");
     println!("└────────────────────────────────────────────┘");
@@ -28,7 +31,8 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         if !Confirm::with_theme(&ColorfulTheme::default())
             .with_prompt("是否修改 Gateway 配置?")
             .default(true)
-            .interact().map_err(|e| e.to_string())?
+            .interact()
+            .map_err(|e| e.to_string())?
         {
             println!("🛑 配置已取消");
             return Ok(());
@@ -48,7 +52,8 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         .with_prompt("选择通道（上下键选择，回车确认；之后可用 gateway channel 命令修改）")
         .items(channel_options)
         .default(0)
-        .interact().map_err(|e| e.to_string())?;
+        .interact()
+        .map_err(|e| e.to_string())?;
 
     let _enable_wechat = selections == 0;
     let _enable_wecom = selections == 1;
@@ -57,17 +62,20 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
     let enable_wechat = Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("启用 微信个号（扫码登录）?")
         .default(true)
-        .interact().map_err(|e| e.to_string())?;
+        .interact()
+        .map_err(|e| e.to_string())?;
 
     let enable_wecom = Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("启用 企业微信 Bot?")
         .default(false)
-        .interact().map_err(|e| e.to_string())?;
+        .interact()
+        .map_err(|e| e.to_string())?;
 
     let enable_telegram = Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("启用 Telegram Bot?")
         .default(false)
-        .interact().map_err(|e| e.to_string())?;
+        .interact()
+        .map_err(|e| e.to_string())?;
 
     println!();
 
@@ -82,23 +90,29 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         let token_path: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("Token 保存路径（扫码成功后自动保存，下次免扫码）")
             .default("home/wechat_token.txt".into())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         let poll_interval: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("消息轮询间隔（秒）")
             .default("2".into())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         let proxy_use = Confirm::with_theme(&ColorfulTheme::default())
             .with_prompt("是否需要代理?")
             .default(false)
-            .interact().map_err(|e| e.to_string())?;
+            .interact()
+            .map_err(|e| e.to_string())?;
 
         let proxy = if proxy_use {
-            Some(Input::with_theme(&ColorfulTheme::default())
-                .with_prompt("代理地址")
-                .default("http://127.0.0.1:7890".into())
-                .interact_text().map_err(|e| e.to_string())?)
+            Some(
+                Input::with_theme(&ColorfulTheme::default())
+                    .with_prompt("代理地址")
+                    .default("http://127.0.0.1:7890".into())
+                    .interact_text()
+                    .map_err(|e| e.to_string())?,
+            )
         } else {
             None
         };
@@ -123,13 +137,15 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         let mut bot_id: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("机器人 BotID")
             .default(String::new())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         // Secret 用明文输入：粘贴时可核对完整性（853000 凭证错误多为复制不完整所致）
         let mut secret: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("机器人 Secret（明文显示以便核对；注意周边环境）")
             .default(String::new())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         // 凭证去首尾空白：从后台复制常带入尾随换行/空格，原样写入 .env 并原样
         // 发送 subscribe 会导致鉴权失败（症状为 errcode≠0，而非连接被 reset）
@@ -155,7 +171,8 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
                     keep_config = Confirm::with_theme(&ColorfulTheme::default())
                         .with_prompt("仍保存该配置？")
                         .default(false)
-                        .interact().map_err(|e| e.to_string())?;
+                        .interact()
+                        .map_err(|e| e.to_string())?;
                     if !keep_config {
                         println!("   已跳过企业微信配置");
                     }
@@ -182,12 +199,14 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
         let allowed_chats_str: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("允许的 chat_id 列表（逗号分隔，留空=全部允许）")
             .default("".into())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         let poll_timeout: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("Long Polling 超时（秒）")
             .default("30".into())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
 
         telegram.enabled = true;
         telegram.allowed_chats = allowed_chats_str
@@ -207,12 +226,14 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
     let pid_file: String = Input::with_theme(&ColorfulTheme::default())
         .with_prompt("PID 文件路径（用于 stop/status 命令）")
         .default("home/gateway.pid".into())
-        .interact_text().map_err(|e| e.to_string())?;
+        .interact_text()
+        .map_err(|e| e.to_string())?;
 
     let log_file: String = Input::with_theme(&ColorfulTheme::default())
         .with_prompt("日志文件路径")
         .default("home/gateway.log".into())
-        .interact_text().map_err(|e| e.to_string())?;
+        .interact_text()
+        .map_err(|e| e.to_string())?;
 
     println!();
 
@@ -223,15 +244,23 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
 
     // 构建 channels 列表
     let mut channels = Vec::new();
-    if enable_wechat { channels.push("wechat".into()); }
-    if enable_wecom { channels.push("wecom".into()); }
-    if enable_telegram { channels.push("telegram".into()); }
+    if enable_wechat {
+        channels.push("wechat".into());
+    }
+    if enable_wecom {
+        channels.push("wecom".into());
+    }
+    if enable_telegram {
+        channels.push("telegram".into());
+    }
     config.gateway.channels = channels;
 
     config.gateway.pid_file = pid_file;
     config.gateway.log_file = log_file;
 
-    config.save(config_path).map_err(|e| format!("保存配置失败: {e}"))?;
+    config
+        .save(config_path)
+        .map_err(|e| format!("保存配置失败: {e}"))?;
 
     // 智能机器人 Secret 写入 .env（D19 长连接；写入点已在校验后，此处兜底保存）
     if let Some(secret) = wecom_secret_to_save {
@@ -242,8 +271,12 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
     println!("│          ✅ Gateway 配置完成！               │");
     println!("├────────────────────────────────────────────┤");
     println!("│  通道:");
-    if enable_wechat { println!("│     ✅ 微信个号"); }
-    if enable_wecom { println!("│     ✅ 企业微信"); }
+    if enable_wechat {
+        println!("│     ✅ 微信个号");
+    }
+    if enable_wecom {
+        println!("│     ✅ 企业微信");
+    }
     println!("│  PID 文件: {}", config.gateway.pid_file);
     println!("│  日志文件: {}", config.gateway.log_file);
     println!("├────────────────────────────────────────────┤");

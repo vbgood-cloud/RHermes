@@ -1,8 +1,8 @@
 # RHermes — 终端 AI 编程 Agent（Rust）
 
-DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行工具调度、长期记忆与自主技能进化；附带教育版（P2P 去中心化教学班）。
+DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行工具调度、长期记忆与自主技能进化。
 
-- **入口**: `src/lib.rs` 提供三个应用入口 `run_default_app()`（通用）/ `run_student_app()`（学生端）/ `run_teacher_app()`（教师端），对应 `src/main.rs` 与 `src/bin/rhermes_{stu,teacher}.rs`
+- **入口**: `src/lib.rs` 提供两个应用入口 `run_default_app()`（通用 TUI）/ `run_gui_app()`（GUI 客户端），对应 `src/main.rs` 与 `src/bin/rhermes_gui.rs`
 - **部署**: 可移动模式 (`home/` 目录旁)，绿色部署
 - **配置**: `config.toml`(非敏感) + `.env`(API Key)
 
@@ -14,28 +14,24 @@ DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行�
 | `cargo build --release` | 编译 release |
 | `cargo test` | 运行全部 410+ 个单元测试 |
 
-### 应用命令（三个 bin 共享通用子命令，各有特有命令）
+### 应用命令
 
 | 命令 | 说明 |
 |------|------|
-| `rhermes` / `rhermes-stu` / `rhermes-teacher` | TUI 交互模式（`--resume` 恢复上次会话） |
+| `rhermes` | TUI 交互模式（`--resume` 恢复上次会话） |
 | `rhermes init` | 初始化向导（API Key + 模型） |
 | `rhermes config init/check/save` | 生成模板 / 检查完整性 / 保存带注释配置 |
 | `rhermes gateway setup/start/stop/status` | 守护进程模式（`channel list/enable/disable` 管通道启停） |
 | `rhermes mcp setup/list/remove/import` | MCP Server 管理 |
 | `rhermes debug export [session-id]` | 导出调试报告 |
-| `rhermes edu student/teacher ...` | 教育模式（透传给 `edu::handle_edu`） |
-| `rhermes-teacher course/class/lesson/student/roster` | 课程 / 班级 / 课次 / 学生 / 花名册管理 |
-| `rhermes-teacher dashboard/serve/addr/init-teacher` | 仪表板 / 多班托管 / 打印老师地址 / 初始化身份 |
-| `rhermes-stu login/join/status/courses/profile/report/mode/live` | 学生学习流程 |
 
 ## Architecture
 
 ```
 src/
-├── lib.rs            库入口：CLI 定义 (clap) + 三个应用入口
+├── lib.rs            库入口：CLI 定义 (clap) + 两个应用入口
 ├── main.rs           通用 bin（转发 run_default_app）
-├── bin/              rhermes_stu.rs / rhermes_teacher.rs
+├── bin/              rhermes_gui.rs（GUI 客户端）
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    三段式 Context (prefix/log/scratch)
@@ -44,7 +40,7 @@ src/
 │   └── http_client.rs   代理感知 HTTP 客户端工厂
 ├── agent/            智能体逻辑
 │   ├── session.rs    AgentSession (Agent Loop, TUI/Gateway 共用)
-│   ├── router.rs     SessionRouter (按用户分流 + edu 切课)
+│   ├── router.rs     SessionRouter (按用户分流)
 │   ├── memory.rs     长期记忆 (SQLite+FTS5)
 │   ├── memory_manager.rs   MemoryProvider trait + 多 provider 路由
 │   ├── skill.rs      技能引擎 (Markdown 文件)
@@ -62,8 +58,7 @@ src/
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
 │   └── liteparse.rs  文档解析 / 截图 / 复杂度检查
 ├── knowledge/        知识库学习系统 (SQLite store / 图谱 svg / bento 面板 / SM-2 间隔复习)
-├── edu/              教育版：P2P 教学班 (iroh+gossip+blobs)、师生认证、授权白名单、反思闭环、教师仪表板
-├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ / Web
+├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ / Web / GUI
 ├── mcp/              MCP 客户端 (JSON-RPC stdio/SSE)
 ├── plugin/           WASM 插件宿主 (extism) + skill.md 适配器；插件文件放仓库根 plugins/
 ├── scheduler/        Cron 定时任务调度器
@@ -96,22 +91,19 @@ src/
 
 ### 构建产物部署（每次编译后必须执行）
 
-编译成功后（`cargo build --release`），把生成的三个二进制分别拷贝到对应目录：
+编译成功后（`cargo build --release`），把二进制拷贝到部署目录：
 
 | 产物 | 部署目录 | 入口 |
 |------|----------|------|
 | `target/release/rhermes.exe` | `e:\ai\new\` | 通用模式 |
-| `target/release/rhermes-stu.exe` | `e:\ai\stu\` | 学生端（`run_student_app`） |
-| `target/release/rhermes-teacher.exe` | `e:\ai\teacher\` | 教师端（`run_teacher_app`） |
+| `target/release/rhermes-gui.exe` | `smoke-gui\` | GUI 客户端 |
 
 ```bash
 cd /e/lab/RHermes && cargo build --release
 cp target/release/rhermes.exe /e/ai/new/
-mkdir -p /e/ai/stu /e/ai/teacher
-cp target/release/rhermes-stu.exe /e/ai/stu/
-cp target/release/rhermes-teacher.exe /e/ai/teacher/
+cp target/release/rhermes-gui.exe smoke-gui/
 ```
 
 - 文件被占用时先 `taskkill //F //IM <进程名>.exe`（Windows 下 taskkill 用双斜杠语法）再拷贝
-- 三个目录各自是独立的可移动模式部署（各自有 `config.toml` + `.env` + `home/`）
-- 学生端/教师端的 `[channels.telegram]`、`[channels.wechat]` 保持 `enabled = false`，避免与 `e:\ai\new` 的 gateway 抢同一个 bot 的 getUpdates
+- `e:\ai\new\` 是独立的可移动模式部署（有 `config.toml` + `.env` + `home/`）
+- 历史 `e:\ai\stu\`、`e:\ai\teacher\` 目录为旧版（v0.7.x 教育版）遗留部署，保留不动，不再更新

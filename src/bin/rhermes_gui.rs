@@ -53,9 +53,7 @@ impl Default for GuiClientConfig {
 /// 读取 gui.toml；不存在时生成默认模板并返回默认值
 fn load_config(config_path: &PathBuf) -> Result<GuiClientConfig, String> {
     match std::fs::read_to_string(config_path) {
-        Ok(content) => {
-            toml::from_str(&content).map_err(|e| format!("gui.toml 解析失败: {e}"))
-        }
+        Ok(content) => toml::from_str(&content).map_err(|e| format!("gui.toml 解析失败: {e}")),
         Err(_) => {
             let cfg = GuiClientConfig::default();
             let template = format!(
@@ -143,7 +141,9 @@ async fn main() {
                 println!("✅ gateway GUI 通道在线: {}", cfg.backend_ws);
             } else {
                 println!("❌ gateway GUI 通道不可达: {}", cfg.backend_ws);
-                println!("   请先启动: rhermes gateway start（并确认 config.toml [channels.gui] enabled = true）");
+                println!(
+                    "   请先启动: rhermes gateway start（并确认 config.toml [channels.gui] enabled = true）"
+                );
                 std::process::exit(2);
             }
         }
@@ -168,7 +168,11 @@ async fn run_app(config_path: PathBuf) -> Result<(), String> {
     println!("╔══════════════════════════════════════════╗");
     println!("║        RHermes GUI 图形客户端            ║");
     println!("╚══════════════════════════════════════════╝");
-    println!("  后端: {} [{}]", cfg.backend_ws, if alive { "在线 ✅" } else { "离线 ❌" });
+    println!(
+        "  后端: {} [{}]",
+        cfg.backend_ws,
+        if alive { "在线 ✅" } else { "离线 ❌" }
+    );
     println!("  页面: http://127.0.0.1:{}", cfg.http_port);
     if !alive {
         println!();
@@ -193,16 +197,23 @@ async fn run_app(config_path: PathBuf) -> Result<(), String> {
     // HTTP 路由：/ 页面，/gui-config 连接参数，/start-backend 一键拉起 gateway
     use axum::routing::{get, post};
     let app = axum::Router::new()
-        .route("/", get(|| async {
-            axum::response::Html(rhermes::channel::gui::GUI_PAGE_HTML)
-        }))
-        .route("/gui-config", get(move || {
-            let body = cfg_json.clone();
-            async move { axum::Json(serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default()) }
-        }))
-        .route("/start-backend", post(move || async move {
-            start_gateway(&exe_dir_clone, &backend_ws).await
-        }));
+        .route(
+            "/",
+            get(|| async { axum::response::Html(rhermes::channel::gui::GUI_PAGE_HTML) }),
+        )
+        .route(
+            "/gui-config",
+            get(move || {
+                let body = cfg_json.clone();
+                async move {
+                    axum::Json(serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default())
+                }
+            }),
+        )
+        .route(
+            "/start-backend",
+            post(move || async move { start_gateway(&exe_dir_clone, &backend_ws).await }),
+        );
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
@@ -224,11 +235,17 @@ async fn run_app(config_path: PathBuf) -> Result<(), String> {
 }
 
 fn exe_dir_of(config_path: &PathBuf) -> PathBuf {
-    config_path.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+    config_path
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// 一键拉起同目录 rhermes.exe gateway start（DETACHED，不阻塞本进程）
-async fn start_gateway(exe_dir: &std::path::Path, backend_ws: &str) -> axum::Json<serde_json::Value> {
+async fn start_gateway(
+    exe_dir: &std::path::Path,
+    backend_ws: &str,
+) -> axum::Json<serde_json::Value> {
     if backend_alive(backend_ws).await {
         return axum::Json(serde_json::json!({"ok": true, "message": "gateway 已在线"}));
     }

@@ -11,7 +11,10 @@ use crate::core::{Config, McpServerConfig};
 pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
     println!();
     println!("┌────────────────────────────────────────────┐");
-    println!("│       RHermes MCP 配置向导 v{}         │", env!("CARGO_PKG_VERSION"));
+    println!(
+        "│       RHermes MCP 配置向导 v{}         │",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("├────────────────────────────────────────────┤");
     println!("│  MCP (Model Context Protocol) 让 AI 能够   │");
     println!("│  调用远程工具，如 GitHub API、文件系统等    │");
@@ -32,7 +35,11 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
         for (name, server) in &config.mcp.servers {
             let cmd = server.command.as_deref().unwrap_or("(SSE模式)");
             let args = server.args.join(" ");
-            let args_str = if args.is_empty() { String::new() } else { format!(" {}", args) };
+            let args_str = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", args)
+            };
             println!("  · {name} → {cmd}{args_str}");
         }
         println!();
@@ -40,7 +47,8 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
         if !Confirm::with_theme(&ColorfulTheme::default())
             .with_prompt("是否修改 MCP 配置?")
             .default(true)
-            .interact().map_err(|e| e.to_string())?
+            .interact()
+            .map_err(|e| e.to_string())?
         {
             println!("🛑 MCP 配置已取消");
             return Ok(());
@@ -52,13 +60,16 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
     let enabled = Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("启用 MCP?")
         .default(config.mcp.enabled || config.mcp.servers.is_empty())
-        .interact().map_err(|e| e.to_string())?;
+        .interact()
+        .map_err(|e| e.to_string())?;
     println!();
 
     if !enabled {
         config.mcp.enabled = false;
         config.mcp.servers.clear();
-        config.save(config_path).map_err(|e| format!("保存配置失败: {e}"))?;
+        config
+            .save(config_path)
+            .map_err(|e| format!("保存配置失败: {e}"))?;
         println!("✅ MCP 已禁用");
         return Ok(());
     }
@@ -70,23 +81,24 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
         println!("【步骤 2/2】添加 MCP Server（可添加多个, 完成后选择「完成」）");
         println!();
 
-        let actions = &[
-            "添加新的 MCP Server",
-            "完成配置",
-        ];
+        let actions = &["添加新的 MCP Server", "完成配置"];
         let choice = Select::with_theme(&ColorfulTheme::default())
             .with_prompt("操作")
             .items(actions)
             .default(0)
-            .interact().map_err(|e| e.to_string())?;
+            .interact()
+            .map_err(|e| e.to_string())?;
 
-        if choice == 1 { break; }
+        if choice == 1 {
+            break;
+        }
 
         // 输入 Server 名称
         let name: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("Server 名称（如 github, filesystem）")
             .default("".into())
-            .interact_text().map_err(|e| e.to_string())?;
+            .interact_text()
+            .map_err(|e| e.to_string())?;
         if name.is_empty() {
             println!("⚠ Server 名称不能为空");
             continue;
@@ -101,7 +113,8 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
             .with_prompt("连接方式")
             .items(mode_options)
             .default(0)
-            .interact().map_err(|e| e.to_string())?;
+            .interact()
+            .map_err(|e| e.to_string())?;
 
         let mut server = McpServerConfig {
             command: None,
@@ -120,12 +133,14 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
             let command: String = Input::with_theme(&ColorfulTheme::default())
                 .with_prompt("启动命令（如 npx、node、python）")
                 .default("npx".into())
-                .interact_text().map_err(|e| e.to_string())?;
+                .interact_text()
+                .map_err(|e| e.to_string())?;
 
             let args_str: String = Input::with_theme(&ColorfulTheme::default())
                 .with_prompt("命令参数（空格分隔，如 -y @modelcontextprotocol/server-github）")
                 .default("".into())
-                .interact_text().map_err(|e| e.to_string())?;
+                .interact_text()
+                .map_err(|e| e.to_string())?;
 
             let args: Vec<String> = if args_str.trim().is_empty() {
                 Vec::new()
@@ -140,20 +155,25 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
             let add_env = Confirm::with_theme(&ColorfulTheme::default())
                 .with_prompt("是否需要设置环境变量?")
                 .default(false)
-                .interact().map_err(|e| e.to_string())?;
+                .interact()
+                .map_err(|e| e.to_string())?;
 
             if add_env {
                 loop {
                     let env_key: String = Input::with_theme(&ColorfulTheme::default())
                         .with_prompt("环境变量 KEY（留空结束）")
                         .default("".into())
-                        .interact_text().map_err(|e| e.to_string())?;
-                    if env_key.is_empty() { break; }
+                        .interact_text()
+                        .map_err(|e| e.to_string())?;
+                    if env_key.is_empty() {
+                        break;
+                    }
 
                     let env_val: String = Input::with_theme(&ColorfulTheme::default())
                         .with_prompt(&format!("环境变量 VALUE（{env_key}）"))
                         .default("".into())
-                        .interact_text().map_err(|e| e.to_string())?;
+                        .interact_text()
+                        .map_err(|e| e.to_string())?;
                     server.env.insert(env_key, env_val);
                 }
             }
@@ -162,7 +182,8 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
             let url: String = Input::with_theme(&ColorfulTheme::default())
                 .with_prompt("SSE URL（如 http://localhost:3000/sse）")
                 .default("".into())
-                .interact_text().map_err(|e| e.to_string())?;
+                .interact_text()
+                .map_err(|e| e.to_string())?;
             if url.is_empty() {
                 println!("⚠ SSE URL 不能为空");
                 continue;
@@ -174,7 +195,8 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
         let parallel_safe = Confirm::with_theme(&ColorfulTheme::default())
             .with_prompt("此 Server 的工具是否可安全并行执行?")
             .default(false)
-            .interact().map_err(|e| e.to_string())?;
+            .interact()
+            .map_err(|e| e.to_string())?;
         server.parallel_safe = parallel_safe;
 
         servers.insert(name.clone(), server);
@@ -186,17 +208,30 @@ pub fn run_mcp_setup(config_path: &Path) -> Result<(), String> {
     config.mcp.enabled = enabled;
     config.mcp.servers = servers;
 
-    config.save(config_path).map_err(|e| format!("保存配置失败: {e}"))?;
+    config
+        .save(config_path)
+        .map_err(|e| format!("保存配置失败: {e}"))?;
 
     println!();
     println!("┌────────────────────────────────────────────┐");
     println!("│          ✅ MCP 配置完成！                   │");
     println!("├────────────────────────────────────────────┤");
-    println!("│  MCP 状态: {}", if enabled { "✅ 已启用" } else { "⏹ 已禁用" });
+    println!(
+        "│  MCP 状态: {}",
+        if enabled {
+            "✅ 已启用"
+        } else {
+            "⏹ 已禁用"
+        }
+    );
     let count = config.mcp.servers.len();
     println!("│  已配置 Server: {} 个", count);
     for (name, server) in &config.mcp.servers {
-        let mode = if server.command.is_some() { "stdio" } else { "SSE" };
+        let mode = if server.command.is_some() {
+            "stdio"
+        } else {
+            "SSE"
+        };
         println!("│  · {name} ({mode})");
     }
     println!("├────────────────────────────────────────────┤");

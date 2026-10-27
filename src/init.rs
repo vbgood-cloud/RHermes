@@ -13,7 +13,10 @@ use crate::core::PathManager;
 pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     println!();
     println!("┌────────────────────────────────────────────┐");
-    println!("│         RHermes 初始化向导 v{}         │", env!("CARGO_PKG_VERSION"));
+    println!(
+        "│         RHermes 初始化向导 v{}         │",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("├────────────────────────────────────────────┤");
     println!("│  本向导将引导你完成首次配置：               │");
     println!("│  1. 创建数据目录                           │");
@@ -25,9 +28,7 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     println!();
 
     // ── 检测现有配置 ──
-    let existing_config = Config::load(
-        PathManager::detect().config_path()
-    ).unwrap_or_default();
+    let existing_config = Config::load(PathManager::detect().config_path()).unwrap_or_default();
 
     let existing_provider = existing_config.agent.default_provider.clone();
 
@@ -35,13 +36,17 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     if existing_config.is_configured() {
         println!("ℹ 检测到已有配置:");
         for (name, p) in &existing_config.providers {
-            if p.api_key.is_empty() && name != "ollama" { continue; }
+            if p.api_key.is_empty() && name != "ollama" {
+                continue;
+            }
             let key_hint = if p.api_key.is_empty() {
                 "(无 Key)".to_string()
             } else {
-                format!("{}...{}",
+                format!(
+                    "{}...{}",
                     &p.api_key[..3.min(p.api_key.len())],
-                    &p.api_key[p.api_key.len().saturating_sub(4)..])
+                    &p.api_key[p.api_key.len().saturating_sub(4)..]
+                )
             };
             let model = p.model.as_deref().unwrap_or("-");
             let url = p.base_url.as_deref().unwrap_or("-");
@@ -129,12 +134,8 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     // 从已有配置中提取当前选中 provider 的配置
     // （只读 providers[provider_name]，不碰其他 provider 的数据）
     let existing_p = existing_config.providers.get(&provider_name);
-    let existing_api_key = existing_p
-        .map(|p| p.api_key.clone())
-        .unwrap_or_default();
-    let existing_model = existing_p
-        .and_then(|p| p.model.clone())
-        .unwrap_or_default();
+    let existing_api_key = existing_p.map(|p| p.api_key.clone()).unwrap_or_default();
+    let existing_model = existing_p.and_then(|p| p.model.clone()).unwrap_or_default();
     let existing_base_url = existing_p
         .and_then(|p| p.base_url.clone())
         .unwrap_or_default();
@@ -302,7 +303,11 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
         agent_config.command_allowed_prefixes = if cmd_input.trim().is_empty() {
             Vec::new()
         } else {
-            cmd_input.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+            cmd_input
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
         };
     }
     println!();
@@ -331,14 +336,21 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
             _ => crate::core::ProxyMode::Off,
         };
 
-        if matches!(proxy_config.mode, crate::core::ProxyMode::Auto | crate::core::ProxyMode::All) {
+        if matches!(
+            proxy_config.mode,
+            crate::core::ProxyMode::Auto | crate::core::ProxyMode::All
+        ) {
             let url_default = proxy_config.url.clone().unwrap_or_default();
             let url_input: String = Input::with_theme(&ColorfulTheme::default())
                 .with_prompt("代理地址（如 socks5://127.0.0.1:1080 或 http://127.0.0.1:7890）")
                 .default(url_default)
                 .allow_empty(true)
                 .interact_text()?;
-            proxy_config.url = if url_input.trim().is_empty() { None } else { Some(url_input.trim().to_string()) };
+            proxy_config.url = if url_input.trim().is_empty() {
+                None
+            } else {
+                Some(url_input.trim().to_string())
+            };
         }
     }
     println!();
@@ -377,7 +389,11 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
                     telegram_config.allowed_chats = if chats_input.trim().is_empty() {
                         Vec::new()
                     } else {
-                        chats_input.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                        chats_input
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect()
                     };
                     println!("   ✅ Telegram 已启用");
                 }
@@ -450,12 +466,15 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     println!();
     // 以已有 providers 为基础，保留其他 provider 的配置（如先配了 zhipu 再配 deepseek）
     let mut providers = existing_config.providers.clone();
-    providers.insert(provider_name.clone(), crate::core::ProviderConfig {
-        api_key: api_key.clone(),
-        base_url: Some(base_url.clone()),
-        model: Some(model.clone()),
-        ..Default::default()
-    });
+    providers.insert(
+        provider_name.clone(),
+        crate::core::ProviderConfig {
+            api_key: api_key.clone(),
+            base_url: Some(base_url.clone()),
+            model: Some(model.clone()),
+            ..Default::default()
+        },
+    );
 
     let mut config = Config {
         // api_key 字段仅在 deepseek 时同步，保持向后兼容
@@ -532,7 +551,11 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     println!("│  提供商:   {}", provider_name);
     println!("│  API 地址: {}", base_url);
     println!("│  模型:     {}", config.api.model);
-    println!("│  API Key:  {}...{}", &api_key[..5.min(api_key.len())], &api_key[api_key.len().saturating_sub(4)..]);
+    println!(
+        "│  API Key:  {}...{}",
+        &api_key[..5.min(api_key.len())],
+        &api_key[api_key.len().saturating_sub(4)..]
+    );
     println!("├────────────────────────────────────────────┤");
     println!("│  ✅ API Key 已保存到 .env 文件              │");
     println!("│  直接运行 rhermes 即可开始编程！           │");
@@ -549,7 +572,11 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// 对于支持 type/sub_type 查询参数的 Provider（如 SiliconFlow），
 /// 会自动添加过滤参数只返回聊天模型。
-async fn fetch_models(base_url: &str, api_key: &str, provider_name: &str) -> Result<Vec<String>, String> {
+async fn fetch_models(
+    base_url: &str,
+    api_key: &str,
+    provider_name: &str,
+) -> Result<Vec<String>, String> {
     // SiliconFlow 支持 ?type=text&sub_type=chat 过滤聊天模型
     let query = match provider_name {
         "siliconflow" => "?type=text&sub_type=chat",
@@ -623,10 +650,7 @@ fn select_model(
             println!();
 
             // 已有模型在列表中则默认选中
-            let default_idx = models
-                .iter()
-                .position(|m| m == existing_model)
-                .unwrap_or(0);
+            let default_idx = models.iter().position(|m| m == existing_model).unwrap_or(0);
 
             let theme = ColorfulTheme::default();
 
@@ -771,7 +795,6 @@ fn run_init_skip_provider(
 
     let mut agent_config = existing_config.agent.clone();
     let mut proxy_config = existing_config.proxy.clone();
-    let mut edu_config = existing_config.edu.clone();
 
     // 大项 A: 工作目录与安全
     let configure_security = Confirm::with_theme(&ColorfulTheme::default())
@@ -805,32 +828,11 @@ fn run_init_skip_provider(
             .default(url_default)
             .allow_empty(true)
             .interact_text()?;
-        proxy_config.url = if url_input.trim().is_empty() { None } else { Some(url_input.trim().to_string()) };
-    }
-    println!();
-
-    // 大项 C: 教育模式
-    let configure_edu = Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("启用教育模式？")
-        .default(false)
-        .interact()?;
-    if configure_edu {
-        edu_config.enabled = true;
-        let role_options = &["教师 (teacher)", "学生 (student)"];
-        let role_idx = dialoguer::Select::with_theme(&ColorfulTheme::default())
-            .with_prompt("选择角色")
-            .items(role_options)
-            .default(0)
-            .interact()?;
-        edu_config.role = if role_idx == 0 { "teacher".into() } else { "student".into() };
-        if role_idx == 1 {
-            let student_no: String = Input::with_theme(&ColorfulTheme::default())
-                .with_prompt("学号")
-                .allow_empty(true)
-                .interact_text()?;
-            edu_config.student_no = student_no;
-        }
-        println!("   ✅ 教育模式已启用 ({})", edu_config.role);
+        proxy_config.url = if url_input.trim().is_empty() {
+            None
+        } else {
+            Some(url_input.trim().to_string())
+        };
     }
     println!();
 
@@ -841,7 +843,6 @@ fn run_init_skip_provider(
             ..agent_config
         },
         proxy: proxy_config,
-        edu: edu_config,
         ..existing_config.clone()
     };
 
@@ -857,9 +858,6 @@ fn run_init_skip_provider(
     println!("├────────────────────────────────────────────┤");
     println!("│  配置文件: {}", config_path.display());
     println!("│  AI 提供商: 已保留原有配置");
-    if config.edu.enabled {
-        println!("│  教育模式: ✅ 已启用 ({})", config.edu.role);
-    }
     println!("│  直接运行 rhermes 即可开始！              │");
     println!("└────────────────────────────────────────────┘");
 

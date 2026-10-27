@@ -53,11 +53,7 @@ impl JudgeClient {
     pub fn from_config(config: &Config) -> Self {
         let timeout = Duration::from_secs(config.jev.timeout_secs.max(1));
         Self {
-            http: crate::core::http_client::create_proxied_client(
-                &config.proxy,
-                "jev",
-                timeout,
-            ),
+            http: crate::core::http_client::create_proxied_client(&config.proxy, "jev", timeout),
             base_url: config.jev.base_url.trim_end_matches('/').to_string(),
             api_key: config.jev.api_key.clone(),
         }
@@ -132,8 +128,8 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    use axum::response::IntoResponse;
     use crate::judge::types::Question;
+    use axum::response::IntoResponse;
 
     /// 起一个本地 mock server，返回 (base_url, shutdown)
     async fn spawn_mock(
@@ -164,7 +160,9 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
             axum::serve(listener, app)
-                .with_graceful_shutdown(async { let _ = rx.await; })
+                .with_graceful_shutdown(async {
+                    let _ = rx.await;
+                })
                 .await
                 .unwrap();
         });

@@ -11,8 +11,8 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::config::McpServerConfig;
-use super::transport::McpError;
 use super::sse_transport::McpTransportWrapper;
+use super::transport::McpError;
 
 /// MCP 日志级别（与 MCP 协议对齐）
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,10 +82,7 @@ pub struct McpAdapter {
 
 impl McpAdapter {
     /// 连接 MCP Server 并完成初始化握手
-    pub async fn connect(
-        server_name: String,
-        config: &McpServerConfig,
-    ) -> Result<Self, McpError> {
+    pub async fn connect(server_name: String, config: &McpServerConfig) -> Result<Self, McpError> {
         tracing::info!("MCP [{}] 正在连接...", server_name);
         let mut transport = McpTransportWrapper::connect(config, &server_name).await?;
 
@@ -93,28 +90,49 @@ impl McpAdapter {
         let mut tools = Vec::new();
 
         // initialize 握手（Direct 模式下不需要标准 MCP 握手）
-        match transport.send_request("initialize", serde_json::json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "rhermes", "version": env!("CARGO_PKG_VERSION") }
-        })).await {
+        match transport
+            .send_request(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": { "name": "rhermes", "version": env!("CARGO_PKG_VERSION") }
+                }),
+            )
+            .await
+        {
             Ok(init_result) => {
-                let server_info = init_result.get("serverInfo")
-                    .and_then(|s| s.get("name")).and_then(|n| n.as_str()).unwrap_or("unknown");
+                let server_info = init_result
+                    .get("serverInfo")
+                    .and_then(|s| s.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("unknown");
                 tracing::info!("MCP [{}] 已连接: server={}", server_name, server_info);
-                let _ = transport.send_notification("notifications/initialized", serde_json::json!({})).await;
+                let _ = transport
+                    .send_notification("notifications/initialized", serde_json::json!({}))
+                    .await;
             }
             Err(e) if is_direct => {
-                tracing::warn!("MCP [{}] initialize 握手跳过 ({})，直连模式可能不需要", server_name, e);
+                tracing::warn!(
+                    "MCP [{}] initialize 握手跳过 ({})，直连模式可能不需要",
+                    server_name,
+                    e
+                );
             }
             Err(e) => return Err(e),
         }
 
         // tools/list
-        match transport.send_request("tools/list", serde_json::json!({})).await {
+        match transport
+            .send_request("tools/list", serde_json::json!({}))
+            .await
+        {
             Ok(tools_result) => {
-                tracing::debug!("MCP [{}] tools/list 响应: {}", server_name,
-                    &tools_result.to_string()[..tools_result.to_string().len().min(500)]);
+                tracing::debug!(
+                    "MCP [{}] tools/list 响应: {}",
+                    server_name,
+                    &tools_result.to_string()[..tools_result.to_string().len().min(500)]
+                );
                 tools = Self::parse_tools_list(&tools_result);
                 tracing::info!("MCP [{}] 发现 {} 个工具", server_name, tools.len());
             }
@@ -137,35 +155,59 @@ impl McpAdapter {
                 // tools_for_refresh 与 McpAdapter.tools 指向同一 RwLock（Arc 共享）
                 // 生命周期：McpAdapterManager 持有 adapter 至 shutdown，本 task 随 rx 关闭而结束
                 while let Some(notif) = notif_rx.recv().await {
-                    let method = notif.get("method")
+                    let method = notif
+                        .get("method")
                         .and_then(|m| m.as_str())
                         .unwrap_or("")
                         .to_string();
                     match method.as_str() {
                         "notifications/tools/list_changed" => {
-                            tracing::info!("MCP [{}] 工具列表已变更，自动刷新...", server_name_clone);
-                            match transport_for_refresh.lock().await.send_request("tools/list", serde_json::json!({})).await {
+                            tracing::info!(
+                                "MCP [{}] 工具列表已变更，自动刷新...",
+                                server_name_clone
+                            );
+                            match transport_for_refresh
+                                .lock()
+                                .await
+                                .send_request("tools/list", serde_json::json!({}))
+                                .await
+                            {
                                 Ok(result) => {
                                     let new_tools = McpAdapter::parse_tools_list(&result);
                                     let n = new_tools.len();
                                     *tools_for_refresh.write().unwrap() = new_tools;
-                                    tracing::info!("MCP [{}] 工具列表已热更新: {} 个工具", server_name_clone, n);
+                                    tracing::info!(
+                                        "MCP [{}] 工具列表已热更新: {} 个工具",
+                                        server_name_clone,
+                                        n
+                                    );
                                 }
                                 Err(e) => {
-                                    tracing::warn!("MCP [{}] 工具列表刷新失败: {}", server_name_clone, e);
+                                    tracing::warn!(
+                                        "MCP [{}] 工具列表刷新失败: {}",
+                                        server_name_clone,
+                                        e
+                                    );
                                 }
                             }
                         }
                         "notifications/message" => {
                             // MCP 日志通知 — 转发到 tracing
                             let params = notif.get("params");
-                            let level = params.and_then(|p| p.get("level"))
-                                .and_then(|l| l.as_str()).unwrap_or("info");
-                            let data = params.and_then(|p| p.get("data"))
+                            let level = params
+                                .and_then(|p| p.get("level"))
+                                .and_then(|l| l.as_str())
+                                .unwrap_or("info");
+                            let data = params
+                                .and_then(|p| p.get("data"))
                                 .map(|d| {
-                                    if let Some(s) = d.as_str() { s.to_string() }
-                                    else { d.to_string() }
-                                }).unwrap_or_default();
+                                    if let Some(s) = d.as_str() {
+                                        s.to_string()
+                                    } else {
+                                        d.to_string()
+                                    }
+                                })
+                                .unwrap_or_default();
                             match level {
                                 "emergency" | "alert" | "critical" | "error" => {
                                     tracing::error!("[MCP/{}] {}", server_name_clone, data);
@@ -218,9 +260,14 @@ impl McpAdapter {
     /// 直接调用远程工具（内部实现，不做重连）
     async fn try_call_tool(&self, name: &str, arguments: &Value) -> Result<String, McpError> {
         let transport = self.transport.lock().await;
-        let result = transport.send_request("tools/call", serde_json::json!({
-            "name": name, "arguments": arguments,
-        })).await?;
+        let result = transport
+            .send_request(
+                "tools/call",
+                serde_json::json!({
+                    "name": name, "arguments": arguments,
+                }),
+            )
+            .await?;
         Self::extract_text_result(&result)
     }
 
@@ -231,20 +278,36 @@ impl McpAdapter {
         let _ = transport.shutdown().await;
 
         // 建立新连接
-        let mut new_transport = McpTransportWrapper::connect(&self.config, &self.server_name).await?;
+        let mut new_transport =
+            McpTransportWrapper::connect(&self.config, &self.server_name).await?;
 
         // 重新 initialize 握手
         let is_direct = matches!(new_transport, McpTransportWrapper::Direct(_));
-        match new_transport.send_request("initialize", serde_json::json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "rhermes", "version": env!("CARGO_PKG_VERSION") }
-        })).await {
+        match new_transport
+            .send_request(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": { "name": "rhermes", "version": env!("CARGO_PKG_VERSION") }
+                }),
+            )
+            .await
+        {
             Ok(init_result) => {
-                let server_info = init_result.get("serverInfo")
-                    .and_then(|s| s.get("name")).and_then(|n| n.as_str()).unwrap_or("unknown");
-                tracing::info!("MCP [{}] 重连成功: server={}", self.server_name, server_info);
-                let _ = new_transport.send_notification("notifications/initialized", serde_json::json!({})).await;
+                let server_info = init_result
+                    .get("serverInfo")
+                    .and_then(|s| s.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("unknown");
+                tracing::info!(
+                    "MCP [{}] 重连成功: server={}",
+                    self.server_name,
+                    server_info
+                );
+                let _ = new_transport
+                    .send_notification("notifications/initialized", serde_json::json!({}))
+                    .await;
             }
             Err(e) if is_direct => {
                 tracing::warn!("MCP [{}] 重连 initialize 跳过 ({})", self.server_name, e);
@@ -259,11 +322,21 @@ impl McpAdapter {
     }
 
     /// 获取工具列表快照（支持热更新后读取）
-    pub fn tools(&self) -> Vec<McpToolInfo> { self.tools.read().unwrap().clone() }
-    pub fn server_name(&self) -> &str { &self.server_name }
-    pub fn server_name_owned(&self) -> String { self.server_name.clone() }
-    pub fn parallel_safe(&self) -> bool { self.parallel_safe }
-    pub fn tool_parallel_safe(&self) -> &std::collections::HashMap<String, bool> { &self.config.tool_parallel_safe }
+    pub fn tools(&self) -> Vec<McpToolInfo> {
+        self.tools.read().unwrap().clone()
+    }
+    pub fn server_name(&self) -> &str {
+        &self.server_name
+    }
+    pub fn server_name_owned(&self) -> String {
+        self.server_name.clone()
+    }
+    pub fn parallel_safe(&self) -> bool {
+        self.parallel_safe
+    }
+    pub fn tool_parallel_safe(&self) -> &std::collections::HashMap<String, bool> {
+        &self.config.tool_parallel_safe
+    }
 
     /// 关闭连接
     pub async fn shutdown(&self) -> Result<(), McpError> {
@@ -273,10 +346,13 @@ impl McpAdapter {
     /// 健康检查：用 timeout(10s) 调用 tools/list 检测连接是否正常
     pub async fn health_check(&self) -> Result<(), McpError> {
         let transport = self.transport.lock().await;
-        tokio::time::timeout(std::time::Duration::from_secs(10), transport.send_request("tools/list", serde_json::json!({})))
-            .await
-            .map_err(|_| McpError::Transport("健康检查超时（10秒）".into()))?
-            .map(|_| ())
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            transport.send_request("tools/list", serde_json::json!({})),
+        )
+        .await
+        .map_err(|_| McpError::Transport("健康检查超时（10秒）".into()))?
+        .map(|_| ())
     }
 
     /// 取消正在进行的请求（向 Server 发送取消通知）
@@ -288,11 +364,21 @@ impl McpAdapter {
     /// 设置 Server 的日志级别（MCP logging/setLevel）
     pub async fn set_log_level(&self, level: McpLogLevel) -> Result<(), McpError> {
         let transport = self.transport.lock().await;
-        match transport.send_request("logging/setLevel", serde_json::json!({
-            "level": level.as_str(),
-        })).await {
+        match transport
+            .send_request(
+                "logging/setLevel",
+                serde_json::json!({
+                    "level": level.as_str(),
+                }),
+            )
+            .await
+        {
             Ok(_) => {
-                tracing::debug!("MCP [{}] 日志级别已设为 {}", self.server_name, level.as_str());
+                tracing::debug!(
+                    "MCP [{}] 日志级别已设为 {}",
+                    self.server_name,
+                    level.as_str()
+                );
                 Ok(())
             }
             Err(e) => {
@@ -305,17 +391,35 @@ impl McpAdapter {
     /// resources/list — 列出 Server 暴露的资源
     pub async fn list_resources(&self) -> Result<Vec<McpResourceInfo>, McpError> {
         let transport = self.transport.lock().await;
-        match transport.send_request("resources/list", serde_json::json!({})).await {
+        match transport
+            .send_request("resources/list", serde_json::json!({}))
+            .await
+        {
             Ok(result) => {
-                let items = result.get("resources").and_then(|r| r.as_array()).cloned().unwrap_or_default();
-                Ok(items.iter().filter_map(|r| {
-                    Some(McpResourceInfo {
-                        uri: r.get("uri")?.as_str()?.to_string(),
-                        name: r.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
-                        description: r.get("description").and_then(|d| d.as_str()).unwrap_or("").to_string(),
-                        mime_type: r.get("mimeType").and_then(|m| m.as_str()).map(String::from),
+                let items = result
+                    .get("resources")
+                    .and_then(|r| r.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                Ok(items
+                    .iter()
+                    .filter_map(|r| {
+                        Some(McpResourceInfo {
+                            uri: r.get("uri")?.as_str()?.to_string(),
+                            name: r
+                                .get("name")
+                                .and_then(|n| n.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            description: r
+                                .get("description")
+                                .and_then(|d| d.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            mime_type: r.get("mimeType").and_then(|m| m.as_str()).map(String::from),
+                        })
                     })
-                }).collect())
+                    .collect())
             }
             Err(e) => Err(e),
         }
@@ -324,42 +428,72 @@ impl McpAdapter {
     /// resources/read — 读取资源内容
     pub async fn read_resource(&self, uri: &str) -> Result<String, McpError> {
         let transport = self.transport.lock().await;
-        let result = transport.send_request("resources/read", serde_json::json!({
-            "uri": uri,
-        })).await?;
+        let result = transport
+            .send_request(
+                "resources/read",
+                serde_json::json!({
+                    "uri": uri,
+                }),
+            )
+            .await?;
         // MCP 协议: { contents: [ { uri, mimeType?, text | blob } ] }
         if let Some(contents) = result.get("contents").and_then(|c| c.as_array()) {
-            let texts: Vec<String> = contents.iter().filter_map(|c| {
-                c.get("text").and_then(|t| t.as_str()).map(String::from)
-            }).collect();
-            if !texts.is_empty() { return Ok(texts.join("
-")); }
+            let texts: Vec<String> = contents
+                .iter()
+                .filter_map(|c| c.get("text").and_then(|t| t.as_str()).map(String::from))
+                .collect();
+            if !texts.is_empty() {
+                return Ok(texts.join(
+                    "
+",
+                ));
+            }
         }
         Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
     }
 
     fn parse_tools_list(result: &Value) -> Vec<McpToolInfo> {
         let tools_array = match result.get("tools").and_then(|t| t.as_array()) {
-            Some(arr) => arr, None => return Vec::new(),
+            Some(arr) => arr,
+            None => return Vec::new(),
         };
-        tools_array.iter().filter_map(|tool| {
-            let original_name = tool.get("name")?.as_str()?.to_string();
-            let description = tool.get("description").and_then(|d| d.as_str()).unwrap_or("").to_string();
-            let input_schema = tool.get("inputSchema").cloned()
-                .unwrap_or(serde_json::json!({"type": "object", "properties": {}}));
-            Some(McpToolInfo { original_name, description, input_schema })
-        }).collect()
+        tools_array
+            .iter()
+            .filter_map(|tool| {
+                let original_name = tool.get("name")?.as_str()?.to_string();
+                let description = tool
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let input_schema = tool
+                    .get("inputSchema")
+                    .cloned()
+                    .unwrap_or(serde_json::json!({"type": "object", "properties": {}}));
+                Some(McpToolInfo {
+                    original_name,
+                    description,
+                    input_schema,
+                })
+            })
+            .collect()
     }
 
     fn extract_text_result(result: &Value) -> Result<String, McpError> {
         if let Some(content) = result.get("content").and_then(|c| c.as_array()) {
-            let texts: Vec<String> = content.iter()
+            let texts: Vec<String> = content
+                .iter()
                 .filter_map(|item| {
                     if item.get("type").and_then(|t| t.as_str()) == Some("text") {
                         item.get("text").and_then(|t| t.as_str()).map(String::from)
-                    } else { None }
-                }).collect();
-            if !texts.is_empty() { return Ok(texts.join("\n")); }
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !texts.is_empty() {
+                return Ok(texts.join("\n"));
+            }
         }
         Ok(serde_json::to_string_pretty(result).unwrap_or_else(|_| result.to_string()))
     }
@@ -375,10 +509,17 @@ pub struct McpAdapterManager {
 }
 
 impl McpAdapterManager {
-    pub fn new() -> Self { Self { adapters: Vec::new() } }
+    pub fn new() -> Self {
+        Self {
+            adapters: Vec::new(),
+        }
+    }
 
     /// 连接所有配置的 MCP Server
-    pub async fn connect_all(&mut self, servers: &std::collections::HashMap<String, McpServerConfig>) {
+    pub async fn connect_all(
+        &mut self,
+        servers: &std::collections::HashMap<String, McpServerConfig>,
+    ) {
         for (name, config) in servers {
             match McpAdapter::connect(name.clone(), config).await {
                 Ok(adapter) => self.adapters.push(Arc::new(adapter)),
@@ -387,8 +528,12 @@ impl McpAdapterManager {
         }
     }
 
-    pub fn adapters(&self) -> &[Arc<McpAdapter>] { &self.adapters }
-    pub fn adapters_mut(&mut self) -> &mut Vec<Arc<McpAdapter>> { &mut self.adapters }
+    pub fn adapters(&self) -> &[Arc<McpAdapter>] {
+        &self.adapters
+    }
+    pub fn adapters_mut(&mut self) -> &mut Vec<Arc<McpAdapter>> {
+        &mut self.adapters
+    }
 
     pub async fn shutdown_all(&self) {
         for adapter in &self.adapters {

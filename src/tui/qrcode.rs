@@ -59,7 +59,9 @@ pub fn render_ascii_qr(text: &str) -> Vec<Line<'static>> {
     // 提示文字
     lines.push(Line::from(Span::styled(
         "📱 请用微信扫描上方二维码登录",
-        Style::default().fg(Color::Cyan).add_modifier(ratatui::style::Modifier::BOLD),
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(ratatui::style::Modifier::BOLD),
     )));
 
     lines
@@ -80,7 +82,11 @@ mod tests {
         // 检查第一个非边框行（跳过提示行从后往前找边框）
         let top_border = lines.iter().find(|l| l.spans[0].content.starts_with('┌'));
         assert!(top_border.is_some(), "应包含顶部边框 ┌");
-        let bottom_border = lines.iter().rev().skip(1).find(|l| l.spans[0].content.starts_with('└'));
+        let bottom_border = lines
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|l| l.spans[0].content.starts_with('└'));
         assert!(bottom_border.is_some(), "应包含底部边框 └");
     }
 
@@ -91,4 +97,3 @@ mod tests {
         assert!(last.spans[0].content.contains("📱"), "最后一行应包含提示");
     }
 }
-

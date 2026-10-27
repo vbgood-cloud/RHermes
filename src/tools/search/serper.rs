@@ -15,8 +15,7 @@ pub struct SerperEngine {
 
 impl SerperEngine {
     pub fn new(api_key: String, proxy: Option<&str>) -> Self {
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10));
+        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
         if let Some(proxy_url) = proxy {
             if let Ok(p) = Proxy::all(proxy_url) {
                 builder = builder.proxy(p);
@@ -35,7 +34,11 @@ impl SearchEngine for SerperEngine {
         "serper"
     }
 
-    async fn search(&self, query: &str, max_results: usize) -> Result<Vec<SearchResult>, SearchError> {
+    async fn search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<SearchResult>, SearchError> {
         let body_json = serde_json::json!({
             "q": query,
             "num": max_results.min(20),
@@ -62,7 +65,11 @@ impl SearchEngine for SerperEngine {
         if let Some(kg) = body["knowledgeGraph"].as_object() {
             if let Some(desc) = kg.get("description").and_then(|d| d.as_str()) {
                 results.push(SearchResult {
-                    title: kg.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                    title: kg
+                        .get("title")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_string(),
                     url: kg
                         .get("descriptionLink")
                         .and_then(|l| l.as_str())

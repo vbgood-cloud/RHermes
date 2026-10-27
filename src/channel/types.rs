@@ -20,7 +20,11 @@ pub struct InboundMessage {
 }
 
 impl InboundMessage {
-    pub fn new(channel: impl Into<String>, chat_id: impl Into<String>, content: impl Into<String>) -> Self {
+    pub fn new(
+        channel: impl Into<String>,
+        chat_id: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
         let chat_id_str = chat_id.into();
         Self {
             channel: channel.into(),

@@ -24,8 +24,8 @@ use std::time::Instant;
 
 use tokio::sync::Semaphore;
 
-use crate::tools::{ToolRegistry, ToolResult};
 use crate::tools::ToolCall;
+use crate::tools::{ToolRegistry, ToolResult};
 
 // ---------------------------------------------------------------------------
 // 调度器
@@ -156,11 +156,7 @@ async fn execute_tool_call(registry: &ToolRegistry, call: ToolCall) -> ToolResul
     let tool = match registry.get(&name) {
         Some(t) => t,
         None => {
-            return ToolResult::error(
-                call_id,
-                name.clone(),
-                format!("未知工具: {name}"),
-            );
+            return ToolResult::error(call_id, name.clone(), format!("未知工具: {name}"));
         }
     };
 
@@ -181,8 +177,8 @@ async fn execute_tool_call(registry: &ToolRegistry, call: ToolCall) -> ToolResul
 mod tests {
     use super::*;
     use crate::core::Config;
-    use crate::tools::builtin_registry;
     use crate::tools::builtin::GLOBAL_WORKSPACE;
+    use crate::tools::builtin_registry;
     use serde_json::json;
 
     /// 确保 GLOBAL_WORKSPACE 已初始化到**本测试所需的 cwd**。
@@ -312,14 +308,25 @@ mod tests {
 
         // write_file (serial) → read_file (parallel)
         let calls = vec![
-            make_call("write_file", json!({"path": file_path, "content": "平行宇宙"})),
+            make_call(
+                "write_file",
+                json!({"path": file_path, "content": "平行宇宙"}),
+            ),
             make_call("read_file", json!({"path": file_path})),
         ];
 
         let results = dispatcher.dispatch(calls).await;
         assert_eq!(results.len(), 2);
-        assert!(results[0].success, "write should succeed: {}", results[0].output);
-        assert!(results[1].success, "read should succeed: {}", results[1].output);
+        assert!(
+            results[0].success,
+            "write should succeed: {}",
+            results[0].output
+        );
+        assert!(
+            results[1].success,
+            "read should succeed: {}",
+            results[1].output
+        );
         assert!(results[1].output.contains("平行宇宙"));
     }
 
@@ -338,10 +345,10 @@ mod tests {
         let dispatcher = ToolDispatcher::new(reg);
 
         let calls = vec![
-            make_call("read_file", json!({"path": f1})),          // parallel
-            make_call("read_file", json!({"path": f2})),          // parallel
+            make_call("read_file", json!({"path": f1})), // parallel
+            make_call("read_file", json!({"path": f2})), // parallel
             make_call("write_file", json!({"path": f3, "content": "gamma"})), // serial
-            make_call("read_file", json!({"path": f3})),          // parallel (读刚写的文件)
+            make_call("read_file", json!({"path": f3})), // parallel (读刚写的文件)
         ];
 
         let results = dispatcher.dispatch(calls).await;
@@ -350,7 +357,11 @@ mod tests {
         assert!(results[1].success, "read b: {}", results[1].output);
         assert!(results[2].success, "write c: {}", results[2].output);
         assert!(results[3].success, "read c: {}", results[3].output);
-        assert!(results[3].output.contains("gamma"), "read c got: {}", results[3].output);
+        assert!(
+            results[3].output.contains("gamma"),
+            "read c got: {}",
+            results[3].output
+        );
     }
 
     #[tokio::test]

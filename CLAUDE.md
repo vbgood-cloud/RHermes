@@ -1,10 +1,10 @@
-# CLAUDE.md
+﻿# CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## 项目概述
 
-RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ/Web）、多 Provider 熔断；附带教育版（P2P 去中心化教学班，学生端/教师端两个独立 bin）。
+RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ/Web）、多 Provider 熔断；带 GUI 客户端（gateway 内嵌 WS）。
 
 ## 构建与开发命令
 
@@ -16,16 +16,13 @@ cargo clippy                 # lint 检查
 cargo fmt                    # 格式化代码
 ```
 
-三个 bin 共享通用子命令（`init` / `debug` / `gateway` / `mcp` / `config` / `edu`），各有特有命令：
+常用子命令（`init` / `debug` / `gateway` / `mcp` / `config`）：
 ```bash
 rhermes                      # TUI 交互模式（--resume 恢复上次会话）
 rhermes init                 # 交互式初始化向导
 rhermes config init/check/save   # 配置模板 / 完整性检查 / 保存
 rhermes gateway start/stop/status    # 守护进程模式
 rhermes mcp setup/list/remove/import # MCP Server 管理
-rhermes edu student/teacher ...      # 教育模式
-rhermes-teacher course/class/lesson/student/roster/dashboard/serve/addr/init-teacher
-rhermes-stu login/join/status/courses/profile/report/mode/live
 ```
 
 ## 项目结构
@@ -42,14 +39,13 @@ rhermes-stu login/join/status/courses/profile/report/mode/live
 | `tools/office/` | Office 文档处理：Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml) |
 | `tools/search/` | 多引擎网页搜索：duckduckgo / searxng / baidu / bing / serper |
 | `knowledge/` | 知识库学习系统（kb_* 工具组、SM-2 间隔复习、图谱 SVG、bento 战绩面板） |
-| `edu/` | 教育版：P2P 教学班（iroh/iroh-gossip/iroh-blobs）、师生认证、授权白名单、反思闭环、教师仪表板 |
 | `plugin/` | WASM 插件宿主（extism）+ skill.md 适配器；插件文件放仓库根 `plugins/` |
 | `tui/` | ratatui 终端 UI |
 | `channel/` | 多通道：TUI / 微信(wechat/) / 企微(wecom/) / Telegram(telegram/) / QQ(qq/) / Web(web/) |
 | `mcp/` | MCP 客户端（JSON-RPC stdio/SSE） |
 | `gateway/` | 守护进程模式 |
 | `scheduler/` | Cron 定时任务调度器 |
-| `bin/` | `rhermes_stu.rs` / `rhermes_teacher.rs` 两个独立 bin 入口 |
+| `bin/` | `rhermes_gui.rs` GUI 客户端 bin 入口 |
 
 ## 核心架构
 

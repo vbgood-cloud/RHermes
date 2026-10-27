@@ -3,8 +3,8 @@
 //! 管理多个 Transport 实例，自动跳过故障 Provider，
 //! 支持加权轮询调度和熔断恢复。
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -93,16 +93,19 @@ impl CircuitBreaker {
 
     /// 记录成功
     pub fn record_success(&self) {
-        self.state.store(BreakerState::Closed.to_u8(), Ordering::Release);
+        self.state
+            .store(BreakerState::Closed.to_u8(), Ordering::Release);
         self.failure_count.store(0, Ordering::Release);
     }
 
     /// 记录失败，返回是否已断开
     pub fn record_failure(&self) -> bool {
         let count = self.failure_count.fetch_add(1, Ordering::AcqRel) + 1;
-        self.last_failure_epoch.store(now_epoch_secs(), Ordering::Release);
+        self.last_failure_epoch
+            .store(now_epoch_secs(), Ordering::Release);
         if count >= self.threshold {
-            self.state.store(BreakerState::Open.to_u8(), Ordering::Release);
+            self.state
+                .store(BreakerState::Open.to_u8(), Ordering::Release);
             true
         } else {
             false
@@ -203,7 +206,9 @@ impl ProviderPool {
 
         for i in 0..len {
             let idx = (start + i) % len;
-            if idx == 0 { continue; } // 跳过主 provider（已检查过）
+            if idx == 0 {
+                continue;
+            } // 跳过主 provider（已检查过）
             if self.providers[idx].is_healthy() {
                 return Some(&self.providers[idx]);
             }

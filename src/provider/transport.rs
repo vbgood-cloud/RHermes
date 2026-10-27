@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{
@@ -58,9 +58,7 @@ impl DeepSeekTransport {
     /// 从配置创建 Transport
     pub fn new(config: &Config) -> Self {
         let timeout = Duration::from_secs(config.request.timeout_secs);
-        let http = crate::core::http_client::create_proxied_client(
-            &config.proxy, "llm", timeout,
-        );
+        let http = crate::core::http_client::create_proxied_client(&config.proxy, "llm", timeout);
         Self {
             http,
             config: Arc::new(config.clone()),
@@ -75,10 +73,7 @@ impl DeepSeekTransport {
             HeaderValue::from_str(&format!("Bearer {}", self.config.api_key))
                 .expect("无效的 API Key"),
         );
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers
     }
 
@@ -88,7 +83,11 @@ impl DeepSeekTransport {
             "[transport] base_url={url}, model={}, api_key={}",
             self.config.api.model,
             if self.config.api_key.len() > 8 {
-                format!("{}...{}", &self.config.api_key[..4], &self.config.api_key[self.config.api_key.len()-4..])
+                format!(
+                    "{}...{}",
+                    &self.config.api_key[..4],
+                    &self.config.api_key[self.config.api_key.len() - 4..]
+                )
             } else {
                 "(empty)".to_string()
             }
@@ -161,7 +160,8 @@ impl Transport for DeepSeekTransport {
         let mut in_dsml = false;
         let mut dsml_buffer = String::new();
         // P0 fix: 累积流式 tool_calls（SSE 中 name 和 arguments 分多块返回）
-        let mut acc_tool_calls: std::collections::BTreeMap<i32, (String, String, String)> = std::collections::BTreeMap::new();
+        let mut acc_tool_calls: std::collections::BTreeMap<i32, (String, String, String)> =
+            std::collections::BTreeMap::new();
         let mut stream = response.bytes_stream();
 
         while let Some(chunk_result) = stream.next().await {
@@ -221,18 +221,26 @@ impl Transport for DeepSeekTransport {
                                     }
                                     // OMNIRoute / GLM / DeepSeek-R1 的思考流，独立分发
                                     if let Some(ref reasoning) = choice.delta.reasoning_content {
-                                        if !reasoning.is_empty() {
-                                        }
+                                        if !reasoning.is_empty() {}
                                     }
                                     // P0 fix: 累积 tool_calls delta（不直接发送）
                                     if let Some(ref calls) = choice.delta.tool_calls {
                                         for tc in calls {
                                             let idx = tc.index;
-                                            let entry = acc_tool_calls.entry(idx).or_insert_with(|| (String::new(), String::new(), String::new()));
-                                            if let Some(ref id) = tc.id { entry.0 = id.clone(); }
+                                            let entry =
+                                                acc_tool_calls.entry(idx).or_insert_with(|| {
+                                                    (String::new(), String::new(), String::new())
+                                                });
+                                            if let Some(ref id) = tc.id {
+                                                entry.0 = id.clone();
+                                            }
                                             if let Some(ref f) = tc.function {
-                                                if let Some(ref name) = f.name { entry.1 = name.clone(); }
-                                                if let Some(ref args) = f.arguments { entry.2.push_str(args); }
+                                                if let Some(ref name) = f.name {
+                                                    entry.1 = name.clone();
+                                                }
+                                                if let Some(ref args) = f.arguments {
+                                                    entry.2.push_str(args);
+                                                }
                                             }
                                         }
                                     }
@@ -247,7 +255,10 @@ impl Transport for DeepSeekTransport {
 
         // DSML 解析: 如果检测到 DSML 格式的 tool_calls，解析并追加到 acc_tool_calls
         if in_dsml && !dsml_buffer.is_empty() {
-            tracing::debug!("[DSML] 检测到底层模型 DSML 格式 tool_calls ({} 字符)", dsml_buffer.len());
+            tracing::debug!(
+                "[DSML] 检测到底层模型 DSML 格式 tool_calls ({} 字符)",
+                dsml_buffer.len()
+            );
             if let Some(calls) = parse_dsml_tool_calls(&dsml_buffer) {
                 tracing::debug!("[DSML] 解析出 {} 个 tool_calls", calls.len());
                 for (i, (name, args)) in calls.into_iter().enumerate() {
@@ -262,7 +273,8 @@ impl Transport for DeepSeekTransport {
 
         // P0 fix: 流结束前发送累积的 tool_calls
         if !acc_tool_calls.is_empty() {
-            let tool_data: Vec<ToolCallData> = acc_tool_calls.values()
+            let tool_data: Vec<ToolCallData> = acc_tool_calls
+                .values()
                 .map(|(id, name, args)| ToolCallData {
                     id: id.clone(),
                     name: name.clone(),
@@ -279,8 +291,7 @@ impl Transport for DeepSeekTransport {
             || provider_meta.latency_ms.is_some()
             || provider_meta.cost.is_some()
             || provider_meta.cache_hit.is_some()
-        {
-        }
+        {}
         let _ = tx.send(ApiEvent::Done);
         Ok(())
     }
@@ -346,12 +357,10 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
 
     for segment in segments.iter().skip(1) {
         // 提取函数名: name="xxx"
-        let name_match = segment
-            .find("name=\"")
-            .and_then(|pos| {
-                let rest = &segment[pos + 6..];
-                rest.find("\"").map(|end| rest[..end].to_string())
-            });
+        let name_match = segment.find("name=\"").and_then(|pos| {
+            let rest = &segment[pos + 6..];
+            rest.find("\"").map(|end| rest[..end].to_string())
+        });
 
         let Some(name) = name_match else { continue };
 
@@ -365,14 +374,14 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
 
         for param_seg in param_parts.iter().skip(1) {
             // 提取参数名
-            let param_name = param_seg
-                .find("name=\"")
-                .and_then(|pos| {
-                    let rest = &param_seg[pos + 6..];
-                    rest.find("\"").map(|end| rest[..end].to_string())
-                });
+            let param_name = param_seg.find("name=\"").and_then(|pos| {
+                let rest = &param_seg[pos + 6..];
+                rest.find("\"").map(|end| rest[..end].to_string())
+            });
 
-            let Some(param_name) = param_name else { continue };
+            let Some(param_name) = param_name else {
+                continue;
+            };
 
             // 提取参数值（> 和 </｜DSML｜parameter> 之间）
             let value = if let Some(gt) = param_seg.find('>') {
@@ -387,8 +396,8 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
             };
 
             // 尝试解析为 JSON 值，否则作为字符串
-            let json_value: serde_json::Value = serde_json::from_str(&value)
-                .unwrap_or(serde_json::Value::String(value));
+            let json_value: serde_json::Value =
+                serde_json::from_str(&value).unwrap_or(serde_json::Value::String(value));
 
             params.insert(param_name, json_value);
         }
@@ -397,9 +406,5 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
         calls.push((name, args));
     }
 
-    if calls.is_empty() {
-        None
-    } else {
-        Some(calls)
-    }
+    if calls.is_empty() { None } else { Some(calls) }
 }

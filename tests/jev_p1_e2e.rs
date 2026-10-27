@@ -70,7 +70,9 @@ async fn p1_memory_gate_end_to_end() {
     let _ = std::fs::remove_file(&md);
 
     // ── 场景 1：临时信息应被拒绝 ─────────────────────────────
-    let r = dispatcher.dispatch(vec![memory_add("临时 TODO：E2E 测试后记得清理桌面")]).await;
+    let r = dispatcher
+        .dispatch(vec![memory_add("临时 TODO：E2E 测试后记得清理桌面")])
+        .await;
     let out1 = &r[0].output;
     println!("[临时信息] -> {out1}");
     assert!(
@@ -78,11 +80,16 @@ async fn p1_memory_gate_end_to_end() {
         "临时 TODO 应被判断层拒绝，实际: {out1}"
     );
     let disk1 = std::fs::read_to_string(&md).unwrap_or_default();
-    assert!(!disk1.contains("E2E 测试后记得清理桌面"), "磁盘不应包含被拒内容");
+    assert!(
+        !disk1.contains("E2E 测试后记得清理桌面"),
+        "磁盘不应包含被拒内容"
+    );
 
     // ── 场景 2：长期价值信息应落库 ───────────────────────────
     let r = dispatcher
-        .dispatch(vec![memory_add("用户偏好：E2E 验证通过，代码注释一律用中文")])
+        .dispatch(vec![memory_add(
+            "用户偏好：E2E 验证通过，代码注释一律用中文",
+        )])
         .await;
     let out2 = &r[0].output;
     println!("[长期价值] -> {out2}");
@@ -137,7 +144,11 @@ async fn p2_curator_judge_override() {
     println!("[P2 归档列表] {:?}", report.archived);
     println!("[P2 过期列表] {:?}", report.stale);
 
-    assert!(report.errors.is_empty(), "巡检不应有错误: {:?}", report.errors);
+    assert!(
+        report.errors.is_empty(),
+        "巡检不应有错误: {:?}",
+        report.errors
+    );
     // 强断言：语义明确该归档的技能被处理（无论来自时间规则还是判断层）
     assert!(
         report.archived.iter().any(|n| n.contains("v0.6")),

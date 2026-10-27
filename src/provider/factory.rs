@@ -40,7 +40,11 @@ pub fn infer_provider_from_model(model: &str) -> Option<&'static str> {
         Some("gemini")
     } else if model.starts_with("claude-") {
         Some("anthropic")
-    } else if model.starts_with("llama") || model.starts_with("mistral") || model.starts_with("qwen2") || model.starts_with("qwen3") {
+    } else if model.starts_with("llama")
+        || model.starts_with("mistral")
+        || model.starts_with("qwen2")
+        || model.starts_with("qwen3")
+    {
         Some("ollama")
     } else {
         None
@@ -49,7 +53,17 @@ pub fn infer_provider_from_model(model: &str) -> Option<&'static str> {
 
 /// 查找 fallback provider（第一个有 API Key 的）
 fn fallback_provider_name(config: &Config) -> Option<String> {
-    let priority = ["deepseek", "openai", "siliconflow", "zhipu", "moonshot", "kimi", "newapi", "ollama", "lmstudio"];
+    let priority = [
+        "deepseek",
+        "openai",
+        "siliconflow",
+        "zhipu",
+        "moonshot",
+        "kimi",
+        "newapi",
+        "ollama",
+        "lmstudio",
+    ];
     for name in &priority {
         if let Some(p) = config.providers.get(*name) {
             if !p.api_key.is_empty() {
@@ -81,7 +95,9 @@ pub fn create_transport(
 ) -> Result<Arc<dyn Transport>, String> {
     // 确定使用的 provider 名称
     let provider_name = if let Some(ep) = explicit_provider {
-        if !ep.is_empty() { ep.to_string() } else {
+        if !ep.is_empty() {
+            ep.to_string()
+        } else {
             // 空字符串也尝试推断
             infer_provider_from_model(model)
                 .map(|s| s.to_string())
@@ -147,7 +163,11 @@ pub fn create_transport(
                 transport_config.api.base_url,
                 transport_config.api.model,
                 if transport_config.api_key.len() > 8 {
-                    format!("{}...{}", &transport_config.api_key[..4], &transport_config.api_key[transport_config.api_key.len()-4..])
+                    format!(
+                        "{}...{}",
+                        &transport_config.api_key[..4],
+                        &transport_config.api_key[transport_config.api_key.len() - 4..]
+                    )
                 } else {
                     "(empty)".to_string()
                 }
@@ -169,10 +189,11 @@ pub fn create_transport(
             tracing::debug!("跳过 provider {} (无显式 base_url)", name);
             continue;
         }
-        let base_url = pcfg.base_url.clone()
+        let base_url = pcfg
+            .base_url
+            .clone()
             .unwrap_or_else(|| default_provider_base_url(name).into());
-        let p_model = pcfg.model.clone()
-            .unwrap_or_else(|| model.to_string());
+        let p_model = pcfg.model.clone().unwrap_or_else(|| model.to_string());
         let p_key = if pcfg.api_key.is_empty() {
             config.api_key.clone()
         } else {
@@ -189,10 +210,18 @@ pub fn create_transport(
     }
 
     let pool = if transports.len() == 1 {
-        ProviderPool::single(transports[0].0.clone(), circuit_breaker_threshold, circuit_breaker_cooldown_secs)
+        ProviderPool::single(
+            transports[0].0.clone(),
+            circuit_breaker_threshold,
+            circuit_breaker_cooldown_secs,
+        )
     } else {
         tracing::info!("ProviderPool 包含 {} 个 provider", transports.len());
-        ProviderPool::with_providers(transports, circuit_breaker_threshold, circuit_breaker_cooldown_secs)
+        ProviderPool::with_providers(
+            transports,
+            circuit_breaker_threshold,
+            circuit_breaker_cooldown_secs,
+        )
     };
     Ok(Arc::new(pool))
 }
@@ -209,5 +238,11 @@ pub fn create_main_transport(
     } else {
         Some(config.agent.default_provider.as_str())
     };
-    create_transport(config, model, explicit, circuit_breaker_threshold, circuit_breaker_cooldown_secs)
+    create_transport(
+        config,
+        model,
+        explicit,
+        circuit_breaker_threshold,
+        circuit_breaker_cooldown_secs,
+    )
 }

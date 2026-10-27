@@ -39,7 +39,11 @@ impl SearchEngine for BingEngine {
         "bing"
     }
 
-    async fn search(&self, query: &str, max_results: usize) -> Result<Vec<SearchResult>, SearchError> {
+    async fn search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<SearchResult>, SearchError> {
         let url = format!(
             "https://www.bing.com/search?q={}&count={}",
             url_encode(query),

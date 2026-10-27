@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use extism::{Function, UserData, Val, ValType, PTR};
+use extism::{Function, PTR, UserData, Val, ValType};
 
 /// Host Functions 权限配置
 #[derive(Debug, Clone)]
@@ -103,11 +103,7 @@ fn read_str(p: &mut extism::CurrentPlugin, offs: &Val) -> Result<String, String>
     p.memory_get_val::<String>(offs).map_err(|e| e.to_string())
 }
 
-fn write_str(
-    p: &mut extism::CurrentPlugin,
-    out: &mut [Val],
-    s: &str,
-) -> Result<(), extism::Error> {
+fn write_str(p: &mut extism::CurrentPlugin, out: &mut [Val], s: &str) -> Result<(), extism::Error> {
     let handle = p.memory_new(s)?;
     out[0] = Val::I64(handle.offset() as i64);
     Ok(())
@@ -176,7 +172,8 @@ pub fn build_host_functions(access: &HostAccessConfig) -> Vec<Function> {
                         return Ok(());
                     }
                 };
-                let content_type = read_str(p, &inp[1]).unwrap_or_else(|_| "application/json".into());
+                let content_type =
+                    read_str(p, &inp[1]).unwrap_or_else(|_| "application/json".into());
                 let body = match read_str(p, &inp[2]) {
                     Ok(b) => b,
                     Err(e) => {
@@ -329,7 +326,12 @@ fn http_get(cfg: &HostAccessConfig, url: &str) -> Result<String, String> {
     .to_string())
 }
 
-fn http_post(cfg: &HostAccessConfig, url: &str, content_type: &str, body: &str) -> Result<String, String> {
+fn http_post(
+    cfg: &HostAccessConfig,
+    url: &str,
+    content_type: &str,
+    body: &str,
+) -> Result<String, String> {
     let host = extract_host(url).ok_or_else(|| "无法解析 URL 主机名".to_string())?;
     if !cfg.is_host_allowed(&host) {
         return Err(format!("主机 {host} 不在白名单"));
@@ -361,7 +363,11 @@ fn read_allowed_file(cfg: &HostAccessConfig, path_str: &str) -> Result<String, S
     std::fs::read_to_string(path).map_err(|e| format!("读取失败: {e}"))
 }
 
-fn write_allowed_file(cfg: &HostAccessConfig, path_str: &str, content: &str) -> Result<usize, String> {
+fn write_allowed_file(
+    cfg: &HostAccessConfig,
+    path_str: &str,
+    content: &str,
+) -> Result<usize, String> {
     let path = Path::new(path_str);
     if !cfg.is_path_allowed(path) {
         return Err(format!("路径 {path_str} 不在白名单"));
@@ -420,8 +426,14 @@ mod tests {
 
     #[test]
     fn test_extract_host() {
-        assert_eq!(extract_host("https://example.com/path"), Some("example.com".into()));
-        assert_eq!(extract_host("http://example.com:8080/api"), Some("example.com".into()));
+        assert_eq!(
+            extract_host("https://example.com/path"),
+            Some("example.com".into())
+        );
+        assert_eq!(
+            extract_host("http://example.com:8080/api"),
+            Some("example.com".into())
+        );
         assert_eq!(extract_host("example.com"), Some("example.com".into()));
         assert_eq!(extract_host(""), None);
     }
@@ -453,11 +465,7 @@ mod tests {
         assert_eq!(fns[0].name(), "host_log");
 
         // 全权限 → 6 个
-        let cfg = HostAccessConfig::new(
-            vec!["api.example.com".into()],
-            vec!["/tmp".into()],
-            true,
-        );
+        let cfg = HostAccessConfig::new(vec!["api.example.com".into()], vec!["/tmp".into()], true);
         let fns = build_host_functions(&cfg);
         assert_eq!(fns.len(), 6);
         let names: Vec<&str> = fns.iter().map(|f| f.name()).collect();

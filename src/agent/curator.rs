@@ -132,9 +132,18 @@ impl Curator {
                 crate::judge::Question::choice(
                     format!("技能「{name}」已 {days} 天未使用，应处于哪个生命周期状态？"),
                     std::collections::HashMap::from([
-                        ("active".to_string(), "仍被频繁需要，最近有使用或明确有持续需求".to_string()),
-                        ("stale".to_string(), "疑似过时，一段时间未用但需求可能仍在，待观察".to_string()),
-                        ("archived".to_string(), "依赖已废弃或场景已结束，应归档".to_string()),
+                        (
+                            "active".to_string(),
+                            "仍被频繁需要，最近有使用或明确有持续需求".to_string(),
+                        ),
+                        (
+                            "stale".to_string(),
+                            "疑似过时，一段时间未用但需求可能仍在，待观察".to_string(),
+                        ),
+                        (
+                            "archived".to_string(),
+                            "依赖已废弃或场景已结束，应归档".to_string(),
+                        ),
                     ]),
                 ),
             );
@@ -162,12 +171,19 @@ impl Curator {
                 }
             }
         }
-        tracing::info!("D18 P2: 判断层覆盖 {} / {} 个技能的生命周期判定", out.len(), states.len());
+        tracing::info!(
+            "D18 P2: 判断层覆盖 {} / {} 个技能的生命周期判定",
+            out.len(),
+            states.len()
+        );
         out
     }
 
     /// 检查核心（overrides 为判断层结论，key = 技能名）
-    fn run_inner(&self, overrides: std::collections::HashMap<String, SkillStatus>) -> CuratorReport {
+    fn run_inner(
+        &self,
+        overrides: std::collections::HashMap<String, SkillStatus>,
+    ) -> CuratorReport {
         let start = Instant::now();
         let mut report = CuratorReport::new();
 
@@ -199,18 +215,14 @@ impl Curator {
         // 4. 归档过期的技能
         for (name, skill_path, status) in &states {
             match status {
-                SkillStatus::Archived => {
-                    match self.archive_skill(name, skill_path) {
-                        Ok(()) => report.archived.push(name.clone()),
-                        Err(e) => report.errors.push(format!("归档「{name}」失败: {e}")),
-                    }
-                }
-                SkillStatus::Stale => {
-                    match self.mark_stale(name, skill_path) {
-                        Ok(()) => report.stale.push(name.clone()),
-                        Err(e) => report.errors.push(format!("标记「{name}」过期失败: {e}")),
-                    }
-                }
+                SkillStatus::Archived => match self.archive_skill(name, skill_path) {
+                    Ok(()) => report.archived.push(name.clone()),
+                    Err(e) => report.errors.push(format!("归档「{name}」失败: {e}")),
+                },
+                SkillStatus::Stale => match self.mark_stale(name, skill_path) {
+                    Ok(()) => report.stale.push(name.clone()),
+                    Err(e) => report.errors.push(format!("标记「{name}」过期失败: {e}")),
+                },
                 SkillStatus::Active => {}
             }
         }
@@ -267,8 +279,12 @@ impl Curator {
 
         for (name, path) in &entries {
             // 不在归档目录中的技能才检查
-            if path.to_string_lossy().contains(&format!("/{}/", ARCHIVE_DIR))
-                || path.to_string_lossy().contains(&format!("\\{}\\", ARCHIVE_DIR))
+            if path
+                .to_string_lossy()
+                .contains(&format!("/{}/", ARCHIVE_DIR))
+                || path
+                    .to_string_lossy()
+                    .contains(&format!("\\{}\\", ARCHIVE_DIR))
             {
                 continue;
             }
@@ -303,7 +319,8 @@ impl Curator {
         fs::rename(path, &dest).map_err(|e| format!("移动文件失败: {e}"))?;
 
         // 在源位置留下标记文件
-        let marker = format!("# 此技能已归档到 _archived/{name}.md\n# 如需恢复，移回 skills/ 目录即可\n");
+        let marker =
+            format!("# 此技能已归档到 _archived/{name}.md\n# 如需恢复，移回 skills/ 目录即可\n");
         let _ = fs::write(path.with_extension("md.archived"), &marker);
 
         Ok(())
@@ -371,7 +388,10 @@ impl Curator {
                 let sub = self.collect_skill_files(&path)?;
                 files.extend(sub);
             } else if path.extension().and_then(|e| e.to_str()) == Some("md")
-                && !path.extension().and_then(|e| e.to_str()).map_or(false, |e| e == "archived")
+                && !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map_or(false, |e| e == "archived")
             {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                     files.push((stem.to_string(), path));
@@ -380,8 +400,6 @@ impl Curator {
         }
         Ok(files)
     }
-
-
 }
 
 // ---------------------------------------------------------------------------
@@ -424,7 +442,10 @@ impl CuratorReport {
 
     /// 格式化输出
     pub fn format(&self) -> String {
-        let mut out = format!("🧹 Curator 执行完毕 ({:.1}s)\n", self.duration_ms as f64 / 1000.0);
+        let mut out = format!(
+            "🧹 Curator 执行完毕 ({:.1}s)\n",
+            self.duration_ms as f64 / 1000.0
+        );
         out.push_str(&format!("   {}\n", self.message));
 
         if !self.archived.is_empty() {
@@ -445,8 +466,6 @@ impl CuratorReport {
     }
 }
 
-
-
 // ---------------------------------------------------------------------------
 // 测试
 // ---------------------------------------------------------------------------
@@ -464,7 +483,8 @@ mod tests {
 
     fn create_skill(dir: &Path, name: &str, last_used_days_ago: Option<i64>) {
         let md_path = dir.join(format!("{name}.md"));
-        let content = format!("---\ndescription: \"{name}\"\nrun_as: subagent\n---\n\n# {name}\n\nBody\n");
+        let content =
+            format!("---\ndescription: \"{name}\"\nrun_as: subagent\n---\n\n# {name}\n\nBody\n");
         fs::write(&md_path, &content).unwrap();
 
         // 同时写入 .usage.json sidecar
@@ -472,9 +492,8 @@ mod tests {
             use_count: if last_used_days_ago.is_some() { 5 } else { 0 },
             view_count: 0,
             patch_count: 0,
-            last_used_at: last_used_days_ago.map(|days| {
-                (Utc::now() - chrono::Duration::days(days)).to_rfc3339()
-            }),
+            last_used_at: last_used_days_ago
+                .map(|days| (Utc::now() - chrono::Duration::days(days)).to_rfc3339()),
             created_at: Some(Utc::now().to_rfc3339()),
             archived_at: None,
             pinned: false,
@@ -495,7 +514,9 @@ mod tests {
     fn test_should_run_after_7_days() {
         let (_tmp, skills_dir) = setup_skills_dir();
         let marker_path = skills_dir.join(CURATOR_MARKER);
-        let old_ts = (Utc::now() - chrono::Duration::days(8)).timestamp().to_string();
+        let old_ts = (Utc::now() - chrono::Duration::days(8))
+            .timestamp()
+            .to_string();
         fs::write(&marker_path, &old_ts).unwrap();
 
         let config = Config::default();
@@ -588,6 +609,4 @@ mod tests {
         assert!(report.archived.len() == 1);
         assert!(report.is_success());
     }
-
-
 }

@@ -93,9 +93,6 @@ pub struct Config {
     /// 搜索引擎配置
     #[serde(default)]
     pub search: SearchConfig,
-    /// 教育模式配置
-    #[serde(default)]
-    pub edu: EduConfig,
     /// LiteParse 文档解析配置
     #[serde(default)]
     pub liteparse: LiteParseSettings,
@@ -340,8 +337,12 @@ pub struct WeChatConfig {
     pub token_path: String,
 }
 
-fn default_wechat_poll_interval() -> u64 { 2 }
-fn default_wechat_token_path() -> String { "home/wechat_token.txt".into() }
+fn default_wechat_poll_interval() -> u64 {
+    2
+}
+fn default_wechat_token_path() -> String {
+    "home/wechat_token.txt".into()
+}
 
 impl Default for WeChatConfig {
     fn default() -> Self {
@@ -372,7 +373,9 @@ pub struct TelegramConfig {
     pub poll_timeout_secs: u32,
 }
 
-fn default_telegram_poll_timeout() -> u32 { 30 }
+fn default_telegram_poll_timeout() -> u32 {
+    30
+}
 
 impl Default for TelegramConfig {
     fn default() -> Self {
@@ -408,7 +411,9 @@ pub struct QqConfig {
     pub sandbox: bool,
 }
 
-fn default_qq_allow_private() -> bool { true }
+fn default_qq_allow_private() -> bool {
+    true
+}
 
 impl Default for QqConfig {
     fn default() -> Self {
@@ -440,8 +445,12 @@ pub struct GuiConfig {
     pub token: String,
 }
 
-fn default_gui_host() -> String { "127.0.0.1".into() }
-fn default_gui_port() -> u16 { 8790 }
+fn default_gui_host() -> String {
+    "127.0.0.1".into()
+}
+fn default_gui_port() -> u16 {
+    8790
+}
 
 impl Default for GuiConfig {
     fn default() -> Self {
@@ -471,8 +480,12 @@ pub struct GatewayConfig {
     pub channels: Vec<String>,
 }
 
-fn default_gateway_pid_file() -> String { "home/gateway.pid".into() }
-fn default_gateway_log_file() -> String { "home/gateway.log".into() }
+fn default_gateway_pid_file() -> String {
+    "home/gateway.pid".into()
+}
+fn default_gateway_log_file() -> String {
+    "home/gateway.log".into()
+}
 
 impl Default for GatewayConfig {
     fn default() -> Self {
@@ -499,7 +512,9 @@ pub struct SchedulerConfig {
     pub tasks: Vec<ScheduledTaskConfig>,
 }
 
-fn default_scheduler_max_concurrent() -> usize { 5 }
+fn default_scheduler_max_concurrent() -> usize {
+    5
+}
 
 impl Default for SchedulerConfig {
     fn default() -> Self {
@@ -528,7 +543,9 @@ pub struct ScheduledTaskConfig {
     pub enabled: bool,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 /// WASM 插件配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -547,9 +564,15 @@ pub struct WasmPluginConfig {
     pub max_memory: u64,
 }
 
-fn default_wasm_plugins_dir() -> String { "plugins".into() }
-fn default_wasm_timeout_ms() -> u64 { 30_000 }
-fn default_wasm_max_memory() -> u64 { 32 * 1024 * 1024 }
+fn default_wasm_plugins_dir() -> String {
+    "plugins".into()
+}
+fn default_wasm_timeout_ms() -> u64 {
+    30_000
+}
+fn default_wasm_max_memory() -> u64 {
+    32 * 1024 * 1024
+}
 
 impl Default for WasmPluginConfig {
     fn default() -> Self {
@@ -577,7 +600,9 @@ pub struct McpConfig {
     pub sampling_max_tokens: u32,
 }
 
-fn default_sampling_max_tokens() -> u32 { 1024 }
+fn default_sampling_max_tokens() -> u32 {
+    1024
+}
 
 impl Default for McpConfig {
     fn default() -> Self {
@@ -620,11 +645,22 @@ pub struct SearchConfig {
     pub searxng_url: Option<String>,
 }
 
-fn default_search_timeout() -> u64 { 15 }
-fn default_search_cache_size() -> usize { 100 }
-fn default_search_cache_ttl() -> u64 { 600 }
+fn default_search_timeout() -> u64 {
+    15
+}
+fn default_search_cache_size() -> usize {
+    100
+}
+fn default_search_cache_ttl() -> u64 {
+    600
+}
 fn default_search_engines() -> Vec<String> {
-    vec!["serper".into(), "duckduckgo".into(), "bing".into(), "baidu".into()]
+    vec![
+        "serper".into(),
+        "duckduckgo".into(),
+        "bing".into(),
+        "baidu".into(),
+    ]
 }
 
 impl Default for SearchConfig {
@@ -689,8 +725,12 @@ impl Default for ProviderPoolConfig {
     }
 }
 
-fn default_circuit_breaker_threshold() -> u32 { 3 }
-fn default_circuit_breaker_cooldown() -> u64 { 30 }
+fn default_circuit_breaker_threshold() -> u32 {
+    3
+}
+fn default_circuit_breaker_cooldown() -> u64 {
+    30
+}
 
 /// 单个 Provider 的配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -720,7 +760,9 @@ impl Default for ProviderConfig {
     }
 }
 
-fn default_api_type() -> String { "openai".into() }
+fn default_api_type() -> String {
+    "openai".into()
+}
 
 /// API 相关配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -778,7 +820,9 @@ pub struct MemoryConfig {
     pub user_profile_enabled: bool,
 }
 
-fn default_user_profile_enabled() -> bool { true }
+fn default_user_profile_enabled() -> bool {
+    true
+}
 
 impl Default for MemoryConfig {
     fn default() -> Self {
@@ -790,8 +834,12 @@ impl Default for MemoryConfig {
     }
 }
 
-fn default_memory_md_chars() -> usize { 2200 }
-fn default_user_md_chars() -> usize { 1375 }
+fn default_memory_md_chars() -> usize {
+    2200
+}
+fn default_user_md_chars() -> usize {
+    1375
+}
 
 /// 调试配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -806,11 +854,16 @@ pub struct DebugConfig {
 
 impl Default for DebugConfig {
     fn default() -> Self {
-        Self { enabled: false, buffer_size: default_debug_buffer() }
+        Self {
+            enabled: false,
+            buffer_size: default_debug_buffer(),
+        }
     }
 }
 
-fn default_debug_buffer() -> usize { 500 }
+fn default_debug_buffer() -> usize {
+    500
+}
 
 /// 显示与截断配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -832,8 +885,12 @@ impl Default for DisplayConfig {
     }
 }
 
-fn default_tool_result_max_chars() -> usize { 15000 }
-fn default_read_pdf_max_chars() -> usize { 30000 }
+fn default_tool_result_max_chars() -> usize {
+    15000
+}
+fn default_read_pdf_max_chars() -> usize {
+    30000
+}
 
 /// Agent 行为配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -902,14 +959,30 @@ impl Default for AgentConfig {
     }
 }
 
-fn default_compression_ratio() -> f64 { 0.8 }
-fn default_creation_nudge_interval() -> u32 { 15 }
-fn default_memory_nudge_interval() -> u32 { 10 }
-fn default_command_require_confirm() -> bool { true }
-fn default_guardrails_enabled() -> bool { true }
-fn default_guardrails_max_retries() -> u32 { 3 }
-fn default_guardrails_storm_window() -> u64 { 60 }
-fn default_guardrails_storm_max_repeats() -> u32 { 3 }
+fn default_compression_ratio() -> f64 {
+    0.8
+}
+fn default_creation_nudge_interval() -> u32 {
+    15
+}
+fn default_memory_nudge_interval() -> u32 {
+    10
+}
+fn default_command_require_confirm() -> bool {
+    true
+}
+fn default_guardrails_enabled() -> bool {
+    true
+}
+fn default_guardrails_max_retries() -> u32 {
+    3
+}
+fn default_guardrails_storm_window() -> u64 {
+    60
+}
+fn default_guardrails_storm_max_repeats() -> u32 {
+    3
+}
 
 // ---- 默认值 ----
 
@@ -954,7 +1027,6 @@ impl Default for Config {
             mcp: McpConfig::default(),
             search: SearchConfig::default(),
             proxy: ProxyConfig::default(),
-            edu: EduConfig::default(),
             liteparse: LiteParseSettings::default(),
             knowledge: KnowledgeConfig::default(),
             jev: JevConfig::default(),
@@ -1066,7 +1138,8 @@ impl Config {
             cfg.providers.insert("deepseek".into(), deepseek);
         } else if cfg.providers.is_empty() {
             // 默认初始化 deepseek
-            cfg.providers.insert("deepseek".into(), ProviderConfig::default());
+            cfg.providers
+                .insert("deepseek".into(), ProviderConfig::default());
         }
 
         // 3c. 向后兼容：迁移 channels.wechat.proxy → proxy
@@ -1137,7 +1210,9 @@ impl Config {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if let Err(e) = std::fs::set_permissions(&env_path, std::fs::Permissions::from_mode(0o600)) {
+            if let Err(e) =
+                std::fs::set_permissions(&env_path, std::fs::Permissions::from_mode(0o600))
+            {
                 tracing::warn!("⚠ 无法设置 .env 文件权限: {e}");
             }
         }
@@ -1188,10 +1263,18 @@ impl Config {
         s.push_str("# ── 多 Provider 配置 ──\n");
         s.push_str("# 每个 Provider 对应一个 AI 服务商，格式: [providers.{name}]\n");
         s.push_str("# API Key 从 .env 读取: {NAME}_API_KEY=xxx\n");
-        s.push_str("# 支持的 provider: deepseek, openai, zhipu, siliconflow, moonshot, ollama 等\n");
+        s.push_str(
+            "# 支持的 provider: deepseek, openai, zhipu, siliconflow, moonshot, ollama 等\n",
+        );
         s.push_str("[providers.deepseek]\n");
         s.push_str("# API 协议类型: openai（默认）/ anthropic / gemini / ollama\n");
-        s.push_str(&format!("api_type = {:?}\n", d.providers.get("deepseek").map(|p| &p.api_type).unwrap_or(&default_api_type())));
+        s.push_str(&format!(
+            "api_type = {:?}\n",
+            d.providers
+                .get("deepseek")
+                .map(|p| &p.api_type)
+                .unwrap_or(&default_api_type())
+        ));
         s.push_str("# 可选覆盖 base_url 和 model:\n");
         s.push_str("# base_url = \"https://api.deepseek.com\"\n");
         s.push_str("# model = \"deepseek-v4-flash\"\n\n");
@@ -1231,11 +1314,20 @@ impl Config {
         s.push_str("# ── 记忆与笔记配置 ──\n");
         s.push_str("[memory]\n");
         s.push_str("# MEMORY.md 最大字符数（超出后自动删除旧条目）\n");
-        s.push_str(&format!("max_memory_md_chars = {}\n", d.memory.max_memory_md_chars));
+        s.push_str(&format!(
+            "max_memory_md_chars = {}\n",
+            d.memory.max_memory_md_chars
+        ));
         s.push_str("# USER.md 最大字符数\n");
-        s.push_str(&format!("max_user_md_chars = {}\n", d.memory.max_user_md_chars));
+        s.push_str(&format!(
+            "max_user_md_chars = {}\n",
+            d.memory.max_user_md_chars
+        ));
         s.push_str("# 是否启用用户画像文件（USER.md）\n");
-        s.push_str(&format!("user_profile_enabled = {}\n\n", d.memory.user_profile_enabled));
+        s.push_str(&format!(
+            "user_profile_enabled = {}\n\n",
+            d.memory.user_profile_enabled
+        ));
 
         // ── 调试配置 ──
         s.push_str("# ── 调试配置 ──\n");
@@ -1249,9 +1341,15 @@ impl Config {
         s.push_str("# ── 显示与截断配置 ──\n");
         s.push_str("[display]\n");
         s.push_str("# 工具返回结果最大字符数（超出后截断）\n");
-        s.push_str(&format!("tool_result_max_chars = {}\n", d.display.tool_result_max_chars));
+        s.push_str(&format!(
+            "tool_result_max_chars = {}\n",
+            d.display.tool_result_max_chars
+        ));
         s.push_str("# read_pdf 预览最大字符数\n");
-        s.push_str(&format!("read_pdf_max_chars = {}\n\n", d.display.read_pdf_max_chars));
+        s.push_str(&format!(
+            "read_pdf_max_chars = {}\n\n",
+            d.display.read_pdf_max_chars
+        ));
 
         // ── Agent 配置 ──
         s.push_str("# ── Agent 行为配置 ──\n");
@@ -1259,16 +1357,28 @@ impl Config {
         s.push_str("# Agent Loop 最大轮次（工具调用次数上限）\n");
         s.push_str(&format!("max_rounds = {}\n", d.agent.max_rounds));
         s.push_str("# 上下文压缩阈值比例（0.0~1.0，达到后触发压缩）\n");
-        s.push_str(&format!("compression_ratio = {}\n", d.agent.compression_ratio));
+        s.push_str(&format!(
+            "compression_ratio = {}\n",
+            d.agent.compression_ratio
+        ));
         s.push_str("# 自动技能提炼间隔（工具调用次数，0=禁用）\n");
-        s.push_str(&format!("creation_nudge_interval = {}\n", d.agent.creation_nudge_interval));
+        s.push_str(&format!(
+            "creation_nudge_interval = {}\n",
+            d.agent.creation_nudge_interval
+        ));
         s.push_str("# 自动记忆提炼间隔（对话轮次，0=禁用）\n");
-        s.push_str(&format!("memory_nudge_interval = {}\n", d.agent.memory_nudge_interval));
+        s.push_str(&format!(
+            "memory_nudge_interval = {}\n",
+            d.agent.memory_nudge_interval
+        ));
         s.push_str("# 默认 Provider 名称（如 \"deepseek\" / \"zhipu\"，空则根据模型名自动推断）\n");
         if d.agent.default_provider.is_empty() {
             s.push_str("# default_provider = \"\"\n");
         } else {
-            s.push_str(&format!("default_provider = {:?}\n", d.agent.default_provider));
+            s.push_str(&format!(
+                "default_provider = {:?}\n",
+                d.agent.default_provider
+            ));
         }
         s.push_str("# 安全工作目录（Agent 文件操作限制在此目录下，空=不限制）\n");
         if d.agent.workspace.is_empty() {
@@ -1280,22 +1390,34 @@ impl Config {
             s.push_str("# 命令白名单（如 [\"ls\", \"cat\", \"git\", \"cargo\"]，空=不限制）\n");
             s.push_str("# command_allowed_prefixes = [\"ls\", \"cat\", \"git\"]\n");
         } else {
-            let prefixes: String = d.agent.command_allowed_prefixes.iter()
+            let prefixes: String = d
+                .agent
+                .command_allowed_prefixes
+                .iter()
                 .map(|p| format!("\"{}\"", p))
                 .collect::<Vec<_>>()
                 .join(", ");
             s.push_str(&format!("command_allowed_prefixes = [{}]\n", prefixes));
         }
-        s.push_str(&format!("command_require_confirm = {}\n", d.agent.command_require_confirm));
+        s.push_str(&format!(
+            "command_require_confirm = {}\n",
+            d.agent.command_require_confirm
+        ));
         s.push('\n');
 
         // ── Provider Pool ──
         s.push_str("# ── Provider Pool 配置（熔断器）──\n");
         s.push_str("[provider_pool]\n");
         s.push_str("# 熔断器阈值：连续失败 N 次后断开该 Provider\n");
-        s.push_str(&format!("circuit_breaker_threshold = {}\n", d.provider_pool.circuit_breaker_threshold));
+        s.push_str(&format!(
+            "circuit_breaker_threshold = {}\n",
+            d.provider_pool.circuit_breaker_threshold
+        ));
         s.push_str("# 熔断器冷却时间（秒）\n");
-        s.push_str(&format!("circuit_breaker_cooldown_secs = {}\n\n", d.provider_pool.circuit_breaker_cooldown_secs));
+        s.push_str(&format!(
+            "circuit_breaker_cooldown_secs = {}\n\n",
+            d.provider_pool.circuit_breaker_cooldown_secs
+        ));
 
         // ── 通道配置 ──
         s.push_str("# ── 消息通道配置 ──\n\n");
@@ -1313,7 +1435,10 @@ impl Config {
         s.push_str("# 微信个号 iLink Bot 通道\n[channels.wechat]\n");
         s.push_str(&format!("enabled = {}\n", d.channels.wechat.enabled));
         s.push_str("# 代理地址（可选，支持 http:// 和 socks5://）\n# proxy = \"socks5://127.0.0.1:1080\"\n");
-        s.push_str(&format!("poll_interval_secs = {}\n", d.channels.wechat.poll_interval_secs));
+        s.push_str(&format!(
+            "poll_interval_secs = {}\n",
+            d.channels.wechat.poll_interval_secs
+        ));
         s.push_str("# Token 刷新后自动保存路径\ntoken_path = \"home/wechat_token.txt\"\n\n");
 
         // telegram
@@ -1321,7 +1446,10 @@ impl Config {
         s.push_str(&format!("enabled = {}\n", d.channels.telegram.enabled));
         s.push_str("# Bot Token 请在 .env 中设置 TELEGRAM_BOT_TOKEN\n");
         s.push_str("# allowed_chats = []\n");
-        s.push_str(&format!("poll_timeout_secs = {}\n\n", d.channels.telegram.poll_timeout_secs));
+        s.push_str(&format!(
+            "poll_timeout_secs = {}\n\n",
+            d.channels.telegram.poll_timeout_secs
+        ));
 
         // gui
         s.push_str("# GUI 图形客户端通道（rhermes-gui 通过本机 WebSocket 连接）\n[channels.gui]\n");
@@ -1333,7 +1461,9 @@ impl Config {
 
         // ── 代理 ──
         s.push_str("# ── 网络代理 ──\n[proxy]\n");
-        s.push_str("# 代理模式: \"all\"（全部走代理）/ \"off\"（不走代理）/ \"auto\"（按 rules 决定）\n");
+        s.push_str(
+            "# 代理模式: \"all\"（全部走代理）/ \"off\"（不走代理）/ \"auto\"（按 rules 决定）\n",
+        );
         let mode_str = match d.proxy.mode {
             crate::core::ProxyMode::All => "all",
             crate::core::ProxyMode::Off => "off",
@@ -1354,7 +1484,15 @@ impl Config {
 
         // proxy.rules
         s.push_str("# 功能开关（仅 mode=\"auto\" 时生效）\n[proxy.rules]\n");
-        let default_rules = ["llm", "web_search", "web_fetch", "wechat", "wecom", "telegram", "command"];
+        let default_rules = [
+            "llm",
+            "web_search",
+            "web_fetch",
+            "wechat",
+            "wecom",
+            "telegram",
+            "command",
+        ];
         let default_values = [true, true, true, false, false, true, false];
         let rule_comments = [
             "# AI API 请求（DeepSeek/GLM 由 no_proxy 排除）",
@@ -1366,7 +1504,10 @@ impl Config {
             "# 子进程 HTTP_PROXY 环境变量注入",
         ];
         for (i, name) in default_rules.iter().enumerate() {
-            s.push_str(&format!("{} = {}   {}\n", name, default_values[i], rule_comments[i]));
+            s.push_str(&format!(
+                "{} = {}   {}\n",
+                name, default_values[i], rule_comments[i]
+            ));
         }
         s.push('\n');
 
@@ -1375,16 +1516,30 @@ impl Config {
         s.push_str("# 是否启用 gateway 模式\n");
         s.push_str(&format!("enabled = {}\n", d.gateway.enabled));
         s.push_str("# 启动时自动启用的通道列表\n");
-        let channels_str: Vec<String> = d.gateway.channels.iter().map(|c| format!("\"{}\"", c)).collect();
+        let channels_str: Vec<String> = d
+            .gateway
+            .channels
+            .iter()
+            .map(|c| format!("\"{}\"", c))
+            .collect();
         s.push_str(&format!("channels = [{}]\n", channels_str.join(", ")));
-        s.push_str(&format!("# PID 文件路径\npid_file = {:?}\n", d.gateway.pid_file));
-        s.push_str(&format!("# 日志文件路径\nlog_file = {:?}\n\n", d.gateway.log_file));
+        s.push_str(&format!(
+            "# PID 文件路径\npid_file = {:?}\n",
+            d.gateway.pid_file
+        ));
+        s.push_str(&format!(
+            "# 日志文件路径\nlog_file = {:?}\n\n",
+            d.gateway.log_file
+        ));
 
         // ── Scheduler ──
         s.push_str("# ── 定时任务调度器 ──\n[scheduler]\n");
         s.push_str(&format!("enabled = {}\n", d.scheduler.enabled));
         s.push_str("# 最多同时执行的任务数\n");
-        s.push_str(&format!("max_concurrent_tasks = {}\n", d.scheduler.max_concurrent_tasks));
+        s.push_str(&format!(
+            "max_concurrent_tasks = {}\n",
+            d.scheduler.max_concurrent_tasks
+        ));
         if d.scheduler.tasks.is_empty() {
             s.push_str("\n# 定时任务示例：\n");
             s.push_str("# [[scheduler.tasks]]\n");
@@ -1410,7 +1565,10 @@ impl Config {
         // ── WASM ──
         s.push_str("# ── WASM 插件配置 ──\n[wasm]\n");
         s.push_str(&format!("enabled = {}\n", d.wasm.enabled));
-        s.push_str(&format!("# 插件目录\nplugins_dir = {:?}\n", d.wasm.plugins_dir));
+        s.push_str(&format!(
+            "# 插件目录\nplugins_dir = {:?}\n",
+            d.wasm.plugins_dir
+        ));
         s.push_str("# 单个插件执行超时（毫秒）\n");
         s.push_str(&format!("timeout_ms = {}\n", d.wasm.timeout_ms));
         s.push_str("# 允许的最大内存（字节）\n");
@@ -1422,7 +1580,10 @@ impl Config {
         s.push_str("# Sampling 能力（允许 MCP Server 通过 Agent 发起 LLM 请求，默认关闭）\n");
         s.push_str(&format!("sampling_enabled = {}\n", d.mcp.sampling_enabled));
         s.push_str("# Sampling 请求的 max_tokens 上限\n");
-        s.push_str(&format!("sampling_max_tokens = {}\n\n", d.mcp.sampling_max_tokens));
+        s.push_str(&format!(
+            "sampling_max_tokens = {}\n\n",
+            d.mcp.sampling_max_tokens
+        ));
 
         s.push_str("# MCP Server 示例配置（取消注释启用）：\n");
         s.push_str("# [mcp.servers.fs]\n");
@@ -1432,9 +1593,18 @@ impl Config {
         // ── 搜索 ──
         s.push_str("# ── 搜索引擎配置 ──\n[search]\n");
         s.push_str("# Serper API Key 请在 .env 中设置 SERPER_API_KEY\n");
-        s.push_str(&format!("# 搜索超时（秒）\ntimeout_secs = {}\n", d.search.timeout_secs));
-        s.push_str(&format!("# 搜索缓存大小（条数）\ncache_size = {}\n", d.search.cache_size));
-        s.push_str(&format!("# 缓存 TTL（秒）\ncache_ttl_secs = {}\n\n", d.search.cache_ttl_secs));
+        s.push_str(&format!(
+            "# 搜索超时（秒）\ntimeout_secs = {}\n",
+            d.search.timeout_secs
+        ));
+        s.push_str(&format!(
+            "# 搜索缓存大小（条数）\ncache_size = {}\n",
+            d.search.cache_size
+        ));
+        s.push_str(&format!(
+            "# 缓存 TTL（秒）\ncache_ttl_secs = {}\n\n",
+            d.search.cache_ttl_secs
+        ));
 
         // ── LiteParse ──
         s.push_str("# ── LiteParse 文档解析配置 ──\n[liteparse]\n");
@@ -1443,7 +1613,10 @@ impl Config {
         s.push_str("# OCR 语言（Tesseract 格式: eng / chi_sim / chi_sim+eng）\n");
         s.push_str(&format!("ocr_language = {:?}\n", d.liteparse.ocr_language));
         s.push_str("# 默认输出格式: markdown / text / json\n");
-        s.push_str(&format!("default_format = {:?}\n", d.liteparse.default_format));
+        s.push_str(&format!(
+            "default_format = {:?}\n",
+            d.liteparse.default_format
+        ));
         s.push_str("# 最大页数（防止超大文档消耗过多 token）\n");
         s.push_str(&format!("max_pages = {}\n", d.liteparse.max_pages));
         s.push_str("# 渲染 DPI（截图和 OCR 用）\n");
@@ -1489,7 +1662,10 @@ fn merge_template_with_config(template: &str, compact_toml: &str) -> String {
         // 检测 active section 行
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             let section_name = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
-            current_section = section_name.split('.').map(|s| s.trim().to_string()).collect();
+            current_section = section_name
+                .split('.')
+                .map(|s| s.trim().to_string())
+                .collect();
             in_commented_section = false;
             result.push_str(line);
             result.push('\n');
@@ -1511,7 +1687,11 @@ fn merge_template_with_config(template: &str, compact_toml: &str) -> String {
             let key = content[..eq_pos].trim();
 
             // 跳过非配置行
-            if key.starts_with('[') || key.starts_with('#') || key.starts_with("//") || key.starts_with('─') {
+            if key.starts_with('[')
+                || key.starts_with('#')
+                || key.starts_with("//")
+                || key.starts_with('─')
+            {
                 result.push_str(line);
                 result.push('\n');
                 continue;
@@ -1558,18 +1738,20 @@ fn find_value_in_toml(value: &toml::Value, section: &[String], key: &str) -> Opt
         toml::Value::Table(table) => {
             let val = table.get(key)?;
             // 用 toml 格式输出值
-            Some(toml::to_string(&toml::Value::Table({
-                let mut m = toml::map::Map::new();
-                m.insert(key.to_string(), val.clone());
-                m
-            }))
-            .ok()?
-            .lines()
-            .next()?
-            .splitn(2, '=')
-            .nth(1)?
-            .trim()
-            .to_string())
+            Some(
+                toml::to_string(&toml::Value::Table({
+                    let mut m = toml::map::Map::new();
+                    m.insert(key.to_string(), val.clone());
+                    m
+                }))
+                .ok()?
+                .lines()
+                .next()?
+                .splitn(2, '=')
+                .nth(1)?
+                .trim()
+                .to_string(),
+            )
         }
         _ => None,
     }
@@ -1639,10 +1821,13 @@ mod tests {
             },
             providers: {
                 let mut m = std::collections::HashMap::new();
-                m.insert("deepseek".into(), crate::core::ProviderConfig {
-                    api_key: "sk-test-key-12345".into(),
-                    ..Default::default()
-                });
+                m.insert(
+                    "deepseek".into(),
+                    crate::core::ProviderConfig {
+                        api_key: "sk-test-key-12345".into(),
+                        ..Default::default()
+                    },
+                );
                 m
             },
             ..Default::default()
@@ -1691,7 +1876,11 @@ mod tests {
         let env_path = tmp.path().join(".env");
 
         // 创建一个 .env 文件
-        fs::write(&env_path, "# RHermes config\nDEEPSEEK_API_KEY=sk-from-env\n").unwrap();
+        fs::write(
+            &env_path,
+            "# RHermes config\nDEEPSEEK_API_KEY=sk-from-env\n",
+        )
+        .unwrap();
 
         // 创建空的 config.toml
         let cfg = Config::default();
@@ -1707,11 +1896,7 @@ mod tests {
         let toml_path = tmp.path().join("config.toml");
         let env_path = tmp.path().join(".env");
 
-        fs::write(
-            &env_path,
-            "  DEEPSEEK_API_KEY = sk-trimmed-key  \n",
-        )
-        .unwrap();
+        fs::write(&env_path, "  DEEPSEEK_API_KEY = sk-trimmed-key  \n").unwrap();
 
         let cfg = Config::default();
         cfg.save(&toml_path).unwrap();
@@ -1743,12 +1928,15 @@ mod tests {
             },
             providers: {
                 let mut p = std::collections::HashMap::new();
-                p.insert("deepseek".into(), ProviderConfig {
-                    api_key: "sk-test".into(),
-                    base_url: Some("https://custom.api.com".into()),
-                    model: Some("deepseek-v4-flash".into()),
-                    ..Default::default()
-                });
+                p.insert(
+                    "deepseek".into(),
+                    ProviderConfig {
+                        api_key: "sk-test".into(),
+                        base_url: Some("https://custom.api.com".into()),
+                        model: Some("deepseek-v4-flash".into()),
+                        ..Default::default()
+                    },
+                );
                 p
             },
             request: RequestConfig {
@@ -1790,7 +1978,6 @@ mod tests {
             mcp: McpConfig::default(),
             search: SearchConfig::default(),
             proxy: ProxyConfig::default(),
-            edu: EduConfig::default(),
             liteparse: LiteParseSettings::default(),
             knowledge: KnowledgeConfig::default(),
             jev: JevConfig::default(),
@@ -1798,13 +1985,23 @@ mod tests {
 
         let toml_str = toml::to_string_pretty(&original).unwrap();
         // 所有 api_key 字段都不应出现在 toml 中（因 #[serde(skip_serializing)]）
-        assert!(!toml_str.contains("api_key ="), "api_key 不应出现在 toml 中");
+        assert!(
+            !toml_str.contains("api_key ="),
+            "api_key 不应出现在 toml 中"
+        );
 
         let restored: Config = toml::from_str(&toml_str).unwrap();
         // api_key 没有被序列化，所以会是默认值
         assert!(restored.api_key.is_empty());
         // providers 中的 api_key 同样不会被序列化
-        assert!(restored.providers.get("deepseek").map(|p| p.api_key.as_str()).unwrap_or("").is_empty());
+        assert!(
+            restored
+                .providers
+                .get("deepseek")
+                .map(|p| p.api_key.as_str())
+                .unwrap_or("")
+                .is_empty()
+        );
         assert_eq!(restored.api.model, "deepseek-v4-flash");
         assert_eq!(restored.api.base_url, "https://custom.api.com");
     }
@@ -1812,9 +2009,23 @@ mod tests {
     #[test]
     fn test_generate_annotated_template_contains_all_sections() {
         let template = Config::generate_annotated_template();
-        let sections = ["[api]", "[request]", "[memory]", "[debug]", "[display]", "[agent]",
-                        "[provider_pool]", "[channels.wecom]", "[channels.wechat]", "[channels.telegram]",
-                        "[proxy]", "[proxy.rules]", "[gateway]", "[mcp]", "[search]"];
+        let sections = [
+            "[api]",
+            "[request]",
+            "[memory]",
+            "[debug]",
+            "[display]",
+            "[agent]",
+            "[provider_pool]",
+            "[channels.wecom]",
+            "[channels.wechat]",
+            "[channels.telegram]",
+            "[proxy]",
+            "[proxy.rules]",
+            "[gateway]",
+            "[mcp]",
+            "[search]",
+        ];
         for section in &sections {
             assert!(template.contains(section), "模板应包含 section: {section}");
         }
@@ -1823,8 +2034,14 @@ mod tests {
     #[test]
     fn test_generate_annotated_template_has_comments() {
         let template = Config::generate_annotated_template();
-        let comment_count = template.lines().filter(|l| l.trim().starts_with('#')).count();
-        assert!(comment_count >= 30, "模板应有至少 30 个注释行，实际有 {comment_count}");
+        let comment_count = template
+            .lines()
+            .filter(|l| l.trim().starts_with('#'))
+            .count();
+        assert!(
+            comment_count >= 30,
+            "模板应有至少 30 个注释行，实际有 {comment_count}"
+        );
     }
 
     #[test]
@@ -1853,171 +2070,6 @@ mod tests {
         let loaded = Config::load(&toml_path).unwrap();
         assert_eq!(loaded.request.timeout_secs, 120);
         assert_eq!(loaded.request.max_retries, 5);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 教育模式配置
-// ---------------------------------------------------------------------------
-
-/// 教育模式配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EduConfig {
-    /// 是否启用教育模式（默认 false = 通用模式）
-    #[serde(default)]
-    pub enabled: bool,
-    /// 角色："student" / "teacher" / ""（空=未设置）
-    #[serde(default)]
-    pub role: String,
-    /// 教师的 iroh NodeID（学生连接教师用）
-    #[serde(default)]
-    pub teacher_node_id: String,
-    /// 学号（学生模式用）
-    #[serde(default)]
-    pub student_no: String,
-    /// 默认学习模式：explore / scaffold / locked
-    #[serde(default = "default_edu_mode")]
-    pub default_mode: String,
-    /// 学生认证 token（认证后自动保存）
-    #[serde(default)]
-    pub auth_token: String,
-    /// 学生侧配置（本机学生身份 + 选修的多位老师）
-    #[serde(default)]
-    pub student: EduStudentConfig,
-    /// 老师侧配置（本机老师身份 + 启动时托管的教学班）
-    #[serde(default)]
-    pub teacher: EduTeacherConfig,
-}
-
-/// 学生侧：本机身份 + 选修的老师清单。
-///
-/// 目的：**免去每次输入** `--teacher <地址> --student-no <学号> --password <口令>`。
-///
-/// ```toml
-/// [edu.student]
-/// student_no = "2024001"
-/// display_name = "张三"
-///
-/// [[edu.student.teachers]]
-/// teacher = "ed25519-hex…"          # 老师 EndpointId
-/// addr    = "192.168.1.9:5000"      # 可选：离网/局域网直连
-/// password = "…"
-/// ```
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct EduStudentConfig {
-    /// 本机学生学号
-    #[serde(default)]
-    pub student_no: String,
-    /// 显示名（可空，认证成功后由老师侧花名册回填）
-    #[serde(default)]
-    pub display_name: String,
-    /// 可选：固定身份私钥（64 位 hex）。留空则首次运行自动生成，
-    /// 持久化到 `home/edu_identities/<学号>.key`。
-    #[serde(default)]
-    pub secret_key: String,
-    /// 选修的老师（可 0..N 位）
-    #[serde(default)]
-    pub teachers: Vec<EduTeacherPeer>,
-}
-
-/// 学生选修的**一位**老师（一份接入凭据）
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct EduTeacherPeer {
-    /// 老师 EndpointId（hex）。
-    #[serde(default)]
-    pub teacher: String,
-    /// 可选：直连地址（`host:port`）。离网 / 局域网演示必填，
-    /// 生产（N0 中继发现）可留空。
-    #[serde(default)]
-    pub addr: String,
-    /// 该老师处使用的学号；留空则用 `[edu.student].student_no`。
-    #[serde(default)]
-    pub student_no: String,
-    /// 该老师处的密码；留空则用顶层 `auth_token`。
-    #[serde(default)]
-    pub password: String,
-    /// 该老师走离网模式（无中继、仅显式地址直连）
-    #[serde(default)]
-    pub offline: bool,
-}
-
-impl EduTeacherPeer {
-    /// 实际使用的学号（回退到全局 `[edu.student].student_no` 或旧字段）
-    pub fn effective_student_no<'a>(&'a self, fallback: &'a str) -> &'a str {
-        if self.student_no.trim().is_empty() {
-            fallback
-        } else {
-            self.student_no.trim()
-        }
-    }
-
-    /// 实际使用的密码（回退到顶层 `auth_token`）
-    pub fn effective_password<'a>(&'a self, fallback: &'a str) -> &'a str {
-        if self.password.is_empty() {
-            fallback
-        } else {
-            self.password.as_str()
-        }
-    }
-}
-
-/// 老师侧：本机身份 + 启动时自动托管的教学班清单。
-///
-/// ```toml
-/// [edu.teacher]
-/// account = "t001"            # 工号，决定身份文件 home/edu_identities/t001.key
-/// display_name = "张老师"
-///
-/// [[edu.teacher.serve]]       # 启动时自动开的班（可多个）
-/// course = "CS201"
-/// class  = "信工2201"
-/// ```
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct EduTeacherConfig {
-    /// 工号 / 账号 —— 本机老师的身份标识
-    #[serde(default)]
-    pub account: String,
-    /// 显示名
-    #[serde(default)]
-    pub display_name: String,
-    /// 可选：固定身份私钥（64 位 hex）。
-    #[serde(default)]
-    pub secret_key: String,
-    /// 启动时托管的教学班（可 0..N 个）
-    #[serde(default)]
-    pub serve: Vec<EduServeSection>,
-}
-
-/// 老师启动时托管的一个教学班
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct EduServeSection {
-    /// 课程码，如 "CS201"
-    #[serde(default)]
-    pub course: String,
-    /// 班级名，如 "信工2201"
-    #[serde(default)]
-    pub class: String,
-    /// 学期；留空表示不校验/沿用库内既有值
-    #[serde(default)]
-    pub term: String,
-}
-
-fn default_edu_mode() -> String {
-    "explore".to_string()
-}
-
-impl Default for EduConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            role: String::new(),
-            teacher_node_id: String::new(),
-            student_no: String::new(),
-            default_mode: default_edu_mode(),
-            auth_token: String::new(),
-            student: EduStudentConfig::default(),
-            teacher: EduTeacherConfig::default(),
-        }
     }
 }
 
@@ -2090,178 +2142,12 @@ pub struct KnowledgeConfig {
 
 impl Default for KnowledgeConfig {
     fn default() -> Self {
-        Self { review_floor: default_review_floor() }
+        Self {
+            review_floor: default_review_floor(),
+        }
     }
 }
 
-fn default_review_floor() -> i64 { 60 }
-
-#[cfg(test)]
-mod edu_tests {
-    use super::*;
-
-    #[test]
-    fn test_edu_config_default() {
-        let cfg = EduConfig::default();
-        assert!(cfg.role.is_empty());
-        assert!(cfg.teacher_node_id.is_empty());
-        assert!(cfg.student_no.is_empty());
-        assert_eq!(cfg.default_mode, "explore");
-    }
-
-    #[test]
-    fn test_edu_config_save_load() {
-        let tmp = tempfile::tempdir().unwrap();
-        let toml_path = tmp.path().join("config.toml");
-
-        let cfg = Config {
-            edu: EduConfig {
-                enabled: true,
-                role: "student".into(),
-                teacher_node_id: "abc123".into(),
-                student_no: "2024001".into(),
-                default_mode: "scaffold".into(),
-                auth_token: String::new(),
-                ..EduConfig::default()
-            },
-            ..Default::default()
-        };
-
-        cfg.save(&toml_path).unwrap();
-
-        let loaded = Config::load(&toml_path).unwrap();
-        assert_eq!(loaded.edu.role, "student");
-        assert_eq!(loaded.edu.teacher_node_id, "abc123");
-        assert_eq!(loaded.edu.student_no, "2024001");
-        assert_eq!(loaded.edu.default_mode, "scaffold");
-    }
-
-    #[test]
-    fn test_general_mode_edu_empty() {
-        // 通用模式下 edu.role 应为空
-        let cfg = Config::default();
-        assert!(cfg.edu.role.is_empty());
-    }
-
-    #[test]
-    fn test_edu_multi_teacher_config_roundtrip() {
-        let tmp = tempfile::tempdir().unwrap();
-        let toml_path = tmp.path().join("config.toml");
-
-        let cfg = Config {
-            edu: EduConfig {
-                enabled: true,
-                role: "student".into(),
-                student: EduStudentConfig {
-                    student_no: "2024001".into(),
-                    display_name: "张三".into(),
-                    secret_key: String::new(),
-                    teachers: vec![
-                        EduTeacherPeer {
-                            teacher: "aaaa".into(),
-                            addr: "127.0.0.1:5000".into(),
-                            password: "pw1".into(),
-                            ..Default::default()
-                        },
-                        EduTeacherPeer {
-                            teacher: "bbbb".into(),
-                            student_no: "2024900".into(),
-                            password: "pw2".into(),
-                            ..Default::default()
-                        },
-                    ],
-                },
-                ..EduConfig::default()
-            },
-            ..Default::default()
-        };
-
-        cfg.save(&toml_path).unwrap();
-        let loaded = Config::load(&toml_path).unwrap();
-
-        // 一位学生可同时选修多位老师 —— 顺序与内容都必须完整保留
-        assert_eq!(loaded.edu.student.teachers.len(), 2);
-        assert_eq!(loaded.edu.student.teachers[0].teacher, "aaaa");
-        assert_eq!(loaded.edu.student.teachers[0].addr, "127.0.0.1:5000");
-        assert_eq!(loaded.edu.student.teachers[1].teacher, "bbbb");
-        assert_eq!(loaded.edu.student.teachers[1].student_no, "2024900");
-    }
-
-    #[test]
-    fn test_edu_teacher_serve_config_roundtrip() {
-        let tmp = tempfile::tempdir().unwrap();
-        let toml_path = tmp.path().join("config.toml");
-
-        let cfg = Config {
-            edu: EduConfig {
-                enabled: true,
-                role: "teacher".into(),
-                teacher: EduTeacherConfig {
-                    account: "t001".into(),
-                    display_name: "张老师".into(),
-                    secret_key: String::new(),
-                    serve: vec![
-                        EduServeSection {
-                            course: "CS201".into(),
-                            class: "信工2201".into(),
-                            term: "2026-2027-1".into(),
-                        },
-                        EduServeSection {
-                            course: "CS202".into(),
-                            class: "信工2202".into(),
-                            term: String::new(),
-                        },
-                    ],
-                },
-                ..EduConfig::default()
-            },
-            ..Default::default()
-        };
-
-        cfg.save(&toml_path).unwrap();
-        let loaded = Config::load(&toml_path).unwrap();
-
-        // 师端服务启动时可挂多个课程/班级
-        assert_eq!(loaded.edu.teacher.account, "t001");
-        assert_eq!(loaded.edu.teacher.serve.len(), 2);
-        assert_eq!(loaded.edu.teacher.serve[0].course, "CS201");
-        assert_eq!(loaded.edu.teacher.serve[1].class, "信工2202");
-    }
-
-    #[test]
-    fn test_edu_peer_fallback_resolution() {
-        // 未写的字段回退到全局值 —— 避免每行配置都重复学号/密码
-        let peer = EduTeacherPeer::default();
-        assert_eq!(peer.effective_student_no("2024001"), "2024001");
-        assert_eq!(peer.effective_password("secret"), "secret");
-
-        let peer = EduTeacherPeer {
-            student_no: "2024900".into(),
-            password: "own".into(),
-            ..Default::default()
-        };
-        assert_eq!(peer.effective_student_no("2024001"), "2024900");
-        assert_eq!(peer.effective_password("secret"), "own");
-    }
-
-    #[test]
-    fn test_edu_config_legacy_fields_still_parse() {
-        // 老配置文件（只有顶层字段）必须继续可读
-        let toml_src = r#"
-[edu]
-enabled = true
-role = "student"
-teacher_node_id = "abc123"
-student_no = "2024001"
-default_mode = "scaffold"
-"#;
-        let cfg: Config = toml::from_str(toml_src).unwrap();
-        assert!(cfg.edu.enabled);
-        assert_eq!(cfg.edu.role, "student");
-        assert_eq!(cfg.edu.teacher_node_id, "abc123");
-        assert_eq!(cfg.edu.student_no, "2024001");
-        // 新字段缺省 → 空，不报错
-        assert!(cfg.edu.student.teachers.is_empty());
-        assert!(cfg.edu.teacher.serve.is_empty());
-    }
+fn default_review_floor() -> i64 {
+    60
 }

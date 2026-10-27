@@ -32,14 +32,14 @@ pub use page::GUI_PAGE_HTML;
 pub use sink::GuiSink;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
-use axum::routing::get;
 use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::routing::get;
 use futures_util::SinkExt;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
@@ -57,7 +57,11 @@ pub enum GuiEvent {
     /// 工具调用开始
     ToolCalls(Vec<crate::api::ToolCallData>),
     /// 工具执行结束
-    ToolResult { name: String, duration_ms: u64, success: bool },
+    ToolResult {
+        name: String,
+        duration_ms: u64,
+        success: bool,
+    },
     /// Token 用量
     Usage(crate::api::Usage),
     /// 本轮结束
@@ -82,7 +86,11 @@ impl GuiEvent {
                     "id": c.id, "name": c.name, "arguments": c.arguments,
                 })).collect::<Vec<_>>()
             }),
-            Self::ToolResult { name, duration_ms, success } => serde_json::json!({
+            Self::ToolResult {
+                name,
+                duration_ms,
+                success,
+            } => serde_json::json!({
                 "type": "tool_result", "name": name, "duration_ms": duration_ms, "success": success,
             }),
             Self::Usage(u) => serde_json::json!({
@@ -113,7 +121,10 @@ struct ChatSub {
 impl ChatSub {
     fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(64);
-        Arc::new(Self { tx, replay: Mutex::new(Vec::new()) })
+        Arc::new(Self {
+            tx,
+            replay: Mutex::new(Vec::new()),
+        })
     }
 
     /// 广播事件并记录到重放缓冲
@@ -163,7 +174,9 @@ impl GuiHub {
         let hub = Self::get();
         let sub = {
             let mut subs = hub.subs.lock().unwrap();
-            subs.entry(chat_id.to_string()).or_insert_with(ChatSub::new).clone()
+            subs.entry(chat_id.to_string())
+                .or_insert_with(ChatSub::new)
+                .clone()
         };
         sub.push(ev);
     }
@@ -173,7 +186,9 @@ impl GuiHub {
         let hub = Self::get();
         let sub = {
             let mut subs = hub.subs.lock().unwrap();
-            subs.entry(chat_id.clone()).or_insert_with(ChatSub::new).clone()
+            subs.entry(chat_id.clone())
+                .or_insert_with(ChatSub::new)
+                .clone()
         };
         // hub 是静态引用，无所有权可释放；离开作用域即视为释放锁
         let _ = hub;
@@ -248,8 +263,16 @@ impl Channel for GuiChannel {
         let token = self.token.clone();
         let state = self.state.clone();
 
-        tracing::info!("GUI 通道启动: ws://{}:{}（令牌校验: {}）", host, port,
-            if token.is_empty() { "未启用" } else { "已启用" });
+        tracing::info!(
+            "GUI 通道启动: ws://{}:{}（令牌校验: {}）",
+            host,
+            port,
+            if token.is_empty() {
+                "未启用"
+            } else {
+                "已启用"
+            }
+        );
 
         tokio::spawn(async move {
             // 每个连接一个有界并发（axum 默认即可；本机单用户场景无需限流）
@@ -291,7 +314,8 @@ impl Channel for GuiChannel {
     }
 
     fn status(&self) -> ChannelStatus {
-        self.state.snapshot("gui", Some(format!("ws://{}:{}", self.host, self.port)))
+        self.state
+            .snapshot("gui", Some(format!("ws://{}:{}", self.host, self.port)))
     }
 }
 
@@ -324,18 +348,26 @@ async fn handle_socket(mut socket: WebSocket, st: GuiWsState) {
     let (chat_id, inbound_tx) = match ws_handshake(&mut socket, &st).await {
         Ok(v) => v,
         Err(reason) => {
-            let _ = socket.send(WsMessage::Text(
-                serde_json::json!({"type": "error", "message": reason}).to_string().into(),
-            )).await;
+            let _ = socket
+                .send(WsMessage::Text(
+                    serde_json::json!({"type": "error", "message": reason})
+                        .to_string()
+                        .into(),
+                ))
+                .await;
             let _ = socket.close().await;
             return;
         }
     };
 
     tracing::info!("GUI 客户端已连接: {chat_id}");
-    let _ = socket.send(WsMessage::Text(
-        serde_json::json!({"type": "hello", "chat_id": chat_id}).to_string().into(),
-    )).await;
+    let _ = socket
+        .send(WsMessage::Text(
+            serde_json::json!({"type": "hello", "chat_id": chat_id})
+                .to_string()
+                .into(),
+        ))
+        .await;
 
     // 出站订阅任务：GuiHub → out_tx（hub 侧生命周期与连接一致）
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
@@ -423,12 +455,10 @@ async fn ws_handshake(
     socket: &mut WebSocket,
     st: &GuiWsState,
 ) -> Result<(String, mpsc::UnboundedSender<InboundMessage>), String> {
-    let first: String = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        recv_first_text(socket),
-    )
-    .await
-    .map_err(|_| "鉴权超时（10s）".to_string())??;
+    let first: String =
+        tokio::time::timeout(std::time::Duration::from_secs(10), recv_first_text(socket))
+            .await
+            .map_err(|_| "鉴权超时（10s）".to_string())??;
 
     let v: serde_json::Value =
         serde_json::from_str(&first).map_err(|_| "首帧不是合法 JSON".to_string())?;
@@ -454,7 +484,9 @@ async fn ws_handshake(
                 return Err("首条消息为空".to_string());
             }
             let chat_id = random_chat_id();
-            let _ = st.inbound_tx.send(InboundMessage::new("gui", &chat_id, text));
+            let _ = st
+                .inbound_tx
+                .send(InboundMessage::new("gui", &chat_id, text));
             Ok((chat_id, st.inbound_tx.clone()))
         }
         other => Err(format!("首帧类型错误: {other}（应为 auth）")),
@@ -505,7 +537,11 @@ mod tests {
 
     #[test]
     fn gui_event_to_ws_text_tool_result() {
-        let ev = GuiEvent::ToolResult { name: "read_file".into(), duration_ms: 12, success: true };
+        let ev = GuiEvent::ToolResult {
+            name: "read_file".into(),
+            duration_ms: 12,
+            success: true,
+        };
         let s = ev.to_ws_text();
         assert!(s.contains("\"type\":\"tool_result\""));
         assert!(s.contains("read_file"));

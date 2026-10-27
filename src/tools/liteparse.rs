@@ -15,9 +15,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::core::LiteParseSettings;
-use crate::tools::{
-    get_optional_string, get_string_arg, ParamDef, ParamType, Tool, ToolError,
-};
+use crate::tools::{ParamDef, ParamType, Tool, ToolError, get_optional_string, get_string_arg};
 
 // ---------------------------------------------------------------------------
 // 全局 LiteParse 实例（lazy init）
@@ -74,10 +72,19 @@ pub async fn parse_document_text(file_path: &str) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 
 const PROTECTED_FILES: &[&str] = &[
-    "config.toml", ".env", "config.yaml", "config.json",
-    "credentials.json", "secrets.toml", "secrets.env",
-    ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/authorized_keys",
-    "/etc/passwd", "/etc/shadow", "/etc/hosts",
+    "config.toml",
+    ".env",
+    "config.yaml",
+    "config.json",
+    "credentials.json",
+    "secrets.toml",
+    "secrets.env",
+    ".ssh/id_rsa",
+    ".ssh/id_ed25519",
+    ".ssh/authorized_keys",
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/hosts",
 ];
 
 fn is_protected_path(path: &str) -> bool {
@@ -119,17 +126,37 @@ pub struct ParseDocument;
 
 #[async_trait]
 impl Tool for ParseDocument {
-    fn name(&self) -> String { "parse_document".into() }
+    fn name(&self) -> String {
+        "parse_document".into()
+    }
     fn description(&self) -> String {
         "Parse a document (PDF, DOCX, XLSX, PPTX, image) and extract text as markdown, plain text, or structured JSON. Supports OCR for scanned documents.".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
-            ParamDef::required("file_path", ParamType::String, "文档文件路径（PDF/DOCX/XLSX/PPTX/PNG/JPEG）"),
-            ParamDef::optional("format", ParamType::String, "输出格式: markdown / text / json（默认 markdown）"),
-            ParamDef::optional("ocr_language", ParamType::String, "OCR 语言（如 eng / chi_sim / chi_sim+eng）"),
-            ParamDef::optional("page_range", ParamType::String, "页码范围，如 '1-5,10,15-20'"),
+            ParamDef::required(
+                "file_path",
+                ParamType::String,
+                "文档文件路径（PDF/DOCX/XLSX/PPTX/PNG/JPEG）",
+            ),
+            ParamDef::optional(
+                "format",
+                ParamType::String,
+                "输出格式: markdown / text / json（默认 markdown）",
+            ),
+            ParamDef::optional(
+                "ocr_language",
+                ParamType::String,
+                "OCR 语言（如 eng / chi_sim / chi_sim+eng）",
+            ),
+            ParamDef::optional(
+                "page_range",
+                ParamType::String,
+                "页码范围，如 '1-5,10,15-20'",
+            ),
             ParamDef::optional("max_pages", ParamType::Integer, "最大页数"),
             ParamDef::optional("no_ocr", ParamType::Boolean, "跳过 OCR"),
             ParamDef::optional("password", ParamType::String, "加密文档密码"),
@@ -145,12 +172,19 @@ impl Tool for ParseDocument {
         let format = get_optional_string(&args, "format").unwrap_or_else(|| "markdown".into());
         let ocr_language = get_optional_string(&args, "ocr_language");
         let page_range = get_optional_string(&args, "page_range");
-        let max_pages = args.get("max_pages").and_then(|v| v.as_i64()).map(|v| v as usize);
-        let no_ocr = args.get("no_ocr").and_then(|v| v.as_bool()).unwrap_or(false);
+        let max_pages = args
+            .get("max_pages")
+            .and_then(|v| v.as_i64())
+            .map(|v| v as usize);
+        let no_ocr = args
+            .get("no_ocr")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let password = get_optional_string(&args, "password");
 
         // 如果参数与全局配置不同，创建临时实例
-        let use_temp = ocr_language.is_some() || max_pages.is_some() || no_ocr || page_range.is_some();
+        let use_temp =
+            ocr_language.is_some() || max_pages.is_some() || no_ocr || page_range.is_some();
         let result = if use_temp {
             let mut temp_config = liteparse::LiteParseConfig {
                 output_format: liteparse::OutputFormat::Markdown,
@@ -184,7 +218,12 @@ impl Tool for ParseDocument {
         match result {
             Ok(parse_result) => {
                 let content = parse_result.text;
-                Ok(format!("📄 文档解析完成 ({}, {} 页)\n{}", file_path, parse_result.pages.len(), content))
+                Ok(format!(
+                    "📄 文档解析完成 ({}, {} 页)\n{}",
+                    file_path,
+                    parse_result.pages.len(),
+                    content
+                ))
             }
             Err(e) => Err(ToolError::ExecutionFailed(format!("解析失败: {e}"))),
         }
@@ -199,11 +238,15 @@ pub struct ScreenshotDocument;
 
 #[async_trait]
 impl Tool for ScreenshotDocument {
-    fn name(&self) -> String { "screenshot_document".into() }
+    fn name(&self) -> String {
+        "screenshot_document".into()
+    }
     fn description(&self) -> String {
         "Generate page screenshots of a document (PDF/DOCX/PPTX). Returns image info.".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("file_path", ParamType::String, "文档文件路径"),
@@ -233,10 +276,17 @@ impl Tool for ScreenshotDocument {
                 for shot in &screenshots {
                     lines.push(format!(
                         "  第{}页: {}x{} ({} 字节)",
-                        shot.page_num, shot.width, shot.height, shot.image_bytes.len()
+                        shot.page_num,
+                        shot.width,
+                        shot.height,
+                        shot.image_bytes.len()
                     ));
                 }
-                Ok(format!("📸 截图完成: {} 页\n{}", screenshots.len(), lines.join("\n")))
+                Ok(format!(
+                    "📸 截图完成: {} 页\n{}",
+                    screenshots.len(),
+                    lines.join("\n")
+                ))
             }
             Err(e) => Err(ToolError::ExecutionFailed(format!("截图失败: {e}"))),
         }
@@ -251,15 +301,21 @@ pub struct CheckDocumentComplexity;
 
 #[async_trait]
 impl Tool for CheckDocumentComplexity {
-    fn name(&self) -> String { "check_document_complexity".into() }
+    fn name(&self) -> String {
+        "check_document_complexity".into()
+    }
     fn description(&self) -> String {
         "Analyze document complexity to determine if OCR is needed. Returns per-page stats.".into()
     }
-    fn parallel_safe(&self) -> bool { true }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
     fn parameters(&self) -> Vec<ParamDef> {
-        vec![
-            ParamDef::required("file_path", ParamType::String, "文档文件路径"),
-        ]
+        vec![ParamDef::required(
+            "file_path",
+            ParamType::String,
+            "文档文件路径",
+        )]
     }
 
     async fn execute(&self, args: Value) -> Result<String, ToolError> {

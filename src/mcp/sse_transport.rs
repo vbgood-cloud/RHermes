@@ -82,7 +82,8 @@ pub struct McpSseTransport {
     client: reqwest::Client,
     headers: reqwest::header::HeaderMap,
     next_id: AtomicU64,
-    pending: std::sync::Arc<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Result<Value, McpError>>>>>,
+    pending:
+        std::sync::Arc<Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Result<Value, McpError>>>>>,
     _sse_task: tokio::task::JoinHandle<()>,
     notification_rx: Option<tokio::sync::mpsc::Receiver<Value>>,
 }
@@ -96,24 +97,37 @@ impl McpSseTransport {
         for (k, v) in custom_headers {
             let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
                 .map_err(|e| McpError::Config(format!("无效请求头 '{k}': {e}")))?;
-            headers.insert(name, v.parse().map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?);
+            headers.insert(
+                name,
+                v.parse()
+                    .map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?,
+            );
         }
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(300))
-            .build().map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
+            .build()
+            .map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
 
-        let response = client.get(sse_url).headers(headers.clone()).send().await
+        let response = client
+            .get(sse_url)
+            .headers(headers.clone())
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("连接 SSE 失败: {e}")))?;
         if !response.status().is_success() {
-            return Err(McpError::Transport(format!("SSE 连接返回 HTTP {}", response.status())));
+            return Err(McpError::Transport(format!(
+                "SSE 连接返回 HTTP {}",
+                response.status()
+            )));
         }
 
         let (notification_tx, notification_rx) = tokio::sync::mpsc::channel(32);
         let (message_url_tx, mut message_url_rx) = tokio::sync::mpsc::channel(1);
-        let pending = std::sync::Arc::new(Mutex::new(
-            HashMap::<u64, tokio::sync::oneshot::Sender<Result<Value, McpError>>>::new()
-        ));
+        let pending = std::sync::Arc::new(Mutex::new(HashMap::<
+            u64,
+            tokio::sync::oneshot::Sender<Result<Value, McpError>>,
+        >::new()));
         let pending_clone = pending.clone();
 
         let sse_task = tokio::spawn(async move {
@@ -122,7 +136,13 @@ impl McpSseTransport {
             let mut stream = response.bytes_stream();
 
             while let Some(chunk_result) = stream.next().await {
-                let chunk = match chunk_result { Ok(c) => c, Err(e) => { tracing::warn!("MCP SSE 流错误: {e}"); break; } };
+                let chunk = match chunk_result {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!("MCP SSE 流错误: {e}");
+                        break;
+                    }
+                };
                 buffer.push_str(&String::from_utf8_lossy(&chunk));
 
                 while let Some(pos) = buffer.find("\n\n") {
@@ -174,37 +194,65 @@ impl McpSseTransport {
             }
         });
 
-        let message_url = tokio::time::timeout(Duration::from_secs(30), message_url_rx.recv()).await
+        let message_url = tokio::time::timeout(Duration::from_secs(30), message_url_rx.recv())
+            .await
             .map_err(|_| McpError::Transport("SSE 连接超时: 未收到 endpoint 事件".into()))?
             .ok_or_else(|| McpError::Transport("SSE 流已关闭".into()))?;
 
         tracing::info!("MCP SSE 连接成功: message_url={}", message_url);
-        Ok(Self { message_url, client, headers, next_id: AtomicU64::new(1), pending, _sse_task: sse_task, notification_rx: Some(notification_rx) })
+        Ok(Self {
+            message_url,
+            client,
+            headers,
+            next_id: AtomicU64::new(1),
+            pending,
+            _sse_task: sse_task,
+            notification_rx: Some(notification_rx),
+        })
     }
 
     /// 取出 notification 接收端（供外部处理通知的后台 task 使用）
-    pub fn take_notification_rx(&mut self) -> Option<tokio::sync::mpsc::Receiver<Value>> { self.notification_rx.take() }
+    pub fn take_notification_rx(&mut self) -> Option<tokio::sync::mpsc::Receiver<Value>> {
+        self.notification_rx.take()
+    }
 
     pub async fn send_request(&self, method: &str, params: Value) -> Result<Value, McpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let msg =
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let (tx, rx) = tokio::sync::oneshot::channel();
-        { let mut p = self.pending.lock().await; p.insert(id, tx); }
-        let resp = self.client.post(&self.message_url).headers(self.headers.clone()).json(&msg).send().await
+        {
+            let mut p = self.pending.lock().await;
+            p.insert(id, tx);
+        }
+        let resp = self
+            .client
+            .post(&self.message_url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("HTTP 请求失败: {e}")))?;
         if !resp.status().is_success() {
-            let mut p = self.pending.lock().await; p.remove(&id);
-            return Err(McpError::Transport(format!("HTTP POST 返回 {}", resp.status())));
+            let mut p = self.pending.lock().await;
+            p.remove(&id);
+            return Err(McpError::Transport(format!(
+                "HTTP POST 返回 {}",
+                resp.status()
+            )));
         }
         match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(Ok(Ok(result))) => {
-                if let Some(error) = result.get("error") { return Err(McpError::Server(error.clone())); }
+                if let Some(error) = result.get("error") {
+                    return Err(McpError::Server(error.clone()));
+                }
                 Ok(result.get("result").cloned().unwrap_or(Value::Null))
             }
             Ok(Ok(Err(e))) => Err(e),
             Ok(Err(_)) => Err(McpError::Transport("响应通道已关闭".into())),
             Err(_) => {
-                let mut p = self.pending.lock().await; p.remove(&id);
+                let mut p = self.pending.lock().await;
+                p.remove(&id);
                 drop(p);
                 let _ = self.cancel_request_inner(id, "请求超时（120秒）").await;
                 Err(McpError::Transport("请求超时（120秒）".into()))
@@ -229,14 +277,24 @@ impl McpSseTransport {
                 "reason": reason,
             }
         });
-        self.client.post(&self.message_url).headers(self.headers.clone()).json(&msg).send().await
+        self.client
+            .post(&self.message_url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("取消请求发送失败: {e}")))?;
         Ok(())
     }
 
     pub async fn send_notification(&self, method: &str, params: Value) -> Result<(), McpError> {
         let msg = serde_json::json!({"jsonrpc": "2.0", "method": method, "params": params});
-        self.client.post(&self.message_url).headers(self.headers.clone()).json(&msg).send().await
+        self.client
+            .post(&self.message_url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("通知发送失败: {e}")))?;
         Ok(())
     }
@@ -244,12 +302,19 @@ impl McpSseTransport {
     /// 发送 JSON-RPC 响应（回复 Server 发来的请求）
     pub async fn send_response(&self, id: u64, result: Value) -> Result<(), McpError> {
         let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
-        self.client.post(&self.message_url).headers(self.headers.clone()).json(&msg).send().await
+        self.client
+            .post(&self.message_url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("响应发送失败: {e}")))?;
         Ok(())
     }
 
-    pub async fn shutdown(&self) -> Result<(), McpError> { Ok(()) }
+    pub async fn shutdown(&self) -> Result<(), McpError> {
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -272,45 +337,83 @@ impl McpDirectTransport {
         for (k, v) in custom_headers {
             let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
                 .map_err(|e| McpError::Config(format!("无效请求头 '{k}': {e}")))?;
-            headers.insert(name, v.parse().map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?);
+            headers.insert(
+                name,
+                v.parse()
+                    .map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?,
+            );
         }
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(300))
-            .build().map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
-        Ok(Self { url: post_url.to_string(), client, headers, next_id: AtomicU64::new(1) })
+            .build()
+            .map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
+        Ok(Self {
+            url: post_url.to_string(),
+            client,
+            headers,
+            next_id: AtomicU64::new(1),
+        })
     }
 
     pub async fn send_request(&self, method: &str, params: Value) -> Result<Value, McpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let msg =
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
 
-        let resp = self.client.post(&self.url).headers(self.headers.clone()).json(&msg).send().await
+        let resp = self
+            .client
+            .post(&self.url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("HTTP 请求失败: {e}")))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            return Err(McpError::Transport(format!("HTTP {}: {}", status, &text[..text.len().min(200)])));
+            return Err(McpError::Transport(format!(
+                "HTTP {}: {}",
+                status,
+                &text[..text.len().min(200)]
+            )));
         }
 
-        let body: Value = resp.json().await
+        let body: Value = resp
+            .json()
+            .await
             .map_err(|e| McpError::Parse(format!("解析响应体失败: {e}")))?;
 
-        tracing::debug!("MCP Direct [{method}] 响应: {}", &body.to_string()[..body.to_string().len().min(300)]);
+        tracing::debug!(
+            "MCP Direct [{method}] 响应: {}",
+            &body.to_string()[..body.to_string().len().min(300)]
+        );
 
-        if let Some(error) = body.get("error") { return Err(McpError::Server(error.clone())); }
+        if let Some(error) = body.get("error") {
+            return Err(McpError::Server(error.clone()));
+        }
         // 兼容非标准格式：无 result 字段时返回整个 body
         Ok(body.get("result").cloned().unwrap_or(body))
     }
 
     pub async fn send_notification(&self, method: &str, params: Value) -> Result<(), McpError> {
         let msg = serde_json::json!({"jsonrpc": "2.0", "method": method, "params": params});
-        let resp = self.client.post(&self.url).headers(self.headers.clone()).json(&msg).send().await
+        let resp = self
+            .client
+            .post(&self.url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("通知发送失败: {e}")))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            return Err(McpError::Transport(format!("通知 HTTP {}: {}", status, &text[..text.len().min(200)])));
+            return Err(McpError::Transport(format!(
+                "通知 HTTP {}: {}",
+                status,
+                &text[..text.len().min(200)]
+            )));
         }
         Ok(())
     }
@@ -318,15 +421,24 @@ impl McpDirectTransport {
     /// 发送 JSON-RPC 响应（回复 Server 发来的请求）
     pub async fn send_response(&self, id: u64, result: Value) -> Result<(), McpError> {
         let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
-        self.client.post(&self.url).headers(self.headers.clone()).json(&msg).send().await
+        self.client
+            .post(&self.url)
+            .headers(self.headers.clone())
+            .json(&msg)
+            .send()
+            .await
             .map_err(|e| McpError::Transport(format!("响应发送失败: {e}")))?;
         Ok(())
     }
 
     /// 取消指定 ID 的请求
-    pub async fn cancel_request(&self, _id: u64, _reason: &str) -> Result<(), McpError> { Ok(()) }
+    pub async fn cancel_request(&self, _id: u64, _reason: &str) -> Result<(), McpError> {
+        Ok(())
+    }
 
-    pub async fn shutdown(&self) -> Result<(), McpError> { Ok(()) }
+    pub async fn shutdown(&self) -> Result<(), McpError> {
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -376,14 +488,22 @@ impl McpTransportWrapper {
         }
     }
     pub async fn shutdown(&mut self) -> Result<(), McpError> {
-        match self { Self::Stdio(t) => t.shutdown().await, Self::Sse(t) => t.shutdown().await, Self::Direct(t) => t.shutdown().await }
+        match self {
+            Self::Stdio(t) => t.shutdown().await,
+            Self::Sse(t) => t.shutdown().await,
+            Self::Direct(t) => t.shutdown().await,
+        }
     }
 
-    pub async fn connect(config: &crate::core::McpServerConfig, server_name: &str) -> Result<Self, McpError> {
+    pub async fn connect(
+        config: &crate::core::McpServerConfig,
+        server_name: &str,
+    ) -> Result<Self, McpError> {
         // stdio 模式
         if let Some(cmd) = &config.command {
             tracing::info!("MCP [{}] 使用 stdio 传输", server_name);
-            let t = super::transport::McpTransport::spawn_stdio(cmd, &config.args, &config.env).await?;
+            let t =
+                super::transport::McpTransport::spawn_stdio(cmd, &config.args, &config.env).await?;
             return Ok(Self::Stdio(t));
         }
 
@@ -396,12 +516,17 @@ impl McpTransportWrapper {
         for (k, v) in &config.headers {
             let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
                 .map_err(|e| McpError::Config(format!("无效请求头 '{k}': {e}")))?;
-            headers.insert(name, v.parse().map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?);
+            headers.insert(
+                name,
+                v.parse()
+                    .map_err(|e| McpError::Config(format!("无效请求头值: {e}")))?,
+            );
         }
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
-            .build().map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
+            .build()
+            .map_err(|e| McpError::Transport(format!("HTTP 客户端创建失败: {e}")))?;
 
         // 用 GET 探测是否支持 SSE
         match client.get(url).headers(headers.clone()).send().await {
@@ -411,7 +536,11 @@ impl McpTransportWrapper {
                 return Ok(Self::Sse(transport));
             }
             Ok(resp) => {
-                tracing::info!("MCP [{}] SSE 不可用 (HTTP {}), 使用直连 POST", server_name, resp.status());
+                tracing::info!(
+                    "MCP [{}] SSE 不可用 (HTTP {}), 使用直连 POST",
+                    server_name,
+                    resp.status()
+                );
             }
             Err(e) => {
                 tracing::info!("MCP [{}] SSE 连接失败 ({}), 使用直连 POST", server_name, e);

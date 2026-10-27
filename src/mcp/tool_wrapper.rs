@@ -33,48 +33,86 @@ impl McpRemoteTool {
         let full_name = format!("mcp__{}__{}", server_name, original_name);
         let parameters = Self::parse_params(&input_schema);
         // per-tool 配置优先，fallback 到 Server 级别
-        let parallel_safe = tool_parallel_config.get(original_name)
+        let parallel_safe = tool_parallel_config
+            .get(original_name)
             .copied()
             .unwrap_or(server_parallel_safe);
-        Self { full_name, description, parameters, parallel_safe, original_name: original_name.to_string(), adapter }
+        Self {
+            full_name,
+            description,
+            parameters,
+            parallel_safe,
+            original_name: original_name.to_string(),
+            adapter,
+        }
     }
 
     fn parse_params(schema: &Value) -> Vec<ParamDef> {
         let properties = match schema.get("properties").and_then(|p| p.as_object()) {
-            Some(obj) => obj, None => return Vec::new(),
+            Some(obj) => obj,
+            None => return Vec::new(),
         };
-        let required: Vec<String> = schema.get("required")
+        let required: Vec<String> = schema
+            .get("required")
             .and_then(|r| r.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
-        properties.iter().map(|(name, prop_schema)| {
-            let type_str = prop_schema.get("type").and_then(|t| t.as_str()).unwrap_or("string");
-            let desc = prop_schema.get("description").and_then(|d| d.as_str()).unwrap_or("");
-            let param_type = match type_str {
-                "integer" => ParamType::Integer, "number" => ParamType::Float,
-                "boolean" => ParamType::Boolean, "array" => ParamType::Array,
-                "object" => ParamType::Object, _ => ParamType::String,
-            };
-            let is_required = required.iter().any(|r| r == name);
-            if is_required {
-                ParamDef::required(name.as_str(), param_type, desc)
-            } else {
-                ParamDef::optional(name.as_str(), param_type, desc)
-            }
-        }).collect()
+        properties
+            .iter()
+            .map(|(name, prop_schema)| {
+                let type_str = prop_schema
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("string");
+                let desc = prop_schema
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("");
+                let param_type = match type_str {
+                    "integer" => ParamType::Integer,
+                    "number" => ParamType::Float,
+                    "boolean" => ParamType::Boolean,
+                    "array" => ParamType::Array,
+                    "object" => ParamType::Object,
+                    _ => ParamType::String,
+                };
+                let is_required = required.iter().any(|r| r == name);
+                if is_required {
+                    ParamDef::required(name.as_str(), param_type, desc)
+                } else {
+                    ParamDef::optional(name.as_str(), param_type, desc)
+                }
+            })
+            .collect()
     }
 }
 
 #[async_trait]
 impl Tool for McpRemoteTool {
-    fn name(&self) -> String { self.full_name.clone() }
-    fn description(&self) -> String { self.description.clone() }
-    fn parallel_safe(&self) -> bool { self.parallel_safe }
-    fn parameters(&self) -> Vec<ParamDef> { self.parameters.clone() }
+    fn name(&self) -> String {
+        self.full_name.clone()
+    }
+    fn description(&self) -> String {
+        self.description.clone()
+    }
+    fn parallel_safe(&self) -> bool {
+        self.parallel_safe
+    }
+    fn parameters(&self) -> Vec<ParamDef> {
+        self.parameters.clone()
+    }
 
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
-        tracing::info!("MCP 工具调用: {} (server={})", self.full_name, self.adapter.server_name());
+        tracing::info!(
+            "MCP 工具调用: {} (server={})",
+            self.full_name,
+            self.adapter.server_name()
+        );
         match self.adapter.call_tool(&self.original_name, args).await {
             Ok(result) => Ok(result),
             Err(e) => {

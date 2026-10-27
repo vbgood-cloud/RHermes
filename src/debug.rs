@@ -57,10 +57,7 @@ pub enum DebugEntry {
         cache_miss: u32,
     },
     /// 错误
-    Error {
-        source: String,
-        message: String,
-    },
+    Error { source: String, message: String },
     /// 上下文压缩
     Compression {
         before_bytes: usize,
@@ -123,7 +120,13 @@ impl SessionDebug {
     }
 
     /// 记录轮次
-    pub fn record_round(&mut self, round: u32, user_msg: &str, assistant_msg: &str, duration_ms: u64) {
+    pub fn record_round(
+        &mut self,
+        round: u32,
+        user_msg: &str,
+        assistant_msg: &str,
+        duration_ms: u64,
+    ) {
         self.stats.total_rounds += 1;
         self.push(DebugEntry::Round {
             round,
@@ -134,7 +137,14 @@ impl SessionDebug {
     }
 
     /// 记录工具调用
-    pub fn record_tool_call(&mut self, name: &str, args: &str, result_preview: &str, duration_ms: u64, success: bool) {
+    pub fn record_tool_call(
+        &mut self,
+        name: &str,
+        args: &str,
+        result_preview: &str,
+        duration_ms: u64,
+        success: bool,
+    ) {
         self.stats.total_tool_calls += 1;
         self.push(DebugEntry::ToolCall {
             name: name.to_string(),
@@ -169,7 +179,12 @@ impl SessionDebug {
     }
 
     /// 记录压缩
-    pub fn record_compression(&mut self, before_bytes: usize, after_bytes: usize, summary_len: usize) {
+    pub fn record_compression(
+        &mut self,
+        before_bytes: usize,
+        after_bytes: usize,
+        summary_len: usize,
+    ) {
         self.stats.compression_count += 1;
         self.push(DebugEntry::Compression {
             before_bytes,
@@ -184,12 +199,16 @@ impl SessionDebug {
         let mut stats = self.stats.clone();
         stats.total_duration_secs = elapsed.as_secs_f64();
 
-        let entries_json: Vec<serde_json::Value> = self.entries.iter().map(|(ts, entry)| {
-            serde_json::json!({
-                "timestamp": format_instant(*ts, self.created_at),
-                "entry": entry,
+        let entries_json: Vec<serde_json::Value> = self
+            .entries
+            .iter()
+            .map(|(ts, entry)| {
+                serde_json::json!({
+                    "timestamp": format_instant(*ts, self.created_at),
+                    "entry": entry,
+                })
             })
-        }).collect();
+            .collect();
 
         let report = serde_json::json!({
             "rhermes_version": env!("CARGO_PKG_VERSION"),
@@ -202,8 +221,7 @@ impl SessionDebug {
 
         let json_str = serde_json::to_string_pretty(&report)
             .map_err(|e| DebugError::Serialize(e.to_string()))?;
-        fs::write(output_path, json_str)
-            .map_err(|e| DebugError::Io(e.to_string()))?;
+        fs::write(output_path, json_str).map_err(|e| DebugError::Io(e.to_string()))?;
         Ok(())
     }
 
@@ -283,7 +301,13 @@ mod tests {
     #[test]
     fn test_record_tool_call() {
         let mut d = SessionDebug::new();
-        d.record_tool_call("read_file", r#"{"path":"test.txt"}"#, "content: ok", 100, true);
+        d.record_tool_call(
+            "read_file",
+            r#"{"path":"test.txt"}"#,
+            "content: ok",
+            100,
+            true,
+        );
         assert_eq!(d.stats.total_tool_calls, 1);
         assert_eq!(d.entries.len(), 1);
     }

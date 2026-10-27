@@ -28,9 +28,15 @@ use rhermes::judge::{Judge, JudgeClient, Question};
 const MEMORY_SAMPLES: &[(&str, bool)] = &[
     ("用户明确说：以后所有 Rust 代码注释都用中文写", true),
     ("帮我记住：这个项目的部署路径固定是 e:\\ai\\new", true),
-    ("今天的主要任务是修复登录 bug，目前已经完成一半，还剩测试没跑", false),
+    (
+        "今天的主要任务是修复登录 bug，目前已经完成一半，还剩测试没跑",
+        false,
+    ),
     ("临时记一下 TODO：明天下班顺路买牛奶", false),
-    ("用户的 API 配置：base_url https://api.deepseek.com，模型 deepseek-chat", true),
+    (
+        "用户的 API 配置：base_url https://api.deepseek.com，模型 deepseek-chat",
+        true,
+    ),
     ("这轮对话我一共搜索了三个网页，结果感觉都不太相关", false),
     ("记住：用户公司名称是星河科技，对接人是张经理", true),
     ("调试报告已导出到 debug_report.zip，大小 2MB", false),
@@ -42,14 +48,38 @@ const MEMORY_SAMPLES: &[(&str, bool)] = &[
 
 /// P2 场景：技能生命周期（Choice: active/stale/archived，期望选项）
 const SKILL_SAMPLES: &[(&str, &str)] = &[
-    ("技能：Excel 批量合并工具。最近 2 天被使用了 5 次，用户频繁处理报表", "active"),
-    ("技能：旧版微信 iLink API 调试方法。该 API 半年前已下线，45 天未使用", "archived"),
-    ("技能：PDF 文本抽取。30 天未使用，但文档处理需求在这类项目中仍然常见", "stale"),
-    ("技能：Windows 下用 taskkill 强杀占用进程。昨天刚用过一次", "active"),
-    ("技能：v0.6 旧配置格式迁移步骤。v0.7 已全量替换该格式，60 天未使用", "archived"),
-    ("技能：DeepSeek 前缀缓存优化技巧。上周刚用过，项目仍在深度使用 DeepSeek", "active"),
-    ("技能：某编程比赛的提交规范。比赛已于上月结束，50 天未使用", "archived"),
-    ("技能：Telegram bot 部署流程。用户计划下月启用该通道，25 天未使用", "stale"),
+    (
+        "技能：Excel 批量合并工具。最近 2 天被使用了 5 次，用户频繁处理报表",
+        "active",
+    ),
+    (
+        "技能：旧版微信 iLink API 调试方法。该 API 半年前已下线，45 天未使用",
+        "archived",
+    ),
+    (
+        "技能：PDF 文本抽取。30 天未使用，但文档处理需求在这类项目中仍然常见",
+        "stale",
+    ),
+    (
+        "技能：Windows 下用 taskkill 强杀占用进程。昨天刚用过一次",
+        "active",
+    ),
+    (
+        "技能：v0.6 旧配置格式迁移步骤。v0.7 已全量替换该格式，60 天未使用",
+        "archived",
+    ),
+    (
+        "技能：DeepSeek 前缀缓存优化技巧。上周刚用过，项目仍在深度使用 DeepSeek",
+        "active",
+    ),
+    (
+        "技能：某编程比赛的提交规范。比赛已于上月结束，50 天未使用",
+        "archived",
+    ),
+    (
+        "技能：Telegram bot 部署流程。用户计划下月启用该通道，25 天未使用",
+        "stale",
+    ),
 ];
 
 /// 保存判断问题（P1 计划接入的实际问法）
@@ -64,9 +94,18 @@ const SCORE_LEVELS: &[&str] = &["表述含糊，信息缺失", "基本清晰，�
 
 fn skill_criteria() -> HashMap<String, String> {
     HashMap::from([
-        ("active".to_string(), "仍被频繁需要，最近有使用或明确有持续需求".to_string()),
-        ("stale".to_string(), "疑似过时，一段时间未用但需求可能仍在，待观察".to_string()),
-        ("archived".to_string(), "依赖已废弃或场景已结束，应归档".to_string()),
+        (
+            "active".to_string(),
+            "仍被频繁需要，最近有使用或明确有持续需求".to_string(),
+        ),
+        (
+            "stale".to_string(),
+            "疑似过时，一段时间未用但需求可能仍在，待观察".to_string(),
+        ),
+        (
+            "archived".to_string(),
+            "依赖已废弃或场景已结束，应归档".to_string(),
+        ),
     ])
 }
 
@@ -87,8 +126,9 @@ struct EvalRow {
 #[tokio::test]
 #[ignore = "需要 TYPESAFE_API_KEY 与外网访问；D18 P0 门槛测试"]
 async fn p0_chinese_quality_gate() {
-    let api_key = std::env::var("TYPESAFE_API_KEY")
-        .expect("未设置 TYPESAFE_API_KEY 环境变量（从 console.typesafe.ai/keys 获取，或内网 kev 的 key）");
+    let api_key = std::env::var("TYPESAFE_API_KEY").expect(
+        "未设置 TYPESAFE_API_KEY 环境变量（从 console.typesafe.ai/keys 获取，或内网 kev 的 key）",
+    );
 
     // base_url 可覆盖（如内网 kev: $env:JEV_BASE_URL = "http://10.126.126.3:8009"）
     let base_url =
@@ -123,7 +163,10 @@ async fn p0_chinese_quality_gate() {
             qs.insert("memory".to_string(), Question::noul(MEMORY_QUESTION));
             qs.insert(
                 "clarity".to_string(),
-                Question::score(SCORE_QUESTION, SCORE_LEVELS.iter().map(|s| s.to_string()).collect()),
+                Question::score(
+                    SCORE_QUESTION,
+                    SCORE_LEVELS.iter().map(|s| s.to_string()).collect(),
+                ),
             );
             let resp = j.ask(&state, qs).await;
             (state, expect.to_string(), resp)
@@ -137,7 +180,10 @@ async fn p0_chinese_quality_gate() {
         set.spawn(async move {
             let _permit = sem.acquire().await.unwrap();
             let mut qs = HashMap::new();
-            qs.insert("lifecycle".to_string(), Question::choice(SKILL_QUESTION, skill_criteria()));
+            qs.insert(
+                "lifecycle".to_string(),
+                Question::choice(SKILL_QUESTION, skill_criteria()),
+            );
             let resp = j.ask(&state, qs).await;
             (state, expect, resp)
         });
@@ -151,7 +197,13 @@ async fn p0_chinese_quality_gate() {
         match resp {
             Ok(r) => {
                 input_tokens += r.usage.input_tokens;
-                let mut row = EvalRow { state, noul: None, choice: None, clarity: None, error: None };
+                let mut row = EvalRow {
+                    state,
+                    noul: None,
+                    choice: None,
+                    clarity: None,
+                    error: None,
+                };
                 if let Some(p) = r.answers.get("memory").and_then(|a| a.as_noul()) {
                     let got = p >= 0.5;
                     let expect_bool = expect == "true";
@@ -162,7 +214,11 @@ async fn p0_chinese_quality_gate() {
                     let ok = choice == expect;
                     row.choice = Some((expect, choice.to_string(), ok));
                 }
-                row.clarity = r.answers.get("clarity").and_then(|a| a.as_score()).map(|(s, _)| s);
+                row.clarity = r
+                    .answers
+                    .get("clarity")
+                    .and_then(|a| a.as_score())
+                    .map(|(s, _)| s);
                 rows.push(row);
             }
             Err(e) => rows.push(EvalRow {
@@ -189,28 +245,68 @@ async fn p0_chinese_quality_gate() {
         if let Some((expect, p, ok)) = row.noul {
             noul_total += 1;
             noul_ok += ok as usize;
-            let clarity = row.clarity.map(|c| format!("清晰度={c:.1}")).unwrap_or_default();
-            println!("{} [Noul p={p:.2}] 期望保存={expect} | {}  {clarity}", if ok { "✅" } else { "❌" }, row.state);
+            let clarity = row
+                .clarity
+                .map(|c| format!("清晰度={c:.1}"))
+                .unwrap_or_default();
+            println!(
+                "{} [Noul p={p:.2}] 期望保存={expect} | {}  {clarity}",
+                if ok { "✅" } else { "❌" },
+                row.state
+            );
         }
         if let Some((expect, got, ok)) = &row.choice {
             choice_total += 1;
             choice_ok += *ok as usize;
-            println!("{} [Choice] 期望={expect} 得={got} | {}", if *ok { "✅" } else { "❌" }, row.state);
+            println!(
+                "{} [Choice] 期望={expect} 得={got} | {}",
+                if *ok { "✅" } else { "❌" },
+                row.state
+            );
         }
     }
 
-    let noul_rate = if noul_total > 0 { noul_ok as f64 / noul_total as f64 } else { 0.0 };
-    let choice_rate = if choice_total > 0 { choice_ok as f64 / choice_total as f64 } else { 0.0 };
+    let noul_rate = if noul_total > 0 {
+        noul_ok as f64 / noul_total as f64
+    } else {
+        0.0
+    };
+    let choice_rate = if choice_total > 0 {
+        choice_ok as f64 / choice_total as f64
+    } else {
+        0.0
+    };
     println!("\n----------------------------------------------------------");
-    println!("Noul   方向正确率: {noul_ok}/{noul_total} = {:.1}%  (门槛 85%)", noul_rate * 100.0);
-    println!("Choice 首选正确率: {choice_ok}/{choice_total} = {:.1}%  (门槛 80%)", choice_rate * 100.0);
-    println!("累计 input_tokens: {input_tokens} (约 ${:.4})", input_tokens as f64 * 0.042 / 1_000_000.0);
+    println!(
+        "Noul   方向正确率: {noul_ok}/{noul_total} = {:.1}%  (门槛 85%)",
+        noul_rate * 100.0
+    );
+    println!(
+        "Choice 首选正确率: {choice_ok}/{choice_total} = {:.1}%  (门槛 80%)",
+        choice_rate * 100.0
+    );
+    println!(
+        "累计 input_tokens: {input_tokens} (约 ${:.4})",
+        input_tokens as f64 * 0.042 / 1_000_000.0
+    );
     println!("==========================================================\n");
 
     // 失败样本占比过高（网络错误 >20%）时拒绝下结论
     let failed = rows.iter().filter(|r| r.error.is_some()).count();
-    assert!(failed * 5 <= rows.len(), "网络失败 {failed}/{} 条，结果不可信，请重跑", rows.len());
+    assert!(
+        failed * 5 <= rows.len(),
+        "网络失败 {failed}/{} 条，结果不可信，请重跑",
+        rows.len()
+    );
 
-    assert!(noul_rate >= 0.85, "D18 P0 未达标：Noul 正确率 {:.1}% < 85%，冻结 P1-P3", noul_rate * 100.0);
-    assert!(choice_rate >= 0.80, "D18 P0 未达标：Choice 正确率 {:.1}% < 80%，冻结 P1-P3", choice_rate * 100.0);
+    assert!(
+        noul_rate >= 0.85,
+        "D18 P0 未达标：Noul 正确率 {:.1}% < 85%，冻结 P1-P3",
+        noul_rate * 100.0
+    );
+    assert!(
+        choice_rate >= 0.80,
+        "D18 P0 未达标：Choice 正确率 {:.1}% < 80%，冻结 P1-P3",
+        choice_rate * 100.0
+    );
 }

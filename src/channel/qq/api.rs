@@ -173,7 +173,10 @@ impl QqApi {
         // 更新缓存
         {
             let mut cache = self.token_cache.lock().unwrap();
-            *cache = Some(TokenCache { token: token.clone(), expires_at });
+            *cache = Some(TokenCache {
+                token: token.clone(),
+                expires_at,
+            });
         }
 
         Ok(token)
@@ -290,7 +293,10 @@ mod tests {
     fn test_qq_event_parse() {
         let json_str = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","s":1,"d":{"id":"msg1","group_openid":"group1","content":"你好"}}"#;
         let event: QqEvent = serde_json::from_str(json_str).unwrap();
-        assert_eq!(event.event_type, Some("GROUP_AT_MESSAGE_CREATE".to_string()));
+        assert_eq!(
+            event.event_type,
+            Some("GROUP_AT_MESSAGE_CREATE".to_string())
+        );
         assert!(event.data.is_some());
     }
 

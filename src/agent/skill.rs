@@ -126,7 +126,10 @@ impl UsageTelemetry {
 /// 获取 .usage.json 路径（与 .md 同目录同文件名）
 fn usage_file_path(skill_path: &Path) -> PathBuf {
     let parent = skill_path.parent().unwrap_or(Path::new("."));
-    let stem = skill_path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
+    let stem = skill_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
     parent.join(format!("{stem}.usage.json"))
 }
 
@@ -205,8 +208,7 @@ impl Skill {
                 };
             }
         };
-        let config = crate::core::Config::load(Path::new(""))
-            .unwrap_or_default();
+        let config = crate::core::Config::load(Path::new("")).unwrap_or_default();
         let context = format!("{}\n\n## 任务\n{}", self.body, arguments);
         crate::agent::run_sub_agent(&context, "", &config, transport).await
     }
@@ -359,8 +361,7 @@ impl SkillEngine {
         self.skills
             .values()
             .filter(|s| {
-                s.name.to_lowercase().contains(&q)
-                    || s.description.to_lowercase().contains(&q)
+                s.name.to_lowercase().contains(&q) || s.description.to_lowercase().contains(&q)
             })
             .collect()
     }
@@ -409,8 +410,13 @@ impl SkillEngine {
         }
         // 分类校验
         if let Some(cat) = category {
-            if !cat.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-                return Err(SkillError::InvalidName("分类名称只能包含字母、数字、下划线和连字符".into()));
+            if !cat
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            {
+                return Err(SkillError::InvalidName(
+                    "分类名称只能包含字母、数字、下划线和连字符".into(),
+                ));
             }
         }
 
@@ -442,9 +448,9 @@ impl SkillEngine {
     pub fn delete(&mut self, name: &str) -> Result<bool, SkillError> {
         // Pinned 技能保护
         if self.is_pinned(name) {
-            return Err(SkillError::InvalidName(
-                format!("技能「{name}」已被钉住，无法删除。先用 /skill unpin {name} 解除保护"),
-            ));
+            return Err(SkillError::InvalidName(format!(
+                "技能「{name}」已被钉住，无法删除。先用 /skill unpin {name} 解除保护"
+            )));
         }
         let skill = match self.skills.get(name) {
             Some(s) => s.clone(),
@@ -635,7 +641,13 @@ impl SkillEngine {
                         "allowed_tools" => {
                             allowed_tools = value
                                 .split(',')
-                                .map(|s| s.trim().trim_matches('[').trim_matches(']').trim().to_string())
+                                .map(|s| {
+                                    s.trim()
+                                        .trim_matches('[')
+                                        .trim_matches(']')
+                                        .trim()
+                                        .to_string()
+                                })
                                 .filter(|s| !s.is_empty())
                                 .collect();
                         }
@@ -647,7 +659,11 @@ impl SkillEngine {
 
         // 第一行非空行作为描述的后备
         if description.is_empty() {
-            description = body.lines().find(|l| !l.is_empty()).unwrap_or("").to_string();
+            description = body
+                .lines()
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_string();
         }
 
         // 从路径推断分类（如果 frontmatter 没指定）
@@ -655,7 +671,10 @@ impl SkillEngine {
             if let Some(parent) = path.parent() {
                 let skills_dir = Path::new("skills");
                 if parent != skills_dir && parent.file_name().is_some() {
-                    category = parent.file_name().and_then(|s| s.to_str()).map(|s| s.to_string());
+                    category = parent
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_string());
                 }
             }
         }
@@ -709,7 +728,10 @@ impl SkillEngine {
         if let Some(ref last) = skill.last_used {
             fm.push_str(&format!("# last_used: {last}\n"));
         }
-        fm.push_str(&format!("# total_duration_ms: {}\n", skill.total_duration_ms));
+        fm.push_str(&format!(
+            "# total_duration_ms: {}\n",
+            skill.total_duration_ms
+        ));
 
         let content = format!("---\n{fm}---\n\n{}\n", skill.body);
         fs::write(&file_path, content).map_err(SkillError::Io)?;
@@ -776,7 +798,12 @@ mod tests {
     fn test_create_and_get() {
         let (_tmp, mut engine) = setup_engine();
         engine
-            .create("test-skill", "测试技能", "执行步骤 1\n步骤 2", RunAs::Inline)
+            .create(
+                "test-skill",
+                "测试技能",
+                "执行步骤 1\n步骤 2",
+                RunAs::Inline,
+            )
             .unwrap();
 
         let skill = engine.get("test-skill").unwrap();
@@ -787,9 +814,7 @@ mod tests {
     #[test]
     fn test_create_duplicate() {
         let (_tmp, mut engine) = setup_engine();
-        engine
-            .create("dup", "test", "body", RunAs::Inline)
-            .unwrap();
+        engine.create("dup", "test", "body", RunAs::Inline).unwrap();
         let err = engine
             .create("dup", "test", "body", RunAs::Inline)
             .unwrap_err();

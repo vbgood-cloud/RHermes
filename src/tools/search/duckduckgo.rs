@@ -41,11 +41,12 @@ impl SearchEngine for DuckDuckGoEngine {
         "duckduckgo"
     }
 
-    async fn search(&self, query: &str, max_results: usize) -> Result<Vec<SearchResult>, SearchError> {
-        let url = format!(
-            "https://html.duckduckgo.com/html/?q={}",
-            url_encode(query)
-        );
+    async fn search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<SearchResult>, SearchError> {
+        let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(query));
 
         let resp = self
             .client

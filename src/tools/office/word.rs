@@ -28,7 +28,11 @@ impl Tool for ReadDocx {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("path", ParamType::String, "Word 文件路径(.docx)"),
-            ParamDef::optional("max_chars", ParamType::Integer, "最多返回字符数（默认 50000）"),
+            ParamDef::optional(
+                "max_chars",
+                ParamType::Integer,
+                "最多返回字符数（默认 50000）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -159,7 +163,8 @@ impl Tool for WriteDocx {
         "write_docx".into()
     }
     fn description(&self) -> String {
-        "将内容写入 Word(.docx) 文件，支持简单 Markdown 语法（#/##/### 标题、**加粗**、列表）".into()
+        "将内容写入 Word(.docx) 文件，支持简单 Markdown 语法（#/##/### 标题、**加粗**、列表）"
+            .into()
     }
     fn parallel_safe(&self) -> bool {
         false
@@ -167,7 +172,11 @@ impl Tool for WriteDocx {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("path", ParamType::String, "输出文件路径(.docx)"),
-            ParamDef::required("content", ParamType::String, "文档内容（支持 Markdown 语法）"),
+            ParamDef::required(
+                "content",
+                ParamType::String,
+                "文档内容（支持 Markdown 语法）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -210,10 +219,7 @@ impl Tool for WriteDocx {
         .map_err(|e| ToolError::ExecutionFailed(format!("docx 写入线程崩溃: {e}")))?
         .map_err(ToolError::ExecutionFailed)?;
 
-        Ok(format!(
-            "✅ 已生成 {path} ({count} 段落)",
-            count = result
-        ))
+        Ok(format!("✅ 已生成 {path} ({count} 段落)", count = result))
     }
 }
 
@@ -325,7 +331,11 @@ mod tests {
         // 注意：`include_data_root=false` 时允许根**只有** GLOBAL_WORKSPACE，所以这里
         // 必须显式初始化它 —— 详见 `crate::tools::office::test_workspace_dir`。
         let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
-        let path_str = dir.path().join("test_docx.docx").to_string_lossy().to_string();
+        let path_str = dir
+            .path()
+            .join("test_docx.docx")
+            .to_string_lossy()
+            .to_string();
 
         // 写
         let tool = WriteDocx;

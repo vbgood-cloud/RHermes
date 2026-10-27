@@ -15,7 +15,7 @@ use extism::{Manifest, Plugin, Wasm};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::wasm_host_functions::{build_host_functions, HostAccessConfig};
+use super::wasm_host_functions::{HostAccessConfig, build_host_functions};
 use crate::core::WasmPluginConfig;
 use crate::tools::{ParamDef, Tool, ToolError};
 
@@ -44,7 +44,10 @@ fn load_access_config(wasm_path: &Path) -> HostAccessConfig {
         Ok(content) => match toml::from_str::<HostToml>(&content) {
             Ok(t) => HostAccessConfig::new(t.allowed_hosts, t.allowed_paths, t.allow_exec),
             Err(e) => {
-                tracing::warn!("[WASM] {} 权限文件解析失败（按无权限处理）: {e}", cfg_path.display());
+                tracing::warn!(
+                    "[WASM] {} 权限文件解析失败（按无权限处理）: {e}",
+                    cfg_path.display()
+                );
                 HostAccessConfig::default()
             }
         },
@@ -53,7 +56,11 @@ fn load_access_config(wasm_path: &Path) -> HostAccessConfig {
 }
 
 /// 构建带安全限制的 Manifest
-fn build_manifest(wasm_bytes: &[u8], config: &WasmPluginConfig, access: &HostAccessConfig) -> Manifest {
+fn build_manifest(
+    wasm_bytes: &[u8],
+    config: &WasmPluginConfig,
+    access: &HostAccessConfig,
+) -> Manifest {
     let pages = (config.max_memory / 65536).max(1) as u32; // bytes → pages，至少 1 页
     let mut manifest = Manifest::new([Wasm::data(wasm_bytes.to_vec())])
         .with_memory_max(pages)
@@ -90,8 +97,7 @@ impl WasmPluginTool {
         config: &WasmPluginConfig,
         access: HostAccessConfig,
     ) -> Result<Self, String> {
-        let wasm_bytes = std::fs::read(path)
-            .map_err(|e| format!("读取 {path:?} 失败: {e}"))?;
+        let wasm_bytes = std::fs::read(path).map_err(|e| format!("读取 {path:?} 失败: {e}"))?;
 
         // 启动一次提取元数据
         let manifest = build_manifest(&wasm_bytes, config, &access);
@@ -106,15 +112,12 @@ impl WasmPluginTool {
                 .to_string()
         });
 
-        let description: String = plugin
-            .call("info_description", "")
-            .unwrap_or_default();
+        let description: String = plugin.call("info_description", "").unwrap_or_default();
 
         let params_json: String = plugin
             .call("info_parameters", "")
             .unwrap_or_else(|_| "[]".to_string());
-        let parameters: Vec<ParamDef> =
-            serde_json::from_str(&params_json).unwrap_or_default();
+        let parameters: Vec<ParamDef> = serde_json::from_str(&params_json).unwrap_or_default();
 
         let host_summary = if access.allowed_hosts.is_empty()
             && access.allowed_paths.is_empty()
@@ -127,7 +130,11 @@ impl WasmPluginTool {
                 access.allowed_hosts, access.allowed_paths, access.allow_exec
             )
         };
-        tracing::info!("[WASM] 加载插件: {} → wasm_{} [{host_summary}]", path.display(), name);
+        tracing::info!(
+            "[WASM] 加载插件: {} → wasm_{} [{host_summary}]",
+            path.display(),
+            name
+        );
 
         Ok(Self {
             name,
@@ -159,8 +166,8 @@ impl Tool for WasmPluginTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
-        let args_str = serde_json::to_string(&args)
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        let args_str =
+            serde_json::to_string(&args).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
         let wasm_bytes = self.wasm_bytes.clone();
         let access = self.access.clone();

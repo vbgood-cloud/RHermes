@@ -14,7 +14,10 @@ mod types;
 
 pub use extism_adapter::ExtismPlugin;
 pub use skill_md_adapter::SkillMdPlugin;
-pub use types::{PluginDescriptor, PluginEntry, PluginError, PluginOutput, PluginSource, RegistryToml, WasmSandboxConfig};
+pub use types::{
+    PluginDescriptor, PluginEntry, PluginError, PluginOutput, PluginSource, RegistryToml,
+    WasmSandboxConfig,
+};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,8 +100,7 @@ impl PluginRouter {
 // 全局 PluginRouter（OnceLock，进程内单例）
 // ---------------------------------------------------------------------------
 
-static GLOBAL_PLUGIN_ROUTER: std::sync::OnceLock<PluginRouter> =
-    std::sync::OnceLock::new();
+static GLOBAL_PLUGIN_ROUTER: std::sync::OnceLock<PluginRouter> = std::sync::OnceLock::new();
 
 /// 获取全局 PluginRouter（未初始化时返回空 router 的引用）
 pub fn global_router() -> &'static PluginRouter {
@@ -122,7 +124,11 @@ pub async fn init_plugin_router(plugins_dir: &Path, sandbox: &WasmSandboxConfig)
 /// 优先级：registry.toml 显式声明 > 目录自动扫描
 /// - registry.toml 存在：只加载其中 enabled=true 的条目
 /// - registry.toml 不存在：扫描 *.wasm（无权限声明 = 最小权限）+ *.md
-pub async fn load_registry(plugins_dir: &Path, sandbox: &WasmSandboxConfig, router: &PluginRouter) -> usize {
+pub async fn load_registry(
+    plugins_dir: &Path,
+    sandbox: &WasmSandboxConfig,
+    router: &PluginRouter,
+) -> usize {
     if !plugins_dir.exists() {
         return 0;
     }
@@ -139,7 +145,11 @@ pub async fn load_registry(plugins_dir: &Path, sandbox: &WasmSandboxConfig, rout
                                 router.register(plugin).await;
                                 loaded += 1;
                             }
-                            Err(e) => tracing::warn!("插件加载失败 {} ({})：{e}", entry.path, entry.plugin_type),
+                            Err(e) => tracing::warn!(
+                                "插件加载失败 {} ({})：{e}",
+                                entry.path,
+                                entry.plugin_type
+                            ),
                         }
                     }
                 }
@@ -176,7 +186,7 @@ pub async fn load_registry(plugins_dir: &Path, sandbox: &WasmSandboxConfig, rout
                         loaded += 1;
                     }
                     Err(e) => tracing::warn!("SkillMd 插件加载失败 {}: {e}", path.display()),
-                }
+                },
                 _ => {}
             }
         }
@@ -185,7 +195,11 @@ pub async fn load_registry(plugins_dir: &Path, sandbox: &WasmSandboxConfig, rout
 }
 
 /// 加载单个 registry 条目
-fn load_entry(entry: &PluginEntry, plugins_dir: &Path, sandbox: &WasmSandboxConfig) -> Result<Arc<dyn Plugin>, PluginError> {
+fn load_entry(
+    entry: &PluginEntry,
+    plugins_dir: &Path,
+    sandbox: &WasmSandboxConfig,
+) -> Result<Arc<dyn Plugin>, PluginError> {
     let path = resolve_path(plugins_dir, &entry.path);
     match entry.plugin_type.as_str() {
         "wasm" => {
@@ -228,7 +242,10 @@ mod tests {
     #[test]
     fn test_resolve_path() {
         let base = Path::new("/data/plugins");
-        assert_eq!(resolve_path(base, "echo.wasm"), PathBuf::from("/data/plugins/echo.wasm"));
+        assert_eq!(
+            resolve_path(base, "echo.wasm"),
+            PathBuf::from("/data/plugins/echo.wasm")
+        );
         assert_eq!(
             resolve_path(base, "/abs/path.md"),
             PathBuf::from("/abs/path.md")
@@ -246,7 +263,10 @@ mod tests {
         router.register(Arc::new(plugin)).await;
 
         assert_eq!(router.count().await, 1);
-        let out = router.call("rt-skill", &serde_json::json!({})).await.unwrap();
+        let out = router
+            .call("rt-skill", &serde_json::json!({}))
+            .await
+            .unwrap();
         assert!(out.success);
         assert!(out.output.contains("内容ABC"));
 

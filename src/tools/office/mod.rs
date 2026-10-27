@@ -6,12 +6,12 @@
 //! - PPTX: zip + quick-xml (只读)
 
 mod excel;
-mod word;
 mod pptx;
+mod word;
 
 pub use excel::{ReadExcel, WriteExcel};
-pub use word::{ReadDocx, WriteDocx};
 pub use pptx::ReadPptx;
+pub use word::{ReadDocx, WriteDocx};
 
 /// 检查路径是否在工作目录边界内
 ///

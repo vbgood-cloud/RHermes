@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
-use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::channel::{Channel, ChannelStatus, InboundMessage};
@@ -32,7 +32,9 @@ impl QqChannel {
     pub fn new(config: &Config) -> Result<Self, String> {
         let qq = &config.channels.qq;
         if qq.app_id.is_empty() || qq.app_secret.is_empty() {
-            return Err("QQ Bot 未配置（在 .env 中设置 QQ_BOT_APP_ID 和 QQ_BOT_APP_SECRET）".into());
+            return Err(
+                "QQ Bot 未配置（在 .env 中设置 QQ_BOT_APP_ID 和 QQ_BOT_APP_SECRET）".into(),
+            );
         }
 
         Ok(Self {
@@ -91,7 +93,9 @@ impl Channel for QqChannel {
             };
 
             // 连接 WebSocket
-            let ws_url = gateway_url.replace("https://", "wss://").replace("http://", "ws://");
+            let ws_url = gateway_url
+                .replace("https://", "wss://")
+                .replace("http://", "ws://");
 
             loop {
                 if shutdown_rx.try_recv().is_ok() {
@@ -255,8 +259,8 @@ impl Channel for QqChannel {
                         }
                     }
                     }
-                    }  // end select
-                }  // end loop
+                    } // end select
+                } // end loop
 
                 tracing::warn!("QQ WebSocket 断开，5 秒后重连...");
                 self.state.set_connected(false);
@@ -319,10 +323,14 @@ impl QqChannel {
         self.state.inc_msg();
         let chat_id = msg.group_openid.clone();
         let mut inbound = InboundMessage::new("qq", &chat_id, &content);
-        inbound.metadata.insert("msg_id".to_string(), msg.id.clone());
+        inbound
+            .metadata
+            .insert("msg_id".to_string(), msg.id.clone());
         if let Some(ref author) = msg.author {
             if let Some(ref openid) = author.member_openid {
-                inbound.metadata.insert("sender_id".to_string(), openid.clone());
+                inbound
+                    .metadata
+                    .insert("sender_id".to_string(), openid.clone());
             }
         }
 

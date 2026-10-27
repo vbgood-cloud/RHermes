@@ -26,8 +26,7 @@ use crate::core::{Config, McpServerConfig};
 
 /// 导入标准 JSON 配置文件
 pub fn import_from_file(json_path: &str, config_path: &Path, force: bool) -> Result<(), String> {
-    let content = std::fs::read_to_string(json_path)
-        .map_err(|e| format!("读取文件失败: {e}"))?;
+    let content = std::fs::read_to_string(json_path).map_err(|e| format!("读取文件失败: {e}"))?;
     parse_and_import(&content, config_path, force)
 }
 
@@ -51,8 +50,8 @@ pub fn import_interactive(config_path: &Path, force: bool) -> Result<(), String>
     // 创建临时文件写入模板
     let tmp_path = std::env::temp_dir().join("rhermes-mcp-import.json");
     let template = "{\n  \"mcpServers\": {\n    \"server-name\": {\n      \"type\": \"http\",\n      \"url\": \"https://...\",\n      \"headers\": {\n        \"Authorization\": \"Bearer xxx\"\n      }\n    }\n  }\n}\n";
-    let mut file = std::fs::File::create(&tmp_path)
-        .map_err(|e| format!("创建临时文件失败: {e}"))?;
+    let mut file =
+        std::fs::File::create(&tmp_path).map_err(|e| format!("创建临时文件失败: {e}"))?;
     file.write_all(template.as_bytes())
         .map_err(|e| format!("写入模板失败: {e}"))?;
     drop(file);
@@ -63,8 +62,8 @@ pub fn import_interactive(config_path: &Path, force: bool) -> Result<(), String>
     }
 
     // 读取编辑后的内容
-    let content = std::fs::read_to_string(&tmp_path)
-        .map_err(|e| format!("读取编辑内容失败: {e}"))?;
+    let content =
+        std::fs::read_to_string(&tmp_path).map_err(|e| format!("读取编辑内容失败: {e}"))?;
 
     // 清理临时文件
     let _ = std::fs::remove_file(&tmp_path);
@@ -105,10 +104,11 @@ fn open_editor(path: &Path) -> Result<(), String> {
 
 /// 解析 JSON 内容并导入到配置
 fn parse_and_import(content: &str, config_path: &Path, force: bool) -> Result<(), String> {
-    let json: serde_json::Value = serde_json::from_str(content)
-        .map_err(|e| format!("JSON 解析失败: {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(content).map_err(|e| format!("JSON 解析失败: {e}"))?;
 
-    let servers_obj = json.get("mcpServers")
+    let servers_obj = json
+        .get("mcpServers")
         .and_then(|v| v.as_object())
         .ok_or_else(|| "JSON 中缺少 'mcpServers' 字段".to_string())?;
 
@@ -154,7 +154,9 @@ fn parse_and_import(content: &str, config_path: &Path, force: bool) -> Result<()
     if !imported.is_empty() || !overwritten.is_empty() {
         config.mcp.enabled = true;
     }
-    config.save(config_path).map_err(|e| format!("保存配置失败: {e}"))?;
+    config
+        .save(config_path)
+        .map_err(|e| format!("保存配置失败: {e}"))?;
 
     // 打印结果
     println!();
@@ -163,17 +165,30 @@ fn parse_and_import(content: &str, config_path: &Path, force: bool) -> Result<()
     println!("├────────────────────────────────────────────┤");
     if !imported.is_empty() {
         println!("│  ✅ 成功导入:");
-        for name in &imported { println!("│     · {name}"); }
+        for name in &imported {
+            println!("│     · {name}");
+        }
     }
     if !overwritten.is_empty() {
         println!("│  🔄 已覆盖:");
-        for name in &overwritten { println!("│     · {name}"); }
+        for name in &overwritten {
+            println!("│     · {name}");
+        }
     }
     if !skipped.is_empty() {
         println!("│  ⏭️ 跳过:");
-        for name in &skipped { println!("│     · {name}"); }
+        for name in &skipped {
+            println!("│     · {name}");
+        }
     }
-    println!("│  MCP 状态: {}", if config.mcp.enabled { "✅ 已启用" } else { "⏹ 已禁用" });
+    println!(
+        "│  MCP 状态: {}",
+        if config.mcp.enabled {
+            "✅ 已启用"
+        } else {
+            "⏹ 已禁用"
+        }
+    );
     println!("│  已配置 Server: {} 个", config.mcp.servers.len());
     println!("│  🔄 重启程序后生效                          │");
     println!("└────────────────────────────────────────────┘");
@@ -196,9 +211,7 @@ fn parse_mcp_server(server: &serde_json::Value) -> Result<McpServerConfig, Strin
     };
 
     // 判断类型
-    let server_type = server.get("type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let server_type = server.get("type").and_then(|v| v.as_str()).unwrap_or("");
     sc.server_type = server_type.to_string();
 
     // URL（HTTP 或 SSE 模式）
@@ -207,7 +220,8 @@ fn parse_mcp_server(server: &serde_json::Value) -> Result<McpServerConfig, Strin
     }
 
     // message_url（消息发送地址，Direct 模式使用）
-    if let Some(msg_url) = server.get("messageUrl")
+    if let Some(msg_url) = server
+        .get("messageUrl")
         .or_else(|| server.get("message_url"))
         .and_then(|v| v.as_str())
     {
@@ -271,7 +285,10 @@ mod tests {
         });
         let config = parse_mcp_server(&json).unwrap();
         assert_eq!(config.url.unwrap(), "https://example.com/mcp");
-        assert_eq!(config.headers.get("Authorization").unwrap(), "Bearer test123");
+        assert_eq!(
+            config.headers.get("Authorization").unwrap(),
+            "Bearer test123"
+        );
         assert_eq!(config.server_type, "http");
     }
 
@@ -302,7 +319,8 @@ mod tests {
     }
 
     fn parse_mcp_servers_only(json: &serde_json::Value) -> Result<(), String> {
-        let servers = json.get("mcpServers")
+        let servers = json
+            .get("mcpServers")
             .and_then(|v| v.as_object())
             .ok_or_else(|| "缺少 mcpServers".to_string())?;
         if servers.is_empty() {

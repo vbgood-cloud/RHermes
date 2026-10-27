@@ -1,7 +1,7 @@
-# RHermes 架构总览
+﻿# RHermes 架构总览
 
 > 多 Provider 终端 AI Agent · Rust 2024 edition · **110 个 `.rs` 文件 / 47,878 行** ·
-> **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习 · 去中心化教学班
+> **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习 · GUI 客户端
 >
 > 本文对应当前代码：**v0.7.40**（`Cargo.toml`；⚠️ **最新已发布版为 v0.7.27** —— v0.7.28–v0.7.40 尚未推送/tag）。文中所有数字均按源码实测，权威计数见 `codegraph.md`。
 
@@ -11,7 +11,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│  main.rs / lib.rs              clap CLI（三套：rhermes / -stu / -teacher）│
+│  main.rs / lib.rs              clap CLI（rhermes / rhermes-gui）│
 ├─────────────────────────────────────────────────────────────────────┤
 │  接入层                                                              │
 │   tui/          ratatui 终端 UI（主入口）                             │
@@ -37,7 +37,7 @@
 ├─────────────────────────────────────────────────────────────────────┤
 │  工具系统            tools/ 33 内置 + MCP + Wasm/SKILL 插件           │
 ├─────────────────────────────────────────────────────────────────────┤
-│  领域模块             knowledge/（知识库学习） edu/（去中心化教学班）    │
+│  领域模块             knowledge/（知识库学习） channel/gui（GUI WS 通道）    │
 ├─────────────────────────────────────────────────────────────────────┤
 │  基础设施             core/（config·context·path·http·prefix_cache·archive）│
 │                      judge/（判断层）debug.rs（调试） init.rs（向导） │
@@ -50,7 +50,6 @@
 
 | 模块 | 文件 | 行数 | 职责 | 专项文档 |
 |------|:---:|-----:|------|---------|
-| `edu/` | 25 | 13,318 | 去中心化教学班（P2P/白名单/托管） | `edu-p2p-design.md` 等 8 篇 |
 | `agent/` | 11 | 7,045 | 智能体核心 | `guardrails.md` |
 | `tools/` | 17 | 6,878 | 工具注册/调度/内置实现/搜索/Office | 本文 §六 |
 | `channel/` | 12 | 3,786 | 六渠道接入 | `modules/channel.md` · `wechat-setup.md` |
@@ -65,7 +64,7 @@
 | `plugin/` | 4 | 733 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
 | `judge/` | 3 | 705 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
 | `scheduler/` | 1 | 219 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
-| `bin/` | 2 | 10 | `rhermes-stu` / `rhermes-teacher` 入口 | — |
+| `bin/` | 1 | 300+ | `rhermes-gui` GUI 客户端入口 | — |
 | **合计** | **110** | **47,878** | | |
 
 > 📂 **模块级文档**见 `docs/modules/`：`scheduler.md` · `plugin.md` · `mcp.md` · `provider.md` · `judge.md` · `gateway.md` · `channel.md`。
@@ -154,7 +153,7 @@ Gateway 模式下从 `config.scheduler.tasks` 读 cron 表达式，`cron::Schedu
 ### 4.2 `agent/router.rs`（1432 行）— 多会话路由
 
 会话键 `format!("{channel}:{chat_id}{course_suffix}")`（`router.rs:301`）。
-拦截并处理 `/learn` `/stop` `/summary` `/sw` `/model` 与教育斜杠命令；承载知识库建库闭环与学习反思落库。
+拦截并处理 `/learn` `/stop` `/summary` `/model`；承载知识库建库闭环。
 
 **知识库相关常量**：`CHUNK_CHARS = 20000`、小文件全文注入阈值 **24000** 字符、`KB_BUILD_MAX_RETRIES = 3`、`KB_BUILD_MIN_NODES = 5`、`KB_BUILD_HEARTBEAT_SECS = 60`。
 
@@ -335,34 +334,6 @@ trait Plugin {
 
 ---
 
-## 九、教育模式（`edu/`）
-
-见 `docs/edu-p2p-design.md`。核心结构：
-
-- **全局班键** `SectionKey { teacher: EndpointId, section_id: i64 }`（section_id 非全局唯一）。
-- **Topic 派生** `BLAKE3("rhermes-section-topic" ‖ seed ‖ epoch_le)`，seed 视为密钥。
-- **双 ALPN**：`/class-auth/1.0`（开放，认证）+ `/class-app/1.0`（受控，业务）。
-- **`SectionMsg` 7 变体**：`AssignmentPosted` / `Question` / `Answer` / `Chat` / `Announce` / `TopicRotate` / `AllowlistUpdate`（postcard 序列化）。
-- **`SectionHost`**（`host.rs`，S2.1）—— 驱动无关会话宿主：`HostCommand` 进、`HostEvent` 出（broadcast 多订阅者）；`NOTICE_BUFFER = 256`、`SHUTDOWN_TIMEOUT = 5s`。
-- **教师端 AI 答疑循环**（`runtime.rs:324`，v0.7.16）：收到学生 `Question` 自动并发调 LLM（60s 超时）并以 `Answer` 广播回班。
-- **签名白名单**（`allowlist.rs`）：Ed25519 签名 64 字节，`ALLOWLIST_VERSION = 1`，纪元单调防回放；撤销 = 落库 + 轮换 epoch + `TopicRotate` + 新表签名广播。
-
-### 三驱动收敛进度（S2.1–S2.5）
-
-| 阶段 | 状态 | 说明 |
-|------|:---:|------|
-| S2.1 `SectionHost` | ✅ | `src/edu/host.rs`（15 条单测 + 1 e2e） |
-| S2.2 REPL 迁移 | ✅ | `client_app.rs` 已改用宿主，`render_event` 统一 |
-| S2.3 推送驱动 + 学生 `/class` | ⬜ | `SessionRouter.edu_hosts` 不存在；学生侧 `/class` 未实现 |
-| S2.4 双入口收敛 | ⬜ | `edu/mod.rs::handle_slash_command` 与 `agent/router.rs::handle_edu_slash_command` 仍并存 |
-| S2.5 渠道真机验证 | ⬜ | 未接线 |
-
-> ⚠️ **硬编码 `teacher_id = 1` 共 14 处**（生产代码）：`edu/mod.rs` 5 处、`edu/teacher.rs` 3 处、
-> `edu/setup.rs` 2 处、`edu/dashboard.rs` 1 处、`agent/router.rs` 3 处。
-> 一位老师一套库时无碍，多老师共库时需改。
-
----
-
 ## 十、基础设施（`core/` + 根级模块）
 
 ### 10.1 `core/context.rs` — 三段式 Context
@@ -375,12 +346,12 @@ token 估算 `body.len() / 2`。
 
 ### 10.2 `core/config.rs`（2207 行）— 19 个配置段
 
-`api` · `providers` · `request` · `memory` · `debug` · `display` · `agent` · `provider_pool` · `channels` · `proxy` · `gateway` · `scheduler` · `wasm` · `mcp` · `search` · `edu` · `liteparse` · `knowledge` · `jev`
+`api` · `providers` · `request` · `memory` · `debug` · `display` · `agent` · `provider_pool` · `channels` · `proxy` · `gateway` · `scheduler` · `wasm` · `mcp` · `search` · `liteparse` · `knowledge` · `jev`
 （另 `api_key` 走 `.env`，`#[serde(skip)]`）
 
 `.env` 约定：`{PROVIDER}_API_KEY` → `providers.{name}`；`TYPESAFE_API_KEY` → jev；另有 `SERPER_API_KEY` / `SEARCH_PROXY` / `TELEGRAM_BOT_TOKEN` / `QQ_BOT_APP_ID` / `QQ_BOT_APP_SECRET`。
 
-> ⚠️ `generate_annotated_template()` **不产出** `[channels.qq]` / `[edu]` / `[knowledge]` 三段（虽为合法段）。
+> ⚠️ `generate_annotated_template()` ****不产出** `[channels.qq]` / `[knowledge]` 两段（虽为合法段）。
 
 ### 10.3 其他
 
@@ -469,36 +440,19 @@ SSE 流式解析 → EventSink（TUI / Channel）
     │   ├── bento/              # 战绩面板
     │   ├── sources/<库>/part_NNNN.md   # 大文件分段
     │   └── exports/<名>-<时间戳>.kb.json
-    └── ...                     # 教育模式另有 edu.db / edu_identities/
 ```
 
 > 提示：因为锚点是 exe 目录，**换目录 = 换整套数据**，这也是它 USB 可运行的原因。
 
 ---
 
-## 十四、命令树（三套 CLI）
-
-```
+## 十四、命令树
 rhermes                       # TUI
   init | debug export | config init|check|save
   gateway setup|start|stop|status + channel list|enable|disable
   mcp setup|remove|list|import
-  edu <透传>
 
-rhermes-teacher               # 教师（含上述全部通用命令）
-  init-teacher <名> [密码]     # alias: create-teacher（必须显式写，勿用 init）
-  course create|list · class create · lesson create
-  student add|import · roster [码]
-  serve [<码> <班> ...|--all|--offline] · addr · dashboard
-
-rhermes-stu                   # 学生（含上述全部通用命令）
-  login <学号> <密码> · live [--offline]
-  status | courses | profile | report | mode [explore|scaffold]
-  join <码>                   # ⚠️ 占位未实现
-```
-
-> `status` / `courses` / `profile` / `report` / `mode` 目前均为**占位回显**，`join` 打印"Phase 4+ 实现"。
-> 学生真正的课堂交互在 `live` 内部的交互台：`list` / `ask` / `chat` / `quit`。
+rhermes-gui                   # GUI 客户端（连 gateway 内嵌 WS）
 
 ---
 
@@ -507,7 +461,6 @@ rhermes-stu                   # 学生（含上述全部通用命令）
 | 项 | 位置 | 状态 |
 |----|------|------|
 | ~~`cost.rs` 五机制~~ | ~~`src/cost.rs`~~ | ✅ **已于 v0.7.36（`47ba060`）整体删除**（560 行全项目零引用）；成本统计由 `api::Usage` 承担 |
-| `edu/p2p.rs` 大部分 | `src/edu/p2p.rs`（761 行） | ⚠️ **并非零引用**（`net/mod.rs` 用了 `encode_course_code` + `EDU_ALPN`），但 761 行中绝大多数未使用，宜收敛为 2 项导出 |
 | Repair 的 Flatten 工序 | `agent/repair.rs` | ⚠️ 生产路径不调用，仅单测覆盖 |
 | `ApiEvent::Thinking` / `ProviderMeta` | `provider/transport.rs` | ⚠️ 有消费者无生产者（读到的值进了空块） |
 | `DeepSeekClient` | `api/mod.rs:494` | ⚠️ 死代码，与 `provider::DeepSeekTransport` 重复 |
@@ -520,9 +473,6 @@ rhermes-stu                   # 学生（含上述全部通用命令）
 | `Curator` umbrella 合并 | `agent/curator.rs` | ⚠️ 仅 `UmbrellaAction` 枚举占位 |
 | `MemoryManager::intercept` | `agent/memory_manager.rs` | ⚠️ 恒 `None` |
 | `grading`/外部记忆 Provider | `agent/memory_manager.rs` | ⚠️ 仅枚举，无具体实现 |
-| 学生 `join` 与 `status` 族 | `edu/mod.rs` | ⚠️ 占位回显 |
-| 三驱动 S2.3–S2.5 | `edu/` | ⬜ 见 §九 |
-| 硬编码 `teacher_id = 1` | 5 个文件 14 处 | ⚠️ 多老师共库时需改 |
 
 ---
 
@@ -530,4 +480,4 @@ rhermes-stu                   # 学生（含上述全部通用命令）
 
 **RHermes 是一个以"省 Token"为第一性原理的多渠道终端 AI Agent**：三段式 Context 最大化前缀缓存命中，
 工具并行调度 + Tool-Call 修复管线保证鲁棒性，自进化技能与三层记忆让它越用越强，
-Jev 判断层给高频决策降本，知识库学习与去中心化教学班把能力延伸到教学场景。
+Jev 判断层给高频决策降本，知识库学习与 GUI 通道把能力延伸到教学与远程控制场景。

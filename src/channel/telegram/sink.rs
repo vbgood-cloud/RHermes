@@ -34,10 +34,7 @@ pub struct TelegramSink {
 }
 
 impl TelegramSink {
-    pub fn new(
-        channel_mgr: Arc<ChannelManager>,
-        chat_id: String,
-    ) -> Self {
+    pub fn new(channel_mgr: Arc<ChannelManager>, chat_id: String) -> Self {
         Self {
             channel_mgr,
             chat_id,
@@ -62,7 +59,11 @@ impl TelegramSink {
     async fn send_formatted(&self, text: &str) {
         if let Some(ch) = self.channel_mgr.get("telegram") {
             if let Err(e) = ch.send_formatted(&self.chat_id, text).await {
-                tracing::warn!("Telegram send_formatted 失败 (chat_id={}): {}", self.chat_id, e);
+                tracing::warn!(
+                    "Telegram send_formatted 失败 (chat_id={}): {}",
+                    self.chat_id,
+                    e
+                );
             }
         } else {
             tracing::warn!("Telegram 通道未注册，无法发送消息");
@@ -73,7 +74,9 @@ impl TelegramSink {
     async fn flush_thinking(&self) {
         let text = {
             let mut buf = self.thinking_buf.lock().unwrap();
-            if buf.is_empty() { return; }
+            if buf.is_empty() {
+                return;
+            }
             std::mem::take(&mut *buf)
         };
         // 添加思考前缀
@@ -85,7 +88,9 @@ impl TelegramSink {
     async fn flush_reply(&self) {
         let text = {
             let mut buf = self.reply_buf.lock().unwrap();
-            if buf.is_empty() { return; }
+            if buf.is_empty() {
+                return;
+            }
             std::mem::take(&mut *buf)
         };
         self.send_formatted(&text).await;
@@ -117,7 +122,8 @@ impl EventSink for TelegramSink {
         *self.has_tool_calls.lock().unwrap() = true;
 
         // 发送工具调用信息
-        let details: String = calls.iter()
+        let details: String = calls
+            .iter()
             .map(|c| format!("{}({})", c.name, c.arguments))
             .collect::<Vec<_>>()
             .join("\n");
@@ -136,7 +142,9 @@ impl EventSink for TelegramSink {
         if !*self.has_tool_calls.lock().unwrap() {
             let text = {
                 let mut buf = self.thinking_buf.lock().unwrap();
-                if buf.is_empty() { return; }
+                if buf.is_empty() {
+                    return;
+                }
                 std::mem::take(&mut *buf)
             };
             self.send_formatted(&text).await;

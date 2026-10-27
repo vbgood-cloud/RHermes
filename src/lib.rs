@@ -2,17 +2,15 @@
 //!
 //! 终端 AI 编程 Agent，融合极致 Token 缓存优化与自进化学习闭环。
 //!
-//! 这是库入口，提供三个应用入口：
-//! - `run_default_app()` — 通用模式（原 main）
-//! - `run_student_app()` — 学生模式
-//! - `run_teacher_app()` — 教师模式
+//! 这是库入口，提供两个应用入口：
+//! - `run_default_app()` — 通用模式（TUI / Gateway / 工具链）
+//! - `run_gui_app()` — GUI 图形客户端
 
 pub mod agent;
 pub mod api;
 pub mod channel;
 pub mod core;
 pub mod debug;
-pub mod edu;
 pub mod gateway;
 pub mod init;
 pub mod judge;
@@ -30,12 +28,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use clap::{Parser, Subcommand};
 use crate::channel::ChannelManager;
 use crate::core::Config;
 use crate::core::PathManager;
-use tools::builtin_registry;
+use clap::{Parser, Subcommand};
 use tools::ToolDispatcher;
+use tools::builtin_registry;
 use tui::App;
 
 // ---------------------------------------------------------------------------
@@ -70,8 +68,14 @@ impl Write for MultiWriter {
 /// 初始化日志系统（所有应用入口共用）
 pub fn init_logging() {
     let make_writer = move || -> Box<dyn Write + Send + 'static> {
-        if let Ok(file) = OpenOptions::new().create(true).append(true).open("rhermes.log") {
-            Box::new(MultiWriter { writers: vec![Box::new(std::io::stderr()), Box::new(file)] })
+        if let Ok(file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("rhermes.log")
+        {
+            Box::new(MultiWriter {
+                writers: vec![Box::new(std::io::stderr()), Box::new(file)],
+            })
         } else {
             Box::new(std::io::stderr())
         }
@@ -85,7 +89,9 @@ pub fn init_logging() {
         .with_writer(make_writer)
         .with_timer(tracing_subscriber::fmt::time::OffsetTime::new(
             time::UtcOffset::from_hms(8, 0, 0).unwrap(),
-            time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]"),
+            time::macros::format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]"
+            ),
         ))
         .init();
 }
@@ -95,7 +101,7 @@ pub fn init_logging() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// CLI 入口（三个 bin 共享通用子命令 + 各自特有子命令）
+// CLI 入口（rhermes 主 bin）
 // ---------------------------------------------------------------------------
 
 // ── 通用 CLI（rhermes）────────────────────────────────────────────────────
@@ -113,7 +119,7 @@ pub struct Cli {
     command: Option<CommonCommands>,
 }
 
-/// 通用子命令集（rhermes / rhermes-stu / rhermes-teacher 都可用）
+/// 通用子命令集（rhermes 主 bin 可用）
 #[derive(Subcommand)]
 pub enum CommonCommands {
     /// ⚙️ 交互式初始化向导（API Key / 模型）
@@ -137,133 +143,6 @@ pub enum CommonCommands {
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
-    },
-    /// 🎓 教育模式（透传形式：rhermes edu <student|teacher|auth|...> [...]）
-    Edu {
-        /// 教育子命令及参数（透传给 edu::handle_edu）
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-}
-
-// ── 教师 CLI（rhermes-teacher = 通用 + 教师特有）──────────────────────────
-
-#[derive(Parser)]
-#[command(name = "rhermes-teacher")]
-#[command(about = "RHermes 教师版 — 通用能力 + 教学管理", long_about = None)]
-#[command(version)]
-pub struct TeacherCli {
-    /// 恢复上一次会话内容
-    #[arg(short = 'r', long)]
-    resume: bool,
-
-    #[command(subcommand)]
-    command: Option<TeacherCommands>,
-}
-
-#[derive(Subcommand)]
-pub enum TeacherCommands {
-    // 通用子命令（flatten）
-    #[command(flatten)]
-    Common(CommonCommands),
-    // 教师特有
-    /// 📚 课程管理 (create <课程码> <课程名> | list)
-    Course {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// 🏫 班级管理 (create <课程码> <班级名>)
-    Class {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// 📅 课次管理 (create <课程码> <班级> <序号> <主题>)
-    Lesson {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// 👨‍🎓 学生管理 (add <学号> <姓名> <课程码> <班级> | import <csv> <课程码> <班级>)
-    Student {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// 📋 花名册 [课程码]
-    Roster {
-        /// 课程码（可选，列出所有课程的花名册）
-        code: Option<String>,
-    },
-    /// 📊 启动教师仪表板（Web 界面）
-    Dashboard,
-    /// 🔑 初始化教师身份 [姓名] [密码]（省略则交互式询问）
-    ///
-    /// ⚠️ 名字必须显式写成 `init-teacher`：`CommonCommands` 已经占了 `init`
-    /// （交互式配置向导），clap 会自动把重名的变体改成 `init-teacher` —— 但那
-    /// 是**隐式**行为，一旦 flatten 顺序变化就会静默改名。这里写死更稳。
-    #[command(name = "init-teacher", alias = "create-teacher")]
-    InitTeacher {
-        /// 教师姓名；省略则交互式询问
-        name: Option<String>,
-        /// 密码；省略则交互式询问
-        password: Option<String>,
-    },
-    /// 🛰️ 长期在线托管多个课程/班级（配置驱动）
-    Serve {
-        /// 托管项：`<课程码> <班级>` 若干；`--all` 表示该老师名下全部；`--offline` 走离网直连
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// 📇 打印本机老师地址（供学生填配置）
-    Addr,
-}
-
-// ── 学生 CLI（rhermes-stu = 通用 + 学生特有）──────────────────────────────
-
-#[derive(Parser)]
-#[command(name = "rhermes-stu")]
-#[command(about = "RHermes 学生版 — 通用能力 + 学习流程", long_about = None)]
-#[command(version)]
-pub struct StudentCli {
-    /// 恢复上一次会话内容
-    #[arg(short = 'r', long)]
-    resume: bool,
-
-    #[command(subcommand)]
-    command: Option<StudentCommands>,
-}
-
-#[derive(Subcommand)]
-pub enum StudentCommands {
-    // 通用子命令（flatten）
-    #[command(flatten)]
-    Common(CommonCommands),
-    // 学生特有
-    /// 🔑 学生认证登录 (login <学号> <密码>)
-    Login {
-        student_no: String,
-        password: String,
-    },
-    /// 🔗 加入课程 (join <课程码>)
-    Join {
-        /// 课程码
-        code: String,
-    },
-    /// 📊 查看学习状态
-    Status,
-    /// 📚 查看可选课程列表
-    Courses,
-    /// 👤 查看个人学习档案
-    Profile,
-    /// 📝 查看成长报告
-    Report,
-    /// 🎯 切换学习模式 (mode [explore|scaffold])
-    Mode {
-        /// 学习模式（explore 自由探索 / scaffold 引导式），不填则查看当前模式
-        mode: Option<String>,
-    },
-    /// 🛰️ 进入课堂：按配置同时接入多位老师的多个教学班（`--offline` 走离网直连）
-    Live {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
     },
 }
 
@@ -352,105 +231,32 @@ enum DebugCommand {
 // ---------------------------------------------------------------------------
 
 pub async fn run_default_app() {
-    run_app(None).await;
-}
-
-/// 学生模式入口（rhermes-stu）
-pub async fn run_student_app() {
-    run_app(Some("student")).await;
-}
-
-/// 教师模式入口（rhermes-teacher）
-pub async fn run_teacher_app() {
-    run_app(Some("teacher")).await;
-}
-
-/// 统一应用入口（通用模式 + 角色模式共用）
-///
-/// - `role = None`：通用模式，默认行为是进入 TUI（受 config.edu 启用状态影响）
-/// - `role = Some("student")`：学生模式，默认行为是进入学生认证/学习流程
-/// - `role = Some("teacher")`：教师模式，默认行为是进入教师管理流程
-///
-/// 所有通用 CLI 子命令（init/config/mcp/gateway/debug）在三种模式下行为完全一致。
-/// 教师/学生模式额外支持各自特有的一级子命令（如 course/login 等）。
-async fn run_app(role: Option<&str>) {
     init_logging();
 
     // 日志文件版本标记
     let log_file = OpenOptions::new()
-        .create(true).append(true).open("rhermes.log").ok();
-    let _ = log_file.as_ref().map(|mut f| writeln!(f, "--- RHermes v{} ---", env!("CARGO_PKG_VERSION")));
+        .create(true)
+        .append(true)
+        .open("rhermes.log")
+        .ok();
+    let _ = log_file
+        .as_ref()
+        .map(|mut f| writeln!(f, "--- RHermes v{} ---", env!("CARGO_PKG_VERSION")));
 
     // 检查配置是否存在，不存在则引导初始化
     let config_path = PathManager::detect().config_path();
     let needs_init = !config_path.exists();
 
-    // 根据 role 选择不同 Cli 解析器
-    match role {
-        Some("teacher") => {
-            let cli = TeacherCli::parse();
-            match cli.command {
-                // 通用子命令
-                Some(TeacherCommands::Common(common)) => {
-                    handle_common_command(common, &config_path, needs_init, cli.resume, role).await;
-                }
-                // 教师特有子命令 → 透传给 edu::handle_edu
-                Some(cmd) => {
-                    let edu_args = teacher_cmd_to_edu_args(cmd);
-                    edu::handle_edu("teacher", &edu_args, &config_path).await;
-                }
-                None => {
-                    if needs_init {
-                        run_init_or_die("[rhermes-teacher]");
-                    }
-                    println!("👩‍🏫 教师模式 (rhermes-teacher)");
-                    edu::handle_edu("teacher", &[], &config_path).await;
-                }
-            }
+    let cli = Cli::parse();
+    match cli.command {
+        Some(common) => {
+            handle_common_command(common, &config_path, needs_init, cli.resume).await;
         }
-        Some("student") => {
-            let cli = StudentCli::parse();
-            match cli.command {
-                // 通用子命令
-                Some(StudentCommands::Common(common)) => {
-                    handle_common_command(common, &config_path, needs_init, cli.resume, role).await;
-                }
-                // 学生特有子命令 → 透传给 edu::handle_edu
-                Some(cmd) => {
-                    let (edu_cmd, edu_args) = student_cmd_to_edu_args(cmd);
-                    edu::handle_edu(edu_cmd, &edu_args, &config_path).await;
-                }
-                None => {
-                    if needs_init {
-                        run_init_or_die("[rhermes-stu]");
-                    }
-                    println!("🎓 学生模式 (rhermes-stu)");
-                    edu::handle_edu("student", &[], &config_path).await;
-                }
+        None => {
+            if needs_init {
+                run_init_or_die("[RHermes]");
             }
-        }
-        _ => {
-            // 通用模式
-            let cli = Cli::parse();
-            match cli.command {
-                Some(common) => {
-                    handle_common_command(common, &config_path, needs_init, cli.resume, role).await;
-                }
-                None => {
-                    if needs_init {
-                        run_init_or_die("[RHermes]");
-                    }
-                    // 通用模式：检查是否启用教育模式（配置文件驱动）
-                    let config = Config::load(&config_path).unwrap_or_default();
-                    if config.edu.enabled {
-                        let cfg_role = config.edu.role.as_str();
-                        if !cfg_role.is_empty() {
-                            println!("🎓 教育模式 ({cfg_role})");
-                        }
-                    }
-                    run_code(cli.resume, None).await;
-                }
-            }
+            run_code(cli.resume).await;
         }
     }
 }
@@ -464,82 +270,12 @@ fn run_init_or_die(prefix: &str) {
     }
 }
 
-/// 教师特有命令 → edu::handle_edu 参数
-///
-/// 把 `rhermes-teacher course create CS101 数据结构` 转换为
-/// `edu::handle_edu("teacher", &["course", "create", "CS101", "数据结构"], ...)`
-fn teacher_cmd_to_edu_args(cmd: TeacherCommands) -> Vec<String> {
-    match cmd {
-        TeacherCommands::Common(_) => Vec::new(), // 不应到达此处
-        TeacherCommands::Course { args } => prepend("course", args),
-        TeacherCommands::Class { args } => prepend("class", args),
-        TeacherCommands::Lesson { args } => prepend("lesson", args),
-        TeacherCommands::Student { args } => prepend("student", args),
-        TeacherCommands::Roster { code } => {
-            let mut v = vec!["list".to_string()];
-            if let Some(c) = code { v.push(c); }
-            v
-        }
-        TeacherCommands::Dashboard => vec!["dashboard".to_string()],
-        TeacherCommands::InitTeacher { name, password } => {
-            let mut v = vec!["init".to_string()];
-            if let Some(n) = name { v.push(n); }
-            if let Some(p) = password { v.push(p); }
-            v
-        }
-        TeacherCommands::Serve { args } => prepend("serve", args),
-        TeacherCommands::Addr => vec!["addr".to_string()],
-    }
-}
-
-/// 学生特有命令 → edu::handle_edu 的 (command, args)
-///
-/// 第一个元素是 edu::handle_edu 的 command 参数（不一定都是 "student"）：
-/// - `rhermes-stu login 2024001 pwd` → handle_edu("auth", &["login", "2024001", "pwd"])
-/// - `rhermes-stu join CS101`        → handle_edu("join", &["CS101"])
-/// - `rhermes-stu status`            → handle_edu("status", &[])
-/// - `rhermes-stu courses`           → handle_edu("courses", &[])
-/// - `rhermes-stu profile`           → handle_edu("profile", &[])
-/// - `rhermes-stu report`            → handle_edu("report", &[])
-/// - `rhermes-stu mode explore`      → handle_edu("mode", &["explore"])
-fn student_cmd_to_edu_args(cmd: StudentCommands) -> (&'static str, Vec<String>) {
-    match cmd {
-        StudentCommands::Common(_) => ("", Vec::new()), // 不应到达此处
-        StudentCommands::Login { student_no, password } => {
-            ("auth", vec!["login".to_string(), student_no, password])
-        }
-        StudentCommands::Join { code } => {
-            ("join", vec![code])
-        }
-        StudentCommands::Status => ("status", Vec::new()),
-        StudentCommands::Courses => ("courses", Vec::new()),
-        StudentCommands::Profile => ("profile", Vec::new()),
-        StudentCommands::Report => ("report", Vec::new()),
-        StudentCommands::Mode { mode } => {
-            let mut v = Vec::new();
-            if let Some(m) = mode { v.push(m); }
-            ("mode", v)
-        }
-        StudentCommands::Live { args } => ("student", prepend("live", args)),
-    }
-}
-
-/// 在参数前加一个前缀
-fn prepend(head: &str, tail: Vec<String>) -> Vec<String> {
-    let mut v = vec![head.to_string()];
-    v.extend(tail);
-    v
-}
-
-/// 处理通用子命令（init/config/mcp/gateway/debug/edu）
-///
-/// `role` 仅用于 `edu` 子命令的默认行为（无参时）。
+/// 处理通用子命令（init/config/mcp/gateway/debug）
 async fn handle_common_command(
     cmd: CommonCommands,
     config_path: &Path,
     _needs_init: bool,
     resume: bool,
-    role: Option<&str>,
 ) {
     match cmd {
         CommonCommands::Init => {
@@ -548,77 +284,76 @@ async fn handle_common_command(
                 std::process::exit(1);
             }
         }
-        CommonCommands::Debug { command } => {
-            match command {
-                DebugCommand::Export { session_id, output } => {
-                    export_debug(session_id, &output).unwrap_or_else(|e| {
-                        eprintln!("[RHermes] 调试导出失败: {e}");
-                        std::process::exit(1);
-                    });
-                }
+        CommonCommands::Debug { command } => match command {
+            DebugCommand::Export { session_id, output } => {
+                export_debug(session_id, &output).unwrap_or_else(|e| {
+                    eprintln!("[RHermes] 调试导出失败: {e}");
+                    std::process::exit(1);
+                });
             }
-        }
+        },
         CommonCommands::Gateway { command } => {
             if let Err(e) = crate::gateway::handle_command(command, config_path).await {
                 eprintln!("[RHermes] Gateway 错误: {e}");
                 std::process::exit(1);
             }
         }
-        CommonCommands::Mcp { command } => {
-            match command {
-                McpCommand::Setup => {
-                    if let Err(e) = crate::mcp::setup::run_mcp_setup(config_path) {
-                        eprintln!("[RHermes] MCP 配置失败: {e}");
-                        std::process::exit(1);
-                    }
+        CommonCommands::Mcp { command } => match command {
+            McpCommand::Setup => {
+                if let Err(e) = crate::mcp::setup::run_mcp_setup(config_path) {
+                    eprintln!("[RHermes] MCP 配置失败: {e}");
+                    std::process::exit(1);
                 }
-                McpCommand::List => {
-                    let config = Config::load(config_path).unwrap_or_default();
-                    println!("MCP 配置:");
-                    println!("  🔌 启用: {}", if config.mcp.enabled { "✅" } else { "⏹" });
-                    if config.mcp.servers.is_empty() {
-                        println!("  (暂无 MCP Server 配置)");
-                    } else {
-                        for (name, server) in &config.mcp.servers {
-                            println!("  · {} (command: {:?}, url: {:?})", name, server.command, server.url);
-                        }
-                    }
-                }
-                McpCommand::Remove { name } => {
-                    let mut config = Config::load(config_path).map_err(|e| {
-                        eprintln!("[RHermes] 配置加载失败: {e}");
-                        std::process::exit(1);
-                    }).ok();
-                    if let Some(ref mut cfg) = config {
-                        if cfg.mcp.servers.remove(&name).is_some() {
-                            if let Err(e) = cfg.save(config_path) {
-                                eprintln!("[RHermes] 保存配置失败: {e}");
-                                std::process::exit(1);
-                            }
-                            println!("✅ 已删除 MCP Server「{name}」");
-                        } else {
-                            println!("⚠ 未找到 MCP Server「{name}」");
-                        }
-                    }
-                }
-                McpCommand::Import { path, force } => {
-                    match path {
-                        Some(p) => {
-                            if let Err(e) = crate::mcp::import::import_from_file(&p, config_path, force) {
-                                eprintln!("[RHermes] MCP 导入失败: {e}");
-                                std::process::exit(1);
-                            }
-                        }
-                        None => {
-                            if let Err(e) = crate::mcp::import::import_interactive(config_path, force) {
-                                eprintln!("[RHermes] MCP 导入失败: {e}");
-                                std::process::exit(1);
-                            }
-                        }
+            }
+            McpCommand::List => {
+                let config = Config::load(config_path).unwrap_or_default();
+                println!("MCP 配置:");
+                println!("  🔌 启用: {}", if config.mcp.enabled { "✅" } else { "⏹" });
+                if config.mcp.servers.is_empty() {
+                    println!("  (暂无 MCP Server 配置)");
+                } else {
+                    for (name, server) in &config.mcp.servers {
+                        println!(
+                            "  · {} (command: {:?}, url: {:?})",
+                            name, server.command, server.url
+                        );
                     }
                 }
             }
-        }
+            McpCommand::Remove { name } => {
+                let mut config = Config::load(config_path)
+                    .map_err(|e| {
+                        eprintln!("[RHermes] 配置加载失败: {e}");
+                        std::process::exit(1);
+                    })
+                    .ok();
+                if let Some(ref mut cfg) = config {
+                    if cfg.mcp.servers.remove(&name).is_some() {
+                        if let Err(e) = cfg.save(config_path) {
+                            eprintln!("[RHermes] 保存配置失败: {e}");
+                            std::process::exit(1);
+                        }
+                        println!("✅ 已删除 MCP Server「{name}」");
+                    } else {
+                        println!("⚠ 未找到 MCP Server「{name}」");
+                    }
+                }
+            }
+            McpCommand::Import { path, force } => match path {
+                Some(p) => {
+                    if let Err(e) = crate::mcp::import::import_from_file(&p, config_path, force) {
+                        eprintln!("[RHermes] MCP 导入失败: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                None => {
+                    if let Err(e) = crate::mcp::import::import_interactive(config_path, force) {
+                        eprintln!("[RHermes] MCP 导入失败: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            },
+        },
         CommonCommands::Config { command } => {
             match command {
                 ConfigCommand::Init { output } => {
@@ -639,11 +374,17 @@ async fn handle_common_command(
                 ConfigCommand::Check => {
                     let config = Config::load(config_path).unwrap_or_default();
                     let mut issues = Vec::new();
-                    if config.api_key.is_empty() && config.providers.values().all(|p| p.api_key.is_empty()) {
+                    if config.api_key.is_empty()
+                        && config.providers.values().all(|p| p.api_key.is_empty())
+                    {
                         issues.push("未配置任何 API Key（在 .env 中设置 DEEPSEEK_API_KEY）");
                     }
-                    if config.channels.telegram.enabled && config.channels.telegram.bot_token.is_empty() {
-                        issues.push("Telegram 已启用但 bot_token 为空（在 .env 中设置 TELEGRAM_BOT_TOKEN）");
+                    if config.channels.telegram.enabled
+                        && config.channels.telegram.bot_token.is_empty()
+                    {
+                        issues.push(
+                            "Telegram 已启用但 bot_token 为空（在 .env 中设置 TELEGRAM_BOT_TOKEN）",
+                        );
                     }
                     // D19：企微统一长连接——启用即必须有 BotID + Secret
                     if config.channels.wecom.enabled {
@@ -673,21 +414,6 @@ async fn handle_common_command(
                 }
             }
         }
-        CommonCommands::Edu { args } => {
-            // 教育子命令：rhermes edu <student|teacher|auth|join|status> [...]
-            // 第一个参数决定模式，其余透传给 handle_edu
-            let (cmd, rest): (&str, Vec<String>) = match args.split_first() {
-                Some((first, rest)) => (first.as_str(), rest.to_vec()),
-                None => ("", Vec::new()),
-            };
-            // 如果是 rhermes-stu / rhermes-teacher 且没显式指定子命令，用 bin 默认角色
-            let effective_cmd = if cmd.is_empty() {
-                role.unwrap_or("")
-            } else {
-                cmd
-            };
-            edu::handle_edu(effective_cmd, &rest, config_path).await;
-        }
     }
 }
 
@@ -714,9 +440,10 @@ fn export_debug(session_id: Option<String>, output: &str) -> Result<(), debug::D
             .filter(|e| e.path().extension().map_or(false, |ext| ext == "json"))
             .collect();
         entries.sort_by_key(|e| e.path().metadata().ok().map(|m| m.modified().ok()));
-        entries.last().map(|e| e.path()).ok_or_else(|| {
-            debug::DebugError::Io("没有找到调试文件".into())
-        })?
+        entries
+            .last()
+            .map(|e| e.path())
+            .ok_or_else(|| debug::DebugError::Io("没有找到调试文件".into()))?
     } else {
         path.join(format!("session-{session_id}.json"))
     };
@@ -724,8 +451,7 @@ fn export_debug(session_id: Option<String>, output: &str) -> Result<(), debug::D
     // 复制到输出路径（如果不同）
     let output_path = Path::new(output);
     if debug_file != output_path {
-        fs::copy(&debug_file, output_path)
-            .map_err(|e| debug::DebugError::Io(e.to_string()))?;
+        fs::copy(&debug_file, output_path).map_err(|e| debug::DebugError::Io(e.to_string()))?;
     }
     println!("✅ 调试报告已导出: {}", output_path.display());
     Ok(())
@@ -735,7 +461,7 @@ fn export_debug(session_id: Option<String>, output: &str) -> Result<(), debug::D
 // code 子命令
 // ---------------------------------------------------------------------------
 
-async fn run_code(resume: bool, role_hint: Option<&str>) {
+async fn run_code(resume: bool) {
     // 检测部署模式并初始化路径管理器
     let path_mgr = PathManager::detect();
 
@@ -768,7 +494,10 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
     let (registry, mcp_report) = if config.mcp.enabled {
         crate::tools::full_registry(&config.mcp).await
     } else {
-        (builtin_registry(&config), crate::tools::McpConnectReport::default())
+        (
+            builtin_registry(&config),
+            crate::tools::McpConnectReport::default(),
+        )
     };
     let dispatcher = ToolDispatcher::new(registry.clone());
 
@@ -831,7 +560,8 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
         None
     };
     let session_debug_default = Arc::new(Mutex::new(debug::SessionDebug::new()));
-    let session_debug: Arc<Mutex<debug::SessionDebug>> = session_debug.unwrap_or(session_debug_default);
+    let session_debug: Arc<Mutex<debug::SessionDebug>> =
+        session_debug.unwrap_or(session_debug_default);
 
     // 运行 Curator 技能生命周期管理
     tracing::info!("Curator 技能检查...");
@@ -872,7 +602,17 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
     // 创建 TUI
     let config_path_buf = config_path.clone();
     let max_memory_md_chars = config.memory.max_memory_md_chars;
-    let mut app = App::new("portable", dispatcher, memory, skill_engine, resume, config_path_buf, max_memory_md_chars, memories_dir, session_debug.clone());
+    let mut app = App::new(
+        "portable",
+        dispatcher,
+        memory,
+        skill_engine,
+        resume,
+        config_path_buf,
+        max_memory_md_chars,
+        memories_dir,
+        session_debug.clone(),
+    );
 
     // 将 TUI 接入 Channel 系统
     let inbound_tx = channel_mgr.inbound_tx();
@@ -891,7 +631,9 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
         )));
     }
     if !mcp_report.failed_servers.is_empty() {
-        let failures: Vec<String> = mcp_report.failed_servers.iter()
+        let failures: Vec<String> = mcp_report
+            .failed_servers
+            .iter()
             .map(|(name, err)| format!("{} ({})", name, err))
             .collect();
         app.messages.push(tui::Message::system(format!(
@@ -922,7 +664,11 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
             let qr_lines = crate::tui::render_ascii_qr(&qr_text);
             for line in &qr_lines {
                 app.messages.push(tui::Message::system(
-                    line.spans.iter().map(|s| s.content.as_ref()).collect::<Vec<_>>().join(""),
+                    line.spans
+                        .iter()
+                        .map(|s| s.content.as_ref())
+                        .collect::<Vec<_>>()
+                        .join(""),
                 ));
             }
             app.messages.push(tui::Message::system(
@@ -933,7 +679,10 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
 
     // 启动所有外部通道的消息轮询（微信/企微/Telegram）
     channel_mgr.start_all();
-    tracing::info!("外部通道轮询已启动 ({} 个通道)", channel_mgr.channel_count());
+    tracing::info!(
+        "外部通道轮询已启动 ({} 个通道)",
+        channel_mgr.channel_count()
+    );
 
     // 取出入站消息接收端（供 SessionRouter 消费）
     let inbound_rx = channel_mgr.take_inbound_rx();
@@ -952,7 +701,8 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
             config.provider_pool.circuit_breaker_cooldown_secs,
         ) {
             Ok(t) => {
-                tracing::info!("Transport 已就绪: model={}, provider={}",
+                tracing::info!(
+                    "Transport 已就绪: model={}, provider={}",
                     config.api.model,
                     config.agent.default_provider.as_str(),
                 );
@@ -961,13 +711,12 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
             Err(e) => {
                 tracing::error!("Transport 创建失败: {e}");
                 // fallback: 直接创建 DeepSeekTransport
-                let transport: Arc<dyn crate::provider::Transport> = Arc::new(
-                    crate::provider::ProviderPool::single(
+                let transport: Arc<dyn crate::provider::Transport> =
+                    Arc::new(crate::provider::ProviderPool::single(
                         Arc::new(crate::provider::DeepSeekTransport::new(&config)),
                         config.provider_pool.circuit_breaker_threshold,
                         config.provider_pool.circuit_breaker_cooldown_secs,
-                    ),
-                );
+                    ));
                 transport
             }
         };
@@ -994,13 +743,6 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
 
         let session_config = crate::agent::SessionConfig::from_config(&config);
 
-        // 提取教育模式角色（在 config 被 move 之前）
-        // 优先级：CLI role_hint > config.edu.role
-        let edu_role = match role_hint {
-            Some(r) if !r.is_empty() => r.to_string(),
-            _ => config.edu.role.clone(),
-        };
-
         app.init_api(config, transport.clone(), &path_mgr);
 
         // 设置全局 Transport（供子 Agent 工具使用）
@@ -1009,7 +751,11 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
         // 创建 SessionRouter 处理消息（与 Gateway 模式统一；TUI 也是它的一个 channel）
         // system prompt 优先用 TUI 完整版（记忆指引/技能/环境），fallback 简化版
         let full_prompt = app.take_full_system_prompt();
-        let router_prompt = if full_prompt.is_empty() { system_prompt.to_string() } else { full_prompt };
+        let router_prompt = if full_prompt.is_empty() {
+            system_prompt.to_string()
+        } else {
+            full_prompt
+        };
         let mut router = crate::agent::SessionRouter::new(
             Some(router_dispatcher),
             router_memory,
@@ -1033,13 +779,15 @@ async fn run_code(resume: bool, role_hint: Option<&str>) {
         // 切入 channel 模式：Enter 消息走 SessionRouter
         app.set_tui_router_mode(true);
 
-        // 设置教育模式角色
-        router.set_edu_role(&edu_role);
         tokio::spawn(async move {
             tracing::info!("[TUI+Router] SessionRouter 后台 task 已启动");
             let mut rx = inbound_rx;
             while let Some(inbound) = rx.recv().await {
-                tracing::info!("[TUI+Router] 收到 {} 消息: {:.60}", inbound.channel, inbound.content);
+                tracing::info!(
+                    "[TUI+Router] 收到 {} 消息: {:.60}",
+                    inbound.channel,
+                    inbound.content
+                );
                 router.dispatch(inbound).await;
             }
         });

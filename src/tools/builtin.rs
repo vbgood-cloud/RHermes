@@ -15,13 +15,11 @@ use async_trait::async_trait;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::tools::{
-    get_optional_string, get_string_arg, ParamDef, ParamType, Tool, ToolError,
-};
 use crate::mcp::McpAdapterManager;
 use crate::tools::search::bing::BingEngine;
 use crate::tools::search::duckduckgo::DuckDuckGoEngine;
 use crate::tools::search::{MultiEngineSearcher, SearchCache};
+use crate::tools::{ParamDef, ParamType, Tool, ToolError, get_optional_string, get_string_arg};
 
 // ---------------------------------------------------------------------------
 // 安全常量与检查函数
@@ -200,7 +198,9 @@ fn is_shell_meta_dangerous(cmd: &str) -> Option<&'static str> {
     // 4. 检测分号 (;) 分割后的危险子命令
     for part in lower.split(';') {
         let trimmed = part.trim();
-        if trimmed.is_empty() { continue; }
+        if trimmed.is_empty() {
+            continue;
+        }
         if let Some(pattern) = is_dangerous_command_chain(trimmed) {
             return Some(pattern);
         }
@@ -209,7 +209,9 @@ fn is_shell_meta_dangerous(cmd: &str) -> Option<&'static str> {
     // 5. 检测 && 后的危险子命令
     for part in lower.split("&&") {
         let trimmed = part.trim();
-        if trimmed.is_empty() { continue; }
+        if trimmed.is_empty() {
+            continue;
+        }
         if let Some(pattern) = is_dangerous_command_chain(trimmed) {
             return Some(pattern);
         }
@@ -218,7 +220,9 @@ fn is_shell_meta_dangerous(cmd: &str) -> Option<&'static str> {
     // 6. 检测 || 后的危险子命令
     for part in lower.split("||") {
         let trimmed = part.trim();
-        if trimmed.is_empty() { continue; }
+        if trimmed.is_empty() {
+            continue;
+        }
         if let Some(pattern) = is_dangerous_command_chain(trimmed) {
             return Some(pattern);
         }
@@ -256,10 +260,19 @@ static GLOBAL_MCP_MANAGER: OnceLock<McpAdapterManager> = OnceLock::new();
 
 /// 受保护文件 — Agent 不可覆盖
 const PROTECTED_FILES: &[&str] = &[
-    "config.toml", ".env", "config.yaml", "config.json",
-    "credentials.json", "secrets.toml", "secrets.env",
-    ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/authorized_keys",
-    "/etc/passwd", "/etc/shadow", "/etc/hosts",
+    "config.toml",
+    ".env",
+    "config.yaml",
+    "config.json",
+    "credentials.json",
+    "secrets.toml",
+    "secrets.env",
+    ".ssh/id_rsa",
+    ".ssh/id_ed25519",
+    ".ssh/authorized_keys",
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/hosts",
 ];
 
 /// 检查路径是否指向受保护文件
@@ -391,9 +404,7 @@ pub fn resolve_within_roots(path: &str, include_data_root: bool) -> Result<PathB
     let resolved = lexical_normalize(&abs);
 
     if !roots.iter().any(|r| path_within(r, &resolved)) {
-        return Err(format!(
-            "⛔ 安全策略: 路径 '{path}' 超出允许的工作目录范围"
-        ));
+        return Err(format!("⛔ 安全策略: 路径 '{path}' 超出允许的工作目录范围"));
     }
 
     // 目标或其最深祖先若真实存在，再做一次 canonicalize 校验（防链接逃逸）
@@ -445,7 +456,11 @@ pub fn set_workspace(path: String) -> String {
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
-        format!("{}/{}", cwd.trim_end_matches('/'), ws.trim_start_matches('/'))
+        format!(
+            "{}/{}",
+            cwd.trim_end_matches('/'),
+            ws.trim_start_matches('/')
+        )
     };
     // 统一 normalize: 正斜杠
     let normalized = ws_abs.replace('\\', "/");
@@ -502,17 +517,25 @@ impl Tool for ReadFile {
             .to_string_lossy()
             .to_string();
         if is_protected_path(&path) {
-            return Err(ToolError::ExecutionFailed(format!("⛔ 路径 '{path}' 是受保护文件，不可 Agent 读取")));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 路径 '{path}' 是受保护文件，不可 Agent 读取"
+            )));
         }
 
-        let content = tokio::fs::read_to_string(&path).await.map_err(ToolError::Io)?;
+        let content = tokio::fs::read_to_string(&path)
+            .await
+            .map_err(ToolError::Io)?;
 
         let head = args.get("head").and_then(|v| v.as_u64());
         let tail = args.get("tail").and_then(|v| v.as_u64());
         let range = args.get("range").and_then(|v| v.as_str());
 
         let result = if let Some(n) = head {
-            content.lines().take(n as usize).collect::<Vec<_>>().join("\n")
+            content
+                .lines()
+                .take(n as usize)
+                .collect::<Vec<_>>()
+                .join("\n")
         } else if let Some(n) = tail {
             let lines: Vec<&str> = content.lines().collect();
             let len = lines.len();
@@ -526,7 +549,9 @@ impl Tool for ReadFile {
                 let e = end.min(total).max(s);
                 lines[s..e].join("\n")
             } else {
-                return Err(ToolError::InvalidParam(format!("无效的 range 格式: '{range_str}'，期望如 '50-100'")));
+                return Err(ToolError::InvalidParam(format!(
+                    "无效的 range 格式: '{range_str}'，期望如 '50-100'"
+                )));
             }
         } else {
             content
@@ -537,7 +562,10 @@ impl Tool for ReadFile {
 }
 
 /// 递归收集文件（跳过二进制和隐藏目录）
-fn collect_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+fn collect_files(
+    dir: &std::path::Path,
+    files: &mut Vec<std::path::PathBuf>,
+) -> std::io::Result<()> {
     if !dir.is_dir() {
         return Ok(());
     }
@@ -557,9 +585,10 @@ fn collect_files(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) -> 
             if let Some(ext) = path.extension() {
                 let ext = ext.to_string_lossy().to_lowercase();
                 match ext.as_str() {
-                    "exe" | "dll" | "png" | "jpg" | "gif" | "ico" | "svg"
-                    | "woff" | "woff2" | "ttf" | "eot" | "bin" | "o" | "obj"
-                    | "pyc" | "pyo" | "lock" | "sum" => continue,
+                    "exe" | "dll" | "png" | "jpg" | "gif" | "ico" | "svg" | "woff" | "woff2"
+                    | "ttf" | "eot" | "bin" | "o" | "obj" | "pyc" | "pyo" | "lock" | "sum" => {
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -596,8 +625,8 @@ fn glob_to_regex(glob: &str) -> Result<Regex, String> {
 // ---------------------------------------------------------------------------
 
 use grep_regex::RegexMatcher;
-use grep_searcher::sinks::UTF8;
 use grep_searcher::SearcherBuilder;
+use grep_searcher::sinks::UTF8;
 use ignore::WalkBuilder;
 
 pub struct SearchContent;
@@ -618,20 +647,33 @@ impl Tool for SearchContent {
             ParamDef::required("pattern", ParamType::String, "搜索模式（支持正则）"),
             ParamDef::optional("path", ParamType::String, "搜索目录（默认项目根）"),
             ParamDef::optional("glob", ParamType::String, "文件名过滤"),
-            ParamDef::optional("context_lines", ParamType::Integer, "上下文行数（默认 0，最大 3）"),
-            ParamDef::optional("max_results", ParamType::Integer, "最大结果数（默认 200，最大 1000）"),
+            ParamDef::optional(
+                "context_lines",
+                ParamType::Integer,
+                "上下文行数（默认 0，最大 3）",
+            ),
+            ParamDef::optional(
+                "max_results",
+                ParamType::Integer,
+                "最大结果数（默认 200，最大 1000）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let pattern = get_string_arg(&args, "pattern")?;
         let search_path = get_optional_string(&args, "path").unwrap_or_else(|| ".".into());
         let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let sp = if Path::new(&search_path).is_absolute() { search_path.clone() }
-            else { format!("{}/{}", ws.trim_end_matches('/'), search_path) };
+        let sp = if Path::new(&search_path).is_absolute() {
+            search_path.clone()
+        } else {
+            format!("{}/{}", ws.trim_end_matches('/'), search_path)
+        };
         let n = sp.replace('\\', "/").to_lowercase();
         let wn = ws.to_lowercase();
         if !n.starts_with(&wn) {
-            return Err(ToolError::ExecutionFailed(format!("⛔ 搜索路径 '{search_path}' 超出工作目录 '{ws}'")));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 搜索路径 '{search_path}' 超出工作目录 '{ws}'"
+            )));
         }
         let glob_filter = get_optional_string(&args, "glob");
         // 预编译 glob 正则（避免遍历时每个文件重复编译）
@@ -652,9 +694,7 @@ impl Tool for SearchContent {
 
         // spawn_blocking：grep-searcher 是同步 API
         let result = tokio::task::spawn_blocking(move || {
-            let matcher = RegexMatcher::new(&pattern).map_err(|e| {
-                format!("正则无效: {e}")
-            })?;
+            let matcher = RegexMatcher::new(&pattern).map_err(|e| format!("正则无效: {e}"))?;
 
             let mut builder = SearcherBuilder::new();
             builder.line_number(true);
@@ -668,11 +708,19 @@ impl Tool for SearchContent {
             let path = std::path::Path::new(&search_path);
 
             if path.is_file() {
-                searcher.search_path(&matcher, path, UTF8(|lnum, line| {
-                    if results.len() >= max_results { return Ok(false); }
-                    results.push(format!("{}:{}:{}", path.display(), lnum, line));
-                    Ok(true)
-                })).map_err(|e| format!("搜索失败: {e}"))?;
+                searcher
+                    .search_path(
+                        &matcher,
+                        path,
+                        UTF8(|lnum, line| {
+                            if results.len() >= max_results {
+                                return Ok(false);
+                            }
+                            results.push(format!("{}:{}:{}", path.display(), lnum, line));
+                            Ok(true)
+                        }),
+                    )
+                    .map_err(|e| format!("搜索失败: {e}"))?;
             } else {
                 let walk = WalkBuilder::new(path)
                     .hidden(false)
@@ -680,26 +728,41 @@ impl Tool for SearchContent {
                     .build();
                 use ignore::DirEntry;
                 for entry in walk.filter_map(|e: Result<DirEntry, ignore::Error>| e.ok()) {
-                    if results.len() >= max_results { break; }
+                    if results.len() >= max_results {
+                        break;
+                    }
                     let file_path = entry.path().to_path_buf();
                     if let Some(ref gre) = glob_re {
                         let name = file_path.to_string_lossy();
-                        if !glob_matches(gre, &name) { continue; }
+                        if !glob_matches(gre, &name) {
+                            continue;
+                        }
                     }
-                    let _ = searcher.search_path(&matcher, &file_path, UTF8(|lnum, line| {
-                        if results.len() >= max_results { return Ok(false); }
-                        results.push(format!("{}:{}:{}", file_path.display(), lnum, line));
-                        Ok(true)
-                    }));
+                    let _ = searcher.search_path(
+                        &matcher,
+                        &file_path,
+                        UTF8(|lnum, line| {
+                            if results.len() >= max_results {
+                                return Ok(false);
+                            }
+                            results.push(format!("{}:{}:{}", file_path.display(), lnum, line));
+                            Ok(true)
+                        }),
+                    );
                 }
             }
 
             if results.is_empty() {
                 Ok(format!("未找到匹配 \"{pattern}\" 的内容"))
             } else {
-                Ok(format!("找到 {} 处匹配:\n{}", results.len(), results.join("\n")))
+                Ok(format!(
+                    "找到 {} 处匹配:\n{}",
+                    results.len(),
+                    results.join("\n")
+                ))
             }
-        }).await
+        })
+        .await
         .map_err(|e| ToolError::ExecutionFailed(format!("搜索线程崩溃: {e}")))?
         .map_err(|e| ToolError::ExecutionFailed(e))?;
 
@@ -729,24 +792,35 @@ pub struct ReadPdf;
 
 #[async_trait]
 impl Tool for ReadPdf {
-    fn name(&self) -> String { "read_pdf".into() }
-    fn description(&self) -> String { "读取 PDF 文件，返回纯文本内容".into() }
-    fn parallel_safe(&self) -> bool { true }
+    fn name(&self) -> String {
+        "read_pdf".into()
+    }
+    fn description(&self) -> String {
+        "读取 PDF 文件，返回纯文本内容".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
     fn parameters(&self) -> Vec<ParamDef> {
-        vec![ParamDef::required("path", ParamType::String, "PDF 文件路径")]
+        vec![ParamDef::required(
+            "path",
+            ParamType::String,
+            "PDF 文件路径",
+        )]
     }
 
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let path = get_string_arg(&args, "path")?;
         let start = std::time::Instant::now();
 
-        let max_chars = GLOBAL_DISPLAY_CONFIG.get()
-            .map(|c| c.read_pdf_max_chars).unwrap_or(30000);
+        let max_chars = GLOBAL_DISPLAY_CONFIG
+            .get()
+            .map(|c| c.read_pdf_max_chars)
+            .unwrap_or(30000);
 
         // spawn_blocking：pdf-extract 是同步 API
         let text = tokio::task::spawn_blocking(move || {
-            pdf_extract::extract_text(&path)
-                .map_err(|e| format!("读取 PDF 失败: {e}"))
+            pdf_extract::extract_text(&path).map_err(|e| format!("读取 PDF 失败: {e}"))
         })
         .await
         .map_err(|e| ToolError::ExecutionFailed(format!("PDF 线程崩溃: {e}")))?
@@ -756,8 +830,15 @@ impl Tool for ReadPdf {
         let total_chars = text.chars().count();
         let show_chars = total_chars.min(max_chars);
         let preview: String = text.chars().take(show_chars).collect();
-        let truncated = if total_chars > show_chars { format!("（截断，共 {total_chars} 字符）") } else { String::new() };
-        Ok(format!("📄 PDF (显示 {show_chars}/{total_chars} 字符，耗时 {:.1}s){truncated}:\n{preview}", elapsed.as_secs_f64()))
+        let truncated = if total_chars > show_chars {
+            format!("（截断，共 {total_chars} 字符）")
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "📄 PDF (显示 {show_chars}/{total_chars} 字符，耗时 {:.1}s){truncated}:\n{preview}",
+            elapsed.as_secs_f64()
+        ))
     }
 }
 
@@ -788,17 +869,21 @@ impl Tool for Glob {
         let pattern = get_string_arg(&args, "pattern")?;
         let root = get_optional_string(&args, "path").unwrap_or_else(|| ".".into());
         let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let ar = if Path::new(&root).is_absolute() { root.clone() }
-            else { format!("{}/{}", ws.trim_end_matches('/'), root) };
+        let ar = if Path::new(&root).is_absolute() {
+            root.clone()
+        } else {
+            format!("{}/{}", ws.trim_end_matches('/'), root)
+        };
         let n = ar.replace('\\', "/").to_lowercase();
         let wn = ws.to_lowercase();
         if !n.starts_with(&wn) {
-            return Err(ToolError::ExecutionFailed(format!("⛔ glob 路径 '{root}' 超出工作目录 '{ws}'")));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ glob 路径 '{root}' 超出工作目录 '{ws}'"
+            )));
         }
 
         // Convert glob pattern to regex
-        let re = glob_to_regex(&pattern)
-            .map_err(|e| ToolError::ExecutionFailed(e))?;
+        let re = glob_to_regex(&pattern).map_err(|e| ToolError::ExecutionFailed(e))?;
 
         const MAX_RESULTS: usize = 500;
 
@@ -835,7 +920,8 @@ impl Tool for Glob {
             } else {
                 format!("Found {} files:\n{}", files.len(), files.join("\n"))
             }
-        }).await
+        })
+        .await
         .map_err(|e| ToolError::ExecutionFailed(format!("glob thread crashed: {e}")))?;
 
         Ok(result)
@@ -871,9 +957,9 @@ impl Tool for WriteFile {
         // 安全检查: 配置文件保护
         if is_protected_path(&raw_path) {
             tracing::warn!("⛔ 写保护: 拒绝写入受保护文件 {raw_path}");
-            return Err(ToolError::ExecutionFailed(
-                format!("⛔ 安全策略: 路径 '{raw_path}' 是受保护文件（配置/密钥/系统文件），不可通过 Agent 修改。")
-            ));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 安全策略: 路径 '{raw_path}' 是受保护文件（配置/密钥/系统文件），不可通过 Agent 修改。"
+            )));
         }
 
         // 安全检查: 工作目录边界（lexical normalize + 祖先 canonicalize）
@@ -887,7 +973,9 @@ impl Tool for WriteFile {
 
         // 确保父目录存在
         if let Some(parent) = Path::new(&path).parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(ToolError::Io)?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(ToolError::Io)?;
         }
 
         // 原子写入：先写 tmp 文件再 rename，避免崩溃时产生损坏文件
@@ -895,13 +983,11 @@ impl Tool for WriteFile {
         tokio::fs::write(&tmp_path, &content)
             .await
             .map_err(ToolError::Io)?;
-        tokio::fs::rename(&tmp_path, &path)
-            .await
-            .map_err(|e| {
-                // rename 失败时尽力清理 tmp 文件
-                let _ = std::fs::remove_file(&tmp_path);
-                ToolError::Io(e)
-            })?;
+        tokio::fs::rename(&tmp_path, &path).await.map_err(|e| {
+            // rename 失败时尽力清理 tmp 文件
+            let _ = std::fs::remove_file(&tmp_path);
+            ToolError::Io(e)
+        })?;
 
         Ok(format!("已写入 {} ({} 字节)", path, content.len()))
     }
@@ -934,7 +1020,11 @@ impl Tool for RunCommand {
     }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
-            ParamDef::required("command", ParamType::String, "要执行的命令（Windows 用 cmd，其他用 sh）"),
+            ParamDef::required(
+                "command",
+                ParamType::String,
+                "要执行的命令（Windows 用 cmd，其他用 sh）",
+            ),
             ParamDef::optional("timeout", ParamType::Integer, "超时秒数（默认 60）"),
             ParamDef::optional("cwd", ParamType::String, "工作目录（默认当前目录）"),
         ]
@@ -945,16 +1035,17 @@ impl Tool for RunCommand {
         // 安全检查: 拦截危险命令
         if let Some(pattern) = is_dangerous_command(&command) {
             tracing::warn!("⛔ 拦截危险命令: 匹配 '{pattern}' → {command}");
-            return Err(ToolError::ExecutionFailed(
-                format!("⛔ 安全策略: 命令被拦截（匹配危险模式 '{pattern}'）。如确需执行请联系管理员。")
-            ));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 安全策略: 命令被拦截（匹配危险模式 '{pattern}'）。如确需执行请联系管理员。"
+            )));
         }
         // 安全检查: 拦截命令链 / Shell 元字符嵌套危险命令
         if let Some(pattern) = is_shell_meta_dangerous(&command) {
             tracing::warn!("⛔ 拦截命令链危险: 匹配 '{}': {command}", pattern);
-            return Err(ToolError::ExecutionFailed(
-                format!("⛔ 安全策略: 命令被拦截（检测到命令链/Shell元字符危险嵌套 '{}'）。如确需执行请联系管理员。", pattern)
-            ));
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 安全策略: 命令被拦截（检测到命令链/Shell元字符危险嵌套 '{}'）。如确需执行请联系管理员。",
+                pattern
+            )));
         }
 
         // 安全检查: 命令白名单
@@ -966,31 +1057,28 @@ impl Tool for RunCommand {
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or(first_word);
-                let allowed = cfg.agent.command_allowed_prefixes.iter()
-                    .any(|prefix| {
-                        first_word == prefix.as_str()
-                            || first_word.starts_with(prefix.as_str())
-                            || cmd_basename == prefix.as_str()
-                    });
+                let allowed = cfg.agent.command_allowed_prefixes.iter().any(|prefix| {
+                    first_word == prefix.as_str()
+                        || first_word.starts_with(prefix.as_str())
+                        || cmd_basename == prefix.as_str()
+                });
                 if !allowed {
                     tracing::warn!(
                         "⛔ 命令不在白名单中: {command} (允许: {:?})",
                         cfg.agent.command_allowed_prefixes
                     );
                     if cfg.agent.command_require_confirm {
-                        return Err(ToolError::ExecutionFailed(
-                            format!("⛔ 命令「{}」不在允许列表中，如需执行请联系管理员添加白名单", command)
-                        ));
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "⛔ 命令「{}」不在允许列表中，如需执行请联系管理员添加白名单",
+                            command
+                        )));
                     }
                     tracing::warn!("⚠ 命令不在白名单但已放行（command_require_confirm=false）");
                 }
             }
         }
 
-        let timeout = args
-            .get("timeout")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(60);
+        let timeout = args.get("timeout").and_then(|v| v.as_u64()).unwrap_or(60);
 
         // Windows 用 cmd /c，其他用 sh -c
         #[cfg(target_os = "windows")]
@@ -1042,7 +1130,10 @@ impl Tool for RunCommand {
             result.push_str(&format!("[stderr]\n{stderr}"));
         }
         if !output.status.success() {
-            result.push_str(&format!("\n[退出码: {}]", output.status.code().unwrap_or(-1)));
+            result.push_str(&format!(
+                "\n[退出码: {}]",
+                output.status.code().unwrap_or(-1)
+            ));
         }
 
         if result.is_empty() {
@@ -1098,26 +1189,33 @@ fn get_searcher() -> &'static MultiEngineSearcher {
     GLOBAL_SEARCHER.get_or_init(|| {
         let config = GLOBAL_CONFIG.get().map(|c| &c.search);
         let global_proxy = config.and_then(|s| s.proxy.as_deref());
-        let timeout = config.map(|s| std::time::Duration::from_secs(s.timeout_secs))
+        let timeout = config
+            .map(|s| std::time::Duration::from_secs(s.timeout_secs))
             .unwrap_or_else(|| std::time::Duration::from_secs(10));
         let cache_size = config.map(|s| s.cache_size).unwrap_or(100);
-        let cache_ttl = config.map(|s| std::time::Duration::from_secs(s.cache_ttl_secs))
+        let cache_ttl = config
+            .map(|s| std::time::Duration::from_secs(s.cache_ttl_secs))
             .unwrap_or_else(|| std::time::Duration::from_secs(600));
 
         // 引擎优先级列表（从配置读取，默认: serper, duckduckgo, bing, baidu）
-        let engine_order: Vec<String> = config
-            .map(|s| s.engines.clone())
-            .unwrap_or_else(|| {
-                vec!["serper".into(), "duckduckgo".into(), "bing".into(), "baidu".into()]
-            });
+        let engine_order: Vec<String> = config.map(|s| s.engines.clone()).unwrap_or_else(|| {
+            vec![
+                "serper".into(),
+                "duckduckgo".into(),
+                "bing".into(),
+                "baidu".into(),
+            ]
+        });
 
         // 需要走代理的引擎列表
-        let engine_proxy: Vec<String> = config
-            .map(|s| s.engine_proxy.clone())
-            .unwrap_or_default();
+        let engine_proxy: Vec<String> = config.map(|s| s.engine_proxy.clone()).unwrap_or_default();
 
         let serper_key = config.and_then(|s| {
-            if s.serper_api_key.is_empty() { None } else { Some(s.serper_api_key.clone()) }
+            if s.serper_api_key.is_empty() {
+                None
+            } else {
+                Some(s.serper_api_key.clone())
+            }
         });
         let searxng_url = config.and_then(|s| s.searxng_url.clone());
 
@@ -1129,8 +1227,7 @@ fn get_searcher() -> &'static MultiEngineSearcher {
             let proxy_url = if use_proxy {
                 global_proxy.or_else(|| {
                     // 如果引擎在 proxy 列表中但没有全局 proxy，尝试从全局 config.proxy 读
-                    GLOBAL_CONFIG.get()
-                        .and_then(|c| c.proxy.url.as_deref())
+                    GLOBAL_CONFIG.get().and_then(|c| c.proxy.url.as_deref())
                 })
             } else {
                 None
@@ -1139,11 +1236,10 @@ fn get_searcher() -> &'static MultiEngineSearcher {
             match name.as_str() {
                 "serper" => {
                     if let Some(ref key) = serper_key {
-                        engines.push(Box::new(
-                            crate::tools::search::serper::SerperEngine::new(
-                                key.clone(), proxy_url,
-                            )
-                        ));
+                        engines.push(Box::new(crate::tools::search::serper::SerperEngine::new(
+                            key.clone(),
+                            proxy_url,
+                        )));
                     }
                 }
                 "duckduckgo" | "ddg" => {
@@ -1153,17 +1249,15 @@ fn get_searcher() -> &'static MultiEngineSearcher {
                     engines.push(Box::new(BingEngine::new(proxy_url)));
                 }
                 "baidu" => {
-                    engines.push(Box::new(
-                        crate::tools::search::baidu::BaiduEngine::new(proxy_url)
-                    ));
+                    engines.push(Box::new(crate::tools::search::baidu::BaiduEngine::new(
+                        proxy_url,
+                    )));
                 }
                 "searxng" => {
                     if let Some(ref url) = searxng_url {
-                        engines.push(Box::new(
-                            crate::tools::search::searxng::SearXngEngine::new(
-                                url, proxy_url,
-                            )
-                        ));
+                        engines.push(Box::new(crate::tools::search::searxng::SearXngEngine::new(
+                            url, proxy_url,
+                        )));
                     }
                 }
                 other => {
@@ -1204,7 +1298,11 @@ impl Tool for WebSearch {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("query", ParamType::String, "搜索关键词"),
-            ParamDef::optional("max_results", ParamType::Integer, "最大结果数（默认 5，最大 10）"),
+            ParamDef::optional(
+                "max_results",
+                ParamType::Integer,
+                "最大结果数（默认 5，最大 10）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -1266,22 +1364,46 @@ impl Tool for WebFetch {
 
         // 1.5 SSRF 防护：检查目标主机是否为内网/元数据地址
         {
-            let host = url.split("://").nth(1).unwrap_or("")
-                .split('/').next().unwrap_or("")
-                .split(':').next().unwrap_or("").to_lowercase();
-            let blocked = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]",
-                "169.254.169.254", "metadata.google.internal", "metadata.azure.com"];
+            let host = url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            let blocked = [
+                "localhost",
+                "127.0.0.1",
+                "0.0.0.0",
+                "[::1]",
+                "169.254.169.254",
+                "metadata.google.internal",
+                "metadata.azure.com",
+            ];
             for b in &blocked {
-                if host == *b { return Err(ToolError::ExecutionFailed(
-                    format!("⛔ SSRF: 不允许访问内网地址 '{host}'"))); }
+                if host == *b {
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "⛔ SSRF: 不允许访问内网地址 '{host}'"
+                    )));
+                }
             }
             let parts: Vec<&str> = host.split('.').collect();
             if parts.len() == 4 {
                 if let (Ok(a), Ok(b)) = (parts[0].parse::<u8>(), parts[1].parse::<u8>()) {
-                    let priv_ip = a == 10 || (a == 172 && b >= 16 && b <= 31)
-                        || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) || a == 0;
-                    if priv_ip { return Err(ToolError::ExecutionFailed(
-                        format!("⛔ SSRF: 不允许访问私有 IP '{host}'"))); }
+                    let priv_ip = a == 10
+                        || (a == 172 && b >= 16 && b <= 31)
+                        || (a == 192 && b == 168)
+                        || (a == 100 && b >= 64 && b <= 127)
+                        || a == 0;
+                    if priv_ip {
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "⛔ SSRF: 不允许访问私有 IP '{host}'"
+                        )));
+                    }
                 }
             }
         }
@@ -1297,13 +1419,46 @@ impl Tool for WebFetch {
             .filter(|e| {
                 matches!(
                     e.as_str(),
-                    "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx"
-                        | "zip" | "tar" | "gz" | "rar" | "7z" | "bz2"
-                        | "exe" | "msi" | "dmg" | "iso"
-                        | "mp3" | "mp4" | "avi" | "mkv" | "mov" | "wmv" | "flv"
-                        | "ogg" | "wav" | "flac" | "ape"
-                        | "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "ico" | "svg"
-                        | "ttf" | "woff" | "woff2" | "eot"
+                    "pdf"
+                        | "doc"
+                        | "docx"
+                        | "xls"
+                        | "xlsx"
+                        | "ppt"
+                        | "pptx"
+                        | "zip"
+                        | "tar"
+                        | "gz"
+                        | "rar"
+                        | "7z"
+                        | "bz2"
+                        | "exe"
+                        | "msi"
+                        | "dmg"
+                        | "iso"
+                        | "mp3"
+                        | "mp4"
+                        | "avi"
+                        | "mkv"
+                        | "mov"
+                        | "wmv"
+                        | "flv"
+                        | "ogg"
+                        | "wav"
+                        | "flac"
+                        | "ape"
+                        | "jpg"
+                        | "jpeg"
+                        | "png"
+                        | "gif"
+                        | "bmp"
+                        | "webp"
+                        | "ico"
+                        | "svg"
+                        | "ttf"
+                        | "woff"
+                        | "woff2"
+                        | "eot"
                 )
             });
         if let Some(ext) = ext {
@@ -1318,7 +1473,8 @@ impl Tool for WebFetch {
             .and_then(|v| v.as_u64())
             .unwrap_or(5000) as usize;
 
-        let resp = self.http
+        let resp = self
+            .http
             .get(&url)
             .send()
             .await
@@ -1333,7 +1489,12 @@ impl Tool for WebFetch {
             .to_string();
 
         // 3. Content-Type 检查
-        let ct_check = content_type.split(';').next().unwrap_or(&content_type).trim().to_lowercase();
+        let ct_check = content_type
+            .split(';')
+            .next()
+            .unwrap_or(&content_type)
+            .trim()
+            .to_lowercase();
         if !ct_check.is_empty()
             && !ct_check.starts_with("text/")
             && ct_check != "application/json"
@@ -1355,7 +1516,7 @@ impl Tool for WebFetch {
         // 4. Content-Length 检查（>5MB 拒绝）
         const MAX_SIZE: u64 = 5 * 1024 * 1024;
         if let Some(cl) = resp.headers().get("content-length") {
-        if let Some(size) = cl.to_str().ok().and_then(|s| s.parse::<u64>().ok()) {
+            if let Some(size) = cl.to_str().ok().and_then(|s| s.parse::<u64>().ok()) {
                 if size > MAX_SIZE {
                     return Err(ToolError::ExecutionFailed(format!(
                         "目标文件过大（{} 字节），web_fetch 限制 5MB",
@@ -1419,8 +1580,14 @@ fn strip_html_tags(html: &str) -> String {
         }
         if in_tag && bytes[i] == b'>' {
             // 检测 </script> 和 </style>
-            if (in_script && lower_bytes[i.saturating_sub(8)..=i].windows(9).any(|w| w == b"</script>"))
-                || (in_style && lower_bytes[i.saturating_sub(6)..=i].windows(7).any(|w| w == b"</style>"))
+            if (in_script
+                && lower_bytes[i.saturating_sub(8)..=i]
+                    .windows(9)
+                    .any(|w| w == b"</script>"))
+                || (in_style
+                    && lower_bytes[i.saturating_sub(6)..=i]
+                        .windows(7)
+                        .any(|w| w == b"</style>"))
             {
                 in_script = false;
                 in_style = false;
@@ -1493,9 +1660,19 @@ fn collect_text(
     for child in node.children() {
         if let Some(child_ref) = ElementRef::wrap(child) {
             let tag = child_ref.value().name();
-            if matches!(tag, "script" | "style" | "nav" | "header" | "footer"
-                | "aside" | "noscript" | "iframe" | "form" | "button")
-            {
+            if matches!(
+                tag,
+                "script"
+                    | "style"
+                    | "nav"
+                    | "header"
+                    | "footer"
+                    | "aside"
+                    | "noscript"
+                    | "iframe"
+                    | "form"
+                    | "button"
+            ) {
                 continue;
             }
             collect_text(&child_ref, remove_sel, parts);
@@ -1539,12 +1716,12 @@ impl Tool for DelegateTask {
         let task = get_string_arg(&args, "task")?;
         let context = get_optional_string(&args, "context").unwrap_or_default();
 
-        let config = GLOBAL_CONFIG.get().ok_or_else(|| {
-            ToolError::ExecutionFailed("子 Agent 配置未初始化".into())
-        })?;
-        let transport = GLOBAL_TRANSPORT.get().ok_or_else(|| {
-            ToolError::ExecutionFailed("子 Agent Transport 未初始化".into())
-        })?;
+        let config = GLOBAL_CONFIG
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("子 Agent 配置未初始化".into()))?;
+        let transport = GLOBAL_TRANSPORT
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("子 Agent Transport 未初始化".into()))?;
 
         let result = crate::agent::run_sub_agent(&task, &context, config, transport.clone()).await;
 
@@ -1587,18 +1764,19 @@ impl Tool for RunSkill {
         let name = get_string_arg(&args, "name")?;
         let arguments = get_string_arg(&args, "arguments")?;
 
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| {
-            ToolError::ExecutionFailed("技能引擎未初始化".into())
-        })?;
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
 
         // 查找技能（锁作用域，在 await 前释放）
         let skill = {
-            let engine = engine_arc.lock().map_err(|e| {
-                ToolError::ExecutionFailed(format!("技能引擎锁定失败: {e}"))
-            })?;
-            engine.get(&name).cloned().ok_or_else(|| {
-                ToolError::ExecutionFailed(format!("技能「{name}」不存在"))
-            })?
+            let engine = engine_arc
+                .lock()
+                .map_err(|e| ToolError::ExecutionFailed(format!("技能引擎锁定失败: {e}")))?;
+            engine
+                .get(&name)
+                .cloned()
+                .ok_or_else(|| ToolError::ExecutionFailed(format!("技能「{name}」不存在")))?
         };
 
         let result = skill.run(&arguments).await;
@@ -1609,7 +1787,10 @@ impl Tool for RunSkill {
         }
 
         if result.success {
-            Ok(format!("【技能「{name}」结果】\n{}\n【耗时: {}ms】", result.output, result.duration_ms))
+            Ok(format!(
+                "【技能「{name}」结果】\n{}\n【耗时: {}ms】",
+                result.output, result.duration_ms
+            ))
         } else {
             Ok(format!("【技能「{name}」执行失败】\n{}", result.output))
         }
@@ -1623,20 +1804,38 @@ pub struct SkillList;
 
 #[async_trait]
 impl Tool for SkillList {
-    fn name(&self) -> String { "skill_list".into() }
-    fn description(&self) -> String { "列出所有已安装的技能名称和描述".into() }
-    fn parallel_safe(&self) -> bool { true }
-    fn parameters(&self) -> Vec<ParamDef> { vec![] }
+    fn name(&self) -> String {
+        "skill_list".into()
+    }
+    fn description(&self) -> String {
+        "列出所有已安装的技能名称和描述".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> Vec<ParamDef> {
+        vec![]
+    }
     async fn execute(&self, _args: Value) -> Result<String, ToolError> {
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
-        let engine = engine_arc.lock().map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
+        let engine = engine_arc
+            .lock()
+            .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
         let skills = engine.list();
         if skills.is_empty() {
             Ok("暂无已安装的技能。可以通过 skill_create 创建新技能。".into())
         } else {
             let mut out = format!("可用技能 ({}):", skills.len());
             for s in &skills {
-                out.push_str(&format!("\n- {}: {} (使用 {} 次, 成功率 {:.0}%)", s.name, s.description, s.use_count, s.success_rate() * 100.0));
+                out.push_str(&format!(
+                    "\n- {}: {} (使用 {} 次, 成功率 {:.0}%)",
+                    s.name,
+                    s.description,
+                    s.use_count,
+                    s.success_rate() * 100.0
+                ));
             }
             Ok(out)
         }
@@ -1650,22 +1849,39 @@ pub struct SkillSearch;
 
 #[async_trait]
 impl Tool for SkillSearch {
-    fn name(&self) -> String { "skill_search".into() }
-    fn description(&self) -> String { "按关键词搜索已安装的技能".into() }
-    fn parallel_safe(&self) -> bool { true }
+    fn name(&self) -> String {
+        "skill_search".into()
+    }
+    fn description(&self) -> String {
+        "按关键词搜索已安装的技能".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![ParamDef::required("query", ParamType::String, "搜索关键词")]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let query = get_string_arg(&args, "query")?;
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
-        let engine = engine_arc.lock().map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
+        let engine = engine_arc
+            .lock()
+            .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
         let results = engine.search(&query);
         if results.is_empty() {
             Ok(format!("未找到与「{query}」相关的技能"))
         } else {
             let mut out = format!("找到 {} 个相关技能:", results.len());
-            for s in &results { out.push_str(&format!("\n- {}: {} ({:.0}%)", s.name, s.description, s.success_rate() * 100.0)); }
+            for s in &results {
+                out.push_str(&format!(
+                    "\n- {}: {} ({:.0}%)",
+                    s.name,
+                    s.description,
+                    s.success_rate() * 100.0
+                ));
+            }
             Ok(out)
         }
     }
@@ -1678,16 +1894,34 @@ pub struct SkillCreate;
 
 #[async_trait]
 impl Tool for SkillCreate {
-    fn name(&self) -> String { "skill_create".into() }
-    fn description(&self) -> String { "创建新的可复用技能，让 AI 不断积累最佳实践".into() }
-    fn parallel_safe(&self) -> bool { false }
+    fn name(&self) -> String {
+        "skill_create".into()
+    }
+    fn description(&self) -> String {
+        "创建新的可复用技能，让 AI 不断积累最佳实践".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("name", ParamType::String, "技能名称（小写英文+短横线）"),
             ParamDef::required("description", ParamType::String, "一句话描述该技能的用途"),
-            ParamDef::required("body", ParamType::String, "技能正文 Markdown，描述执行步骤和注意事项"),
-            ParamDef::optional("category", ParamType::String, "技能分类目录（如 analysis/utils/debug），不填则放根目录"),
-            ParamDef::optional("allowed_tools", ParamType::String, "允许的工具列表，逗号分隔"),
+            ParamDef::required(
+                "body",
+                ParamType::String,
+                "技能正文 Markdown，描述执行步骤和注意事项",
+            ),
+            ParamDef::optional(
+                "category",
+                ParamType::String,
+                "技能分类目录（如 analysis/utils/debug），不填则放根目录",
+            ),
+            ParamDef::optional(
+                "allowed_tools",
+                ParamType::String,
+                "允许的工具列表，逗号分隔",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -1697,14 +1931,41 @@ impl Tool for SkillCreate {
         let category = get_optional_string(&args, "category");
         let category_str = category.as_deref();
         let allowed_tools = get_optional_string(&args, "allowed_tools").unwrap_or_default();
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
-        let tools_str = if allowed_tools.is_empty() { String::new() } else {
-            format!("\nallowed_tools:\n  - {}", allowed_tools.split(',').map(|s| s.trim().to_string()).collect::<Vec<_>>().join("\n  - "))
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
+        let tools_str = if allowed_tools.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nallowed_tools:\n  - {}",
+                allowed_tools
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n  - ")
+            )
         };
-        let skill_body = format!("---\nname: {name}\ndescription: {description}\nrun_as: subagent{tools_str}\n---\n\n# {name}\n\n{body}");
-        { let mut engine = engine_arc.lock().map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
-          engine.create_with_category(&name, category_str, &description, &skill_body, crate::agent::RunAs::Subagent).map_err(|e| ToolError::ExecutionFailed(format!("创建失败: {e}")))?; }
-        Ok(format!("✅ 技能「{name}」已创建！\n描述: {description}\n\n现在可以使用 run_skill(name=\"{name}\") 来调用此技能。"))
+        let skill_body = format!(
+            "---\nname: {name}\ndescription: {description}\nrun_as: subagent{tools_str}\n---\n\n# {name}\n\n{body}"
+        );
+        {
+            let mut engine = engine_arc
+                .lock()
+                .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
+            engine
+                .create_with_category(
+                    &name,
+                    category_str,
+                    &description,
+                    &skill_body,
+                    crate::agent::RunAs::Subagent,
+                )
+                .map_err(|e| ToolError::ExecutionFailed(format!("创建失败: {e}")))?;
+        }
+        Ok(format!(
+            "✅ 技能「{name}」已创建！\n描述: {description}\n\n现在可以使用 run_skill(name=\"{name}\") 来调用此技能。"
+        ))
     }
 }
 
@@ -1717,15 +1978,29 @@ pub struct SkillPatch;
 
 #[async_trait]
 impl Tool for SkillPatch {
-    fn name(&self) -> String { "skill_patch".into() }
-    fn description(&self) -> String { "更新已有技能的内容（打补丁进化），保留使用统计".into() }
-    fn parallel_safe(&self) -> bool { false }
+    fn name(&self) -> String {
+        "skill_patch".into()
+    }
+    fn description(&self) -> String {
+        "更新已有技能的内容（打补丁进化），保留使用统计".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("name", ParamType::String, "要更新的技能名称"),
             ParamDef::optional("description", ParamType::String, "新的描述，留空不覆盖"),
-            ParamDef::optional("body", ParamType::String, "新的技能正文 Markdown，留空不覆盖"),
-            ParamDef::optional("allowed_tools", ParamType::String, "新的工具列表，逗号分隔，留空不覆盖"),
+            ParamDef::optional(
+                "body",
+                ParamType::String,
+                "新的技能正文 Markdown，留空不覆盖",
+            ),
+            ParamDef::optional(
+                "allowed_tools",
+                ParamType::String,
+                "新的工具列表，逗号分隔，留空不覆盖",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -1735,28 +2010,35 @@ impl Tool for SkillPatch {
         let allowed_tools_str = get_optional_string(&args, "allowed_tools");
 
         let new_allowed_tools: Option<Vec<String>> = allowed_tools_str.map(|s| {
-            s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+            s.split(',')
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
         });
 
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| {
-            ToolError::ExecutionFailed("技能引擎未初始化".into())
-        })?;
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
 
         {
-            let mut engine = engine_arc.lock().map_err(|e| {
-                ToolError::ExecutionFailed(format!("锁定失败: {e}"))
-            })?;
+            let mut engine = engine_arc
+                .lock()
+                .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
 
-            engine.update_skill(
-                &name,
-                new_description.as_deref(),
-                new_body.as_deref(),
-                new_allowed_tools.as_deref(),
-                None,
-            ).map_err(|e| ToolError::ExecutionFailed(format!("更新技能失败: {e}")))?;
+            engine
+                .update_skill(
+                    &name,
+                    new_description.as_deref(),
+                    new_body.as_deref(),
+                    new_allowed_tools.as_deref(),
+                    None,
+                )
+                .map_err(|e| ToolError::ExecutionFailed(format!("更新技能失败: {e}")))?;
         }
 
-        Ok(format!("✅ 技能「{name}」已更新！使用记录（次数/成功率）已保留。"))
+        Ok(format!(
+            "✅ 技能「{name}」已更新！使用记录（次数/成功率）已保留。"
+        ))
     }
 }
 
@@ -1789,7 +2071,11 @@ pub fn memory_truncate_by_section(content: &str, max_chars: usize) -> String {
     let parts: Vec<&str> = content.split('§').collect();
     let mut kept = String::new();
     for part in parts {
-        let test = if kept.is_empty() { part.to_string() } else { format!("§{}", part) };
+        let test = if kept.is_empty() {
+            part.to_string()
+        } else {
+            format!("§{}", part)
+        };
         if kept.len() + test.len() <= max_chars {
             kept.push_str(&test);
         }
@@ -1830,21 +2116,37 @@ impl Memory {
 
 #[async_trait]
 impl Tool for Memory {
-    fn name(&self) -> String { "memory".into() }
+    fn name(&self) -> String {
+        "memory".into()
+    }
     fn description(&self) -> String {
         "读写管理记忆文件 MEMORY.md 和 USER.md。action: add(添加)/replace(替换)/remove(删除)/read(读取)。target: user(USER.md) 或 memory(MEMORY.md)。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
-            ParamDef::required("action", ParamType::String,
-                "操作类型: add(添加)/replace(替换)/remove(删除)/read(读取)"),
-            ParamDef::required("target", ParamType::String,
-                "目标文件: user(USER.md 用户信息)/memory(MEMORY.md 笔记)"),
-            ParamDef::optional("content", ParamType::String,
-                "要添加或替换的内容（add/replace 时必填）"),
-            ParamDef::optional("old_text", ParamType::String,
-                "要匹配的旧文本子串（replace/remove 时必填）"),
+            ParamDef::required(
+                "action",
+                ParamType::String,
+                "操作类型: add(添加)/replace(替换)/remove(删除)/read(读取)",
+            ),
+            ParamDef::required(
+                "target",
+                ParamType::String,
+                "目标文件: user(USER.md 用户信息)/memory(MEMORY.md 笔记)",
+            ),
+            ParamDef::optional(
+                "content",
+                ParamType::String,
+                "要添加或替换的内容（add/replace 时必填）",
+            ),
+            ParamDef::optional(
+                "old_text",
+                ParamType::String,
+                "要匹配的旧文本子串（replace/remove 时必填）",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -1863,7 +2165,10 @@ impl Tool for Memory {
             "user" => {
                 // USER.md 需要配置显式启用
                 let cfg = crate::tools::get_global_config();
-                let enabled = cfg.as_ref().map(|c| c.memory.user_profile_enabled).unwrap_or(false);
+                let enabled = cfg
+                    .as_ref()
+                    .map(|c| c.memory.user_profile_enabled)
+                    .unwrap_or(false);
                 if !enabled {
                     return Err(ToolError::ExecutionFailed(
                         "用户画像记忆(USER.md)未启用。请在 config.toml 中设置 [memory] user_profile_enabled = true 后重试。".into()));
@@ -1871,8 +2176,11 @@ impl Tool for Memory {
                 ("USER.md", 1375)
             }
             "memory" => ("MEMORY.md", 2200),
-            _ => return Err(ToolError::ExecutionFailed(
-                format!("不支持的 target: {target}，仅支持 user 和 memory"))),
+            _ => {
+                return Err(ToolError::ExecutionFailed(format!(
+                    "不支持的 target: {target}，仅支持 user 和 memory"
+                )));
+            }
         };
         let file_path = memories_dir.join(file_name);
         // 延迟创建：文件不存在时自动创建（首次调用时）
@@ -1887,8 +2195,7 @@ impl Tool for Memory {
                     return Err(ToolError::ExecutionFailed("content 不能为空".into()));
                 }
                 let entry = format!("§ {}", content);
-                Self::safety_check(&entry)
-                    .map_err(|e| ToolError::ExecutionFailed(e))?;
+                Self::safety_check(&entry).map_err(|e| ToolError::ExecutionFailed(e))?;
 
                 // D18 P1: 判断层过滤临时信息（Noul 0.7 门限）
                 // 失败/模糊 → 照常落库（fail-open，宁多存不丢）
@@ -1921,15 +2228,22 @@ impl Tool for Memory {
 
             "replace" => {
                 if old_text.is_empty() {
-                    return Err(ToolError::ExecutionFailed("replace 操作需要 old_text 参数".into()));
+                    return Err(ToolError::ExecutionFailed(
+                        "replace 操作需要 old_text 参数".into(),
+                    ));
                 }
                 if content.is_empty() {
-                    return Err(ToolError::ExecutionFailed("replace 操作需要 content 参数".into()));
+                    return Err(ToolError::ExecutionFailed(
+                        "replace 操作需要 content 参数".into(),
+                    ));
                 }
 
                 let current = Self::read_all(&file_path);
                 if !current.contains(&old_text) {
-                    return Ok(format!("❌ 未找到包含「{old_text}」的条目，当前条目数: {}", current.matches('§').count()));
+                    return Ok(format!(
+                        "❌ 未找到包含「{old_text}」的条目，当前条目数: {}",
+                        current.matches('§').count()
+                    ));
                 }
 
                 let new_content = current.replace(&old_text, &content);
@@ -1941,7 +2255,9 @@ impl Tool for Memory {
 
             "remove" => {
                 if old_text.is_empty() {
-                    return Err(ToolError::ExecutionFailed("remove 操作需要 old_text 参数".into()));
+                    return Err(ToolError::ExecutionFailed(
+                        "remove 操作需要 old_text 参数".into(),
+                    ));
                 }
 
                 let current = Self::read_all(&file_path);
@@ -1952,18 +2268,26 @@ impl Tool for Memory {
                 let before_count = current.matches('§').count();
                 let new_content = current.replace(&old_text, "");
                 // 清理多余的 § 分隔符
-                let cleaned: String = new_content.split('§')
+                let cleaned: String = new_content
+                    .split('§')
                     .filter(|s| !s.trim().is_empty())
                     .map(|s| {
                         let trimmed = s.trim();
-                        if trimmed.starts_with(' ') { format!("§{}", trimmed) } else { format!("§ {}", trimmed) }
+                        if trimmed.starts_with(' ') {
+                            format!("§{}", trimmed)
+                        } else {
+                            format!("§ {}", trimmed)
+                        }
                     })
                     .collect();
                 let after_count = cleaned.matches('§').count();
 
                 Self::atomic_write(&file_path, &cleaned)
                     .map_err(|e| ToolError::ExecutionFailed(e))?;
-                tracing::info!("记忆已删除: {old_text} (移除 {})", before_count - after_count);
+                tracing::info!(
+                    "记忆已删除: {old_text} (移除 {})",
+                    before_count - after_count
+                );
                 Ok(format!("✅ 已删除包含「{old_text}」的条目"))
             }
 
@@ -1973,13 +2297,20 @@ impl Tool for Memory {
                 if current.trim().is_empty() {
                     Ok(format!("📄 {} 为空（{}/{} 字符）", file_name, 0, max_chars))
                 } else {
-                    Ok(format!("📄 {} 共 {} 条记录（{}/{} 字符）\n{}",
-                        file_name, entry_count, current.len(), max_chars, current.trim()))
+                    Ok(format!(
+                        "📄 {} 共 {} 条记录（{}/{} 字符）\n{}",
+                        file_name,
+                        entry_count,
+                        current.len(),
+                        max_chars,
+                        current.trim()
+                    ))
                 }
             }
 
-            _ => Err(ToolError::ExecutionFailed(
-                format!("不支持的 action: {action}，仅支持 add/replace/remove/read"))),
+            _ => Err(ToolError::ExecutionFailed(format!(
+                "不支持的 action: {action}，仅支持 add/replace/remove/read"
+            ))),
         }
     }
 }
@@ -1993,9 +2324,15 @@ pub struct SkillManage;
 
 #[async_trait]
 impl Tool for SkillManage {
-    fn name(&self) -> String { "skill_manage".into() }
-    fn description(&self) -> String { "创建或更新技能，名称存在则 patch，不存在则 create".into() }
-    fn parallel_safe(&self) -> bool { false }
+    fn name(&self) -> String {
+        "skill_manage".into()
+    }
+    fn description(&self) -> String {
+        "创建或更新技能，名称存在则 patch，不存在则 create".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("name", ParamType::String, "技能名称（小写英文+短横线）"),
@@ -2009,21 +2346,35 @@ impl Tool for SkillManage {
         let description = get_string_arg(&args, "description")?;
         let body = get_string_arg(&args, "body")?;
         let category = get_optional_string(&args, "category");
-        let engine_arc = GLOBAL_SKILL_ENGINE.get().ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
+        let engine_arc = GLOBAL_SKILL_ENGINE
+            .get()
+            .ok_or_else(|| ToolError::ExecutionFailed("技能引擎未初始化".into()))?;
 
-        let mut engine = engine_arc.lock().map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
+        let mut engine = engine_arc
+            .lock()
+            .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?;
 
         // 检查技能是否存在
         if engine.get(&name).is_some() {
             // 存在 → patch
-            engine.update_skill(&name, Some(&description), Some(&body), None, None)
+            engine
+                .update_skill(&name, Some(&description), Some(&body), None, None)
                 .map_err(|e| ToolError::ExecutionFailed(format!("更新技能失败: {e}")))?;
             Ok(format!("✅ 技能「{name}」已更新（自动提炼）"))
         } else {
             // 不存在 → create
             let category_str = category.as_deref();
-            let skill_body = format!("---\nname: {name}\ndescription: {description}\nrun_as: subagent\n---\n\n# {name}\n\n{body}");
-            engine.create_with_category(&name, category_str, &description, &skill_body, crate::agent::RunAs::Subagent)
+            let skill_body = format!(
+                "---\nname: {name}\ndescription: {description}\nrun_as: subagent\n---\n\n# {name}\n\n{body}"
+            );
+            engine
+                .create_with_category(
+                    &name,
+                    category_str,
+                    &description,
+                    &skill_body,
+                    crate::agent::RunAs::Subagent,
+                )
                 .map_err(|e| ToolError::ExecutionFailed(format!("创建技能失败: {e}")))?;
             Ok(format!("✅ 技能「{name}」已创建（自动提炼）"))
         }
@@ -2031,7 +2382,8 @@ impl Tool for SkillManage {
 }
 
 /// 全局技能引擎（供所有 skill_* 工具使用）
-static GLOBAL_SKILL_ENGINE: OnceLock<Arc<std::sync::Mutex<crate::agent::SkillEngine>>> = OnceLock::new();
+static GLOBAL_SKILL_ENGINE: OnceLock<Arc<std::sync::Mutex<crate::agent::SkillEngine>>> =
+    OnceLock::new();
 
 /// 设置全局技能引擎
 pub fn set_global_skill_engine(engine: Arc<std::sync::Mutex<crate::agent::SkillEngine>>) -> bool {
@@ -2073,13 +2425,15 @@ pub fn get_global_transport() -> Option<Arc<dyn crate::provider::Transport>> {
     GLOBAL_TRANSPORT.get().cloned()
 }
 
-use crate::tools::ToolRegistry;
 use crate::api::ToolDef;
+use crate::tools::ToolRegistry;
 
 /// 创建包含所有内置工具的注册表
 pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
     let fetch_client = crate::core::http_client::create_proxied_client(
-        &config.proxy, "web_fetch", std::time::Duration::from_secs(30),
+        &config.proxy,
+        "web_fetch",
+        std::time::Duration::from_secs(30),
     );
     let command_proxy = if config.proxy.need_proxy("command") {
         config.proxy.url.clone()
@@ -2118,7 +2472,9 @@ pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
         .register(crate::tools::KbGraph::new(config.knowledge.review_floor))
         .register(crate::tools::KbLearn::new(config.knowledge.review_floor))
         .register(crate::tools::KbQuiz)
-        .register(crate::tools::KbStatsTool::new(config.knowledge.review_floor))
+        .register(crate::tools::KbStatsTool::new(
+            config.knowledge.review_floor,
+        ))
         .register(crate::tools::KbList)
         .register(crate::tools::KbReset)
 }
@@ -2131,7 +2487,6 @@ pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
 /// 在 full_registry() 完成后初始化，供 all_tool_defs() 使用
 static GLOBAL_REGISTRY: OnceLock<ToolRegistry> = OnceLock::new();
 
-
 // ---------------------------------------------------------------------------
 // 知识库学习工具组（kb_*）— 见 src/knowledge/
 // ---------------------------------------------------------------------------
@@ -2141,24 +2496,37 @@ pub struct KbCreate;
 
 #[async_trait::async_trait]
 impl Tool for KbCreate {
-    fn name(&self) -> String { "kb_create".into() }
+    fn name(&self) -> String {
+        "kb_create".into()
+    }
     fn description(&self) -> String {
         "创建知识库。参数: topic(库名), nodes(JSON数组[{name,summary}]), edges(JSON数组[{from,to,relation}]), source(topic|file:路径)。topic 必须使用用户提供的原名（中文名直接支持，无需转英文或下划线）。节点规模由内容决定，关系类型: 依赖/包含/相关。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("topic", ParamType::String, "知识库名称", true),
             ParamDef::new("nodes", ParamType::String, "节点JSON数组", true),
             ParamDef::new("edges", ParamType::String, "边JSON数组", false),
-            ParamDef::new("source", ParamType::String, "来源: topic 或 file:路径", false),
+            ParamDef::new(
+                "source",
+                ParamType::String,
+                "来源: topic 或 file:路径",
+                false,
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         use crate::knowledge as kb;
         let topic = str_arg(&args, "topic")?;
         let nodes_json = str_arg(&args, "nodes")?;
-        let source = args.get("source").and_then(|v| v.as_str()).unwrap_or("topic").to_string();
+        let source = args
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("topic")
+            .to_string();
 
         let nodes: Vec<kb::store::NodeIn> = serde_json::from_str(&nodes_json)
             .map_err(|e| ToolError::InvalidParam(format!("nodes JSON 解析失败: {e}")))?;
@@ -2171,7 +2539,8 @@ impl Tool for KbCreate {
             None => Vec::new(),
         };
 
-        let conn = kb::open_db().map_err(|e| ToolError::ExecutionFailed(format!("打开知识库失败: {e}")))?;
+        let conn = kb::open_db()
+            .map_err(|e| ToolError::ExecutionFailed(format!("打开知识库失败: {e}")))?;
         let tid = kb::store::create_topic(&conn, &topic, &source)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         let n = kb::store::add_nodes(&conn, tid, &nodes)
@@ -2195,11 +2564,15 @@ pub struct KbAppend;
 
 #[async_trait::async_trait]
 impl Tool for KbAppend {
-    fn name(&self) -> String { "kb_append".into() }
+    fn name(&self) -> String {
+        "kb_append".into()
+    }
     fn description(&self) -> String {
         "向已有知识库追加知识点（分段建库）。参数: topic(库名，须已存在), nodes(JSON数组[{name,summary}]), edges(JSON数组[{from,to,relation}])。重复节点自动跳过。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("topic", ParamType::String, "知识库名称（须已存在）", true),
@@ -2223,11 +2596,13 @@ impl Tool for KbAppend {
             None => Vec::new(),
         };
 
-        let conn = kb::open_db().map_err(|e| ToolError::ExecutionFailed(format!("打开知识库失败: {e}")))?;
+        let conn = kb::open_db()
+            .map_err(|e| ToolError::ExecutionFailed(format!("打开知识库失败: {e}")))?;
         let tid = kb::store::topic_id(&conn, &topic)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-            .ok_or_else(|| ToolError::InvalidParam(format!("知识库 '{topic}' 不存在，请先用 kb_create 创建")))?
-        ;
+            .ok_or_else(|| {
+                ToolError::InvalidParam(format!("知识库 '{topic}' 不存在，请先用 kb_create 创建"))
+            })?;
         let n = kb::store::add_nodes(&conn, tid, &nodes)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         let (e_ok, e_skip) = kb::store::add_edges(&conn, tid, &edges)
@@ -2247,18 +2622,29 @@ pub struct KbGraph {
 }
 
 impl KbGraph {
-    pub fn new(review_floor: i64) -> Self { Self { review_floor } }
+    pub fn new(review_floor: i64) -> Self {
+        Self { review_floor }
+    }
 }
 
 #[async_trait::async_trait]
 impl Tool for KbGraph {
-    fn name(&self) -> String { "kb_graph".into() }
+    fn name(&self) -> String {
+        "kb_graph".into()
+    }
     fn description(&self) -> String {
         "生成知识图谱（SVG HTML，浏览器查看）。参数: topic。返回文件路径+进度概览。节点颜色按当前有效掌握度（遗忘后自动降档变浅）：灰=未学习/黄=初识/浅绿=掌握中/亮绿=精通。".into()
     }
-    fn parallel_safe(&self) -> bool { true }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
     fn parameters(&self) -> Vec<ParamDef> {
-        vec![ParamDef::new("topic", ParamType::String, "知识库名称", true)]
+        vec![ParamDef::new(
+            "topic",
+            ParamType::String,
+            "知识库名称",
+            true,
+        )]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         use crate::knowledge as kb;
@@ -2266,10 +2652,14 @@ impl Tool for KbGraph {
         let conn = kb::open_db().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         let tid = kb::store::topic_id(&conn, &topic)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-            .ok_or_else(|| ToolError::InvalidParam(format!("知识库 '{topic}' 不存在，先 kb_create")))?;
+            .ok_or_else(|| {
+                ToolError::InvalidParam(format!("知识库 '{topic}' 不存在，先 kb_create"))
+            })?;
 
-        let snap = kb::store::snapshot(&conn, tid).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
-        let st = kb::store::stats(&conn, tid, self.review_floor).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        let snap = kb::store::snapshot(&conn, tid)
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        let st = kb::store::stats(&conn, tid, self.review_floor)
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
         let mut path = kb::graphs_dir();
         path.push(format!("{}.html", sanitize_filename(&topic)));
@@ -2278,8 +2668,15 @@ impl Tool for KbGraph {
 
         let mut overview = format!(
             "图谱已生成 -> {}\n学习进度 {}/{} 节点点亮 · 平均掌握度 {}%{}\n",
-            path.display(), st.lit_nodes, st.total_nodes, st.avg_mastery,
-            if st.due_reviews > 0 { format!(" · 待复习 {} 个", st.due_reviews) } else { String::new() }
+            path.display(),
+            st.lit_nodes,
+            st.total_nodes,
+            st.avg_mastery,
+            if st.due_reviews > 0 {
+                format!(" · 待复习 {} 个", st.due_reviews)
+            } else {
+                String::new()
+            }
         );
         let mut by_layer: Vec<(i64, Vec<&kb::store::NodeRow>)> = Vec::new();
         for node in &snap.nodes {
@@ -2293,7 +2690,10 @@ impl Tool for KbGraph {
             overview.push_str(&format!("\nL{layer}: "));
             for node in nodes {
                 let sym = match kb::store::mastery_stage(node.mastery) {
-                    0 => "░", 1 => "◐", 2 => "◉", _ => "●",
+                    0 => "░",
+                    1 => "◐",
+                    2 => "◉",
+                    _ => "●",
                 };
                 overview.push_str(&format!("{sym}{}({}%) ", node.name, node.mastery));
             }
@@ -2308,20 +2708,31 @@ pub struct KbLearn {
 }
 
 impl KbLearn {
-    pub fn new(review_floor: i64) -> Self { Self { review_floor } }
+    pub fn new(review_floor: i64) -> Self {
+        Self { review_floor }
+    }
 }
 
 #[async_trait::async_trait]
 impl Tool for KbLearn {
-    fn name(&self) -> String { "kb_learn".into() }
+    fn name(&self) -> String {
+        "kb_learn".into()
+    }
     fn description(&self) -> String {
         "学习一个知识点。参数: topic, node(可选，默认自动选下一个)。调度：① 到期复习（effective < review_floor，effective 升序）→ ② 未学（layer/id 升序）→ ③ 薄弱巩固（effective<80 升序）。返回节点摘要+前置/后续关联+学习或复习轮标记+难度 EF（1.3–2.8，越低越难，可据此调整讲解深度），Agent 据此讲解或检验后用 kb_quiz 验证。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("topic", ParamType::String, "知识库名称", true),
-            ParamDef::new("node", ParamType::String, "节点名（可选，默认自动选择）", false),
+            ParamDef::new(
+                "node",
+                ParamType::String,
+                "节点名（可选，默认自动选择）",
+                false,
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -2338,7 +2749,12 @@ impl Tool for KbLearn {
                 .ok_or_else(|| ToolError::InvalidParam(format!("节点 '{n}' 不存在")))?,
             None => kb::store::next_node(&conn, tid, self.review_floor)
                 .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-                .ok_or_else(|| ToolError::ExecutionFailed(format!("全部节点有效掌握 ≥ {}，学习完成！用 kb_stats 看战绩", self.review_floor)))?,
+                .ok_or_else(|| {
+                    ToolError::ExecutionFailed(format!(
+                        "全部节点有效掌握 ≥ {}，学习完成！用 kb_stats 看战绩",
+                        self.review_floor
+                    ))
+                })?,
         };
         let node = &picked.node;
 
@@ -2353,8 +2769,12 @@ impl Tool for KbLearn {
         let head = if picked.is_review {
             format!(
                 "【复习轮·到期】{}（层L{}，当前有效 {}% · 历史 {}%，上次复习 {} 天前，难度 EF {:.1}）",
-                node.name, node.layer, picked.effective_mastery, node.mastery,
-                picked.days_since.unwrap_or(0), node.easiness
+                node.name,
+                node.layer,
+                picked.effective_mastery,
+                node.mastery,
+                picked.days_since.unwrap_or(0),
+                node.easiness
             )
         } else if node.mastery > 0 {
             format!(
@@ -2362,7 +2782,10 @@ impl Tool for KbLearn {
                 node.name, node.layer, picked.effective_mastery, node.mastery, node.easiness
             )
         } else {
-            format!("【学习节点】{}（层L{}，当前有效 {}%）", node.name, node.layer, picked.effective_mastery)
+            format!(
+                "【学习节点】{}（层L{}，当前有效 {}%）",
+                node.name, node.layer, picked.effective_mastery
+            )
         };
         let tail = if picked.is_review {
             "【复习要求】该知识点已达标但记忆已衰减，请勿重复讲授。就易错点/关键原理向用户提出 1 个检验性问题，待用户作答后判定 score 并用 kb_quiz 回填；判分后不要询问用户是否继续，直接调用 kb_learn 取下一个知识点，直到 kb_learn 返回「学习完成」或用户明确喊停。"
@@ -2372,9 +2795,21 @@ impl Tool for KbLearn {
 
         Ok(format!(
             "{head}\n【摘要】{}\n【前置】{}\n【后续】{}\n---\n{tail}",
-            if node.summary.is_empty() { "（无预置摘要，请根据主题上下文讲解）" } else { &node.summary },
-            if prereq.is_empty() { "无".to_string() } else { prereq.join("、") },
-            if next.is_empty() { "无".to_string() } else { next.join("、") },
+            if node.summary.is_empty() {
+                "（无预置摘要，请根据主题上下文讲解）"
+            } else {
+                &node.summary
+            },
+            if prereq.is_empty() {
+                "无".to_string()
+            } else {
+                prereq.join("、")
+            },
+            if next.is_empty() {
+                "无".to_string()
+            } else {
+                next.join("、")
+            },
         ))
     }
 }
@@ -2384,11 +2819,15 @@ pub struct KbQuiz;
 
 #[async_trait::async_trait]
 impl Tool for KbQuiz {
-    fn name(&self) -> String { "kb_quiz".into() }
+    fn name(&self) -> String {
+        "kb_quiz".into()
+    }
     fn description(&self) -> String {
         "记录测验结果并更新掌握度(EMA)。参数: topic, node, score(0-100), question, answer(用户作答)。或 draw=true 从题库抽题。同节点同日取最高分防刷分。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("topic", ParamType::String, "知识库名称", true),
@@ -2396,7 +2835,12 @@ impl Tool for KbQuiz {
             ParamDef::new("score", ParamType::Integer, "得分 0-100", false),
             ParamDef::new("question", ParamType::String, "题目（记录用）", false),
             ParamDef::new("answer", ParamType::String, "用户作答（记录用）", false),
-            ParamDef::new("draw", ParamType::Boolean, "true=从题库抽题（预留功能）", false),
+            ParamDef::new(
+                "draw",
+                ParamType::Boolean,
+                "true=从题库抽题（预留功能）",
+                false,
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -2407,12 +2851,15 @@ impl Tool for KbQuiz {
         let tid = kb::store::topic_id(&conn, &topic)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
             .ok_or_else(|| ToolError::InvalidParam(format!("知识库 '{topic}' 不存在")))?;
-        let node_id: i64 = conn.query_row(
-            "SELECT id FROM nodes WHERE topic_id = ?1 AND name = ?2",
-            rusqlite::params![tid, node_name],
-            |r| r.get(0),
-        ).optional().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-         .ok_or_else(|| ToolError::InvalidParam(format!("节点 '{node_name}' 不存在")))?;
+        let node_id: i64 = conn
+            .query_row(
+                "SELECT id FROM nodes WHERE topic_id = ?1 AND name = ?2",
+                rusqlite::params![tid, node_name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
+            .ok_or_else(|| ToolError::InvalidParam(format!("节点 '{node_name}' 不存在")))?;
 
         if args.get("draw").and_then(|v| v.as_bool()).unwrap_or(false) {
             let qs = kb::store::draw_questions(&conn, node_id, 3)
@@ -2420,13 +2867,20 @@ impl Tool for KbQuiz {
             if qs.is_empty() {
                 return Ok("题库暂无此节点题目（MVP 未填充）。请 Agent 自由出题：向用户提问后，将判分结果以 score 回填 kb_quiz。".to_string());
             }
-            let lines: Vec<String> = qs.iter().map(|(q, opts, _)| {
-                format!("题: {q}\n选项: {opts}")
-            }).collect();
-            return Ok(format!("从题库抽出 {} 题:\n{}", qs.len(), lines.join("\n\n")));
+            let lines: Vec<String> = qs
+                .iter()
+                .map(|(q, opts, _)| format!("题: {q}\n选项: {opts}"))
+                .collect();
+            return Ok(format!(
+                "从题库抽出 {} 题:\n{}",
+                qs.len(),
+                lines.join("\n\n")
+            ));
         }
 
-        let score = args.get("score").and_then(|v| v.as_i64())
+        let score = args
+            .get("score")
+            .and_then(|v| v.as_i64())
             .ok_or_else(|| ToolError::MissingParam("score (0-100)".into()))?;
         let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
         let answer = args.get("answer").and_then(|v| v.as_str()).unwrap_or("");
@@ -2435,9 +2889,13 @@ impl Tool for KbQuiz {
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         let stage = kb::store::stage_name(kb::store::mastery_stage(mastery));
         if applied {
-            Ok(format!("已记录：'{node_name}' 掌握度 -> {mastery}%（{stage}）。\n【持续教学】不要询问用户是否继续，立即调用 kb_learn(topic=\"{topic}\") 取下一个知识点继续讲，直到全部掌握（kb_learn 返回「学习完成」）或用户喊停。"))
+            Ok(format!(
+                "已记录：'{node_name}' 掌握度 -> {mastery}%（{stage}）。\n【持续教学】不要询问用户是否继续，立即调用 kb_learn(topic=\"{topic}\") 取下一个知识点继续讲，直到全部掌握（kb_learn 返回「学习完成」）或用户喊停。"
+            ))
         } else {
-            Ok(format!("今日该节点已有更高分，本次不计入。'{node_name}' 掌握度保持 {mastery}%（{stage}）。\n【持续教学】继续调用 kb_learn(topic=\"{topic}\") 取下一个知识点讲解。"))
+            Ok(format!(
+                "今日该节点已有更高分，本次不计入。'{node_name}' 掌握度保持 {mastery}%（{stage}）。\n【持续教学】继续调用 kb_learn(topic=\"{topic}\") 取下一个知识点讲解。"
+            ))
         }
     }
 }
@@ -2448,20 +2906,31 @@ pub struct KbStatsTool {
 }
 
 impl KbStatsTool {
-    pub fn new(review_floor: i64) -> Self { Self { review_floor } }
+    pub fn new(review_floor: i64) -> Self {
+        Self { review_floor }
+    }
 }
 
 #[async_trait::async_trait]
 impl Tool for KbStatsTool {
-    fn name(&self) -> String { "kb_stats".into() }
+    fn name(&self) -> String {
+        "kb_stats".into()
+    }
     fn description(&self) -> String {
         "学习统计。参数: topic, html(true=生成浏览器Bento面板)。终端默认输出 Bento 风格战绩，含遗忘曲线相关字段（有效掌握度均值、平均保持率、到期复习清单）。".into()
     }
-    fn parallel_safe(&self) -> bool { true }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("topic", ParamType::String, "知识库名称", true),
-            ParamDef::new("html", ParamType::Boolean, "生成 HTML Bento（浏览器查看）", false),
+            ParamDef::new(
+                "html",
+                ParamType::Boolean,
+                "生成 HTML Bento（浏览器查看）",
+                false,
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -2471,18 +2940,28 @@ impl Tool for KbStatsTool {
         let tid = kb::store::topic_id(&conn, &topic)
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
             .ok_or_else(|| ToolError::InvalidParam(format!("知识库 '{topic}' 不存在")))?;
-        let st = kb::store::stats(&conn, tid, self.review_floor).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        let st = kb::store::stats(&conn, tid, self.review_floor)
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
         let mut out = kb::bento::render_terminal(&st);
         if st.due_reviews > 0 {
-            out.push_str(&format!("\n🔁 到期该复习：{} 个节点（effective < {}，kb_learn 会优先安排）", st.due_reviews, self.review_floor));
+            out.push_str(&format!(
+                "\n🔁 到期该复习：{} 个节点（effective < {}，kb_learn 会优先安排）",
+                st.due_reviews, self.review_floor
+            ));
             if !st.due_review_names.is_empty() {
-                let lines: Vec<String> = st.due_review_names.iter().map(|(n, e)| format!("  · {} (有效 {}%)", n, e)).collect();
+                let lines: Vec<String> = st
+                    .due_review_names
+                    .iter()
+                    .map(|(n, e)| format!("  · {} (有效 {}%)", n, e))
+                    .collect();
                 out.push_str(&format!("\n{}", lines.join("\n")));
             }
         }
-        out.push_str(&format!("\n📈 遗忘曲线：平均有效掌握 {}% · 平均记忆保持率 {}% · 复习红线 {}",
-            st.avg_mastery, st.avg_retention, self.review_floor));
+        out.push_str(&format!(
+            "\n📈 遗忘曲线：平均有效掌握 {}% · 平均记忆保持率 {}% · 复习红线 {}",
+            st.avg_mastery, st.avg_retention, self.review_floor
+        ));
         if args.get("html").and_then(|v| v.as_bool()).unwrap_or(false) {
             let mut path = kb::bento_dir();
             path.push(format!("{}.html", sanitize_filename(&topic)));
@@ -2499,20 +2978,35 @@ pub struct KbList;
 
 #[async_trait::async_trait]
 impl Tool for KbList {
-    fn name(&self) -> String { "kb_list".into() }
-    fn description(&self) -> String { "列出所有知识库及学习进度。无参数。".into() }
-    fn parallel_safe(&self) -> bool { true }
-    fn parameters(&self) -> Vec<ParamDef> { vec![] }
+    fn name(&self) -> String {
+        "kb_list".into()
+    }
+    fn description(&self) -> String {
+        "列出所有知识库及学习进度。无参数。".into()
+    }
+    fn parallel_safe(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> Vec<ParamDef> {
+        vec![]
+    }
     async fn execute(&self, _args: Value) -> Result<String, ToolError> {
         use crate::knowledge as kb;
         let conn = kb::open_db().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
-        let rows = kb::store::list_topics(&conn).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        let rows =
+            kb::store::list_topics(&conn).map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         if rows.is_empty() {
-            return Ok("还没有知识库。用 kb_create 创建（可先给主题或资料让 Agent 抽取知识点）。".to_string());
+            return Ok(
+                "还没有知识库。用 kb_create 创建（可先给主题或资料让 Agent 抽取知识点）。"
+                    .to_string(),
+            );
         }
-        let lines: Vec<String> = rows.iter().map(|(name, source, total, lit, avg)| {
-            format!("- {name}（来源 {source}）：{lit}/{total} 点亮 · 平均掌握 {avg}%")
-        }).collect();
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|(name, source, total, lit, avg)| {
+                format!("- {name}（来源 {source}）：{lit}/{total} 点亮 · 平均掌握 {avg}%")
+            })
+            .collect();
         Ok(lines.join("\n"))
     }
 }
@@ -2522,13 +3016,22 @@ pub struct KbReset;
 
 #[async_trait::async_trait]
 impl Tool for KbReset {
-    fn name(&self) -> String { "kb_reset".into() }
+    fn name(&self) -> String {
+        "kb_reset".into()
+    }
     fn description(&self) -> String {
         "复位知识库学习进度：掌握度/复习次数归零，清空测验记录与学习会话，保留知识点与关系结构。参数: topic。用于重新从头学习。".into()
     }
-    fn parallel_safe(&self) -> bool { false }
+    fn parallel_safe(&self) -> bool {
+        false
+    }
     fn parameters(&self) -> Vec<ParamDef> {
-        vec![ParamDef::new("topic", ParamType::String, "知识库名称", true)]
+        vec![ParamDef::new(
+            "topic",
+            ParamType::String,
+            "知识库名称",
+            true,
+        )]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         use crate::knowledge as kb;
@@ -2546,19 +3049,22 @@ impl Tool for KbReset {
 }
 
 fn str_arg(args: &Value, key: &str) -> Result<String, ToolError> {
-    args.get(key).and_then(|v| v.as_str())
+    args.get(key)
+        .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .ok_or_else(|| ToolError::MissingParam(key.to_string()))
 }
 
 fn sanitize_filename(name: &str) -> String {
-    name.chars().map(|c| match c {
-        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => c,
-        // Unicode 字母数字（中文/日韩文等）是合法文件名字符，保留原样
-        c if c.is_alphanumeric() => c,
-        // 空格/标点/路径分隔符/控制字符等仍替换为下划线
-        _ => '_',
-    }).collect()
+    name.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => c,
+            // Unicode 字母数字（中文/日韩文等）是合法文件名字符，保留原样
+            c if c.is_alphanumeric() => c,
+            // 空格/标点/路径分隔符/控制字符等仍替换为下划线
+            _ => '_',
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2585,7 +3091,12 @@ impl Tool for RunPlugin {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::new("name", ParamType::String, "插件名称（或 __list__）", true),
-            ParamDef::new("input", ParamType::String, "输入参数（JSON 字符串，可选）", false),
+            ParamDef::new(
+                "input",
+                ParamType::String,
+                "输入参数（JSON 字符串，可选）",
+                false,
+            ),
         ]
     }
 
@@ -2604,20 +3115,32 @@ impl Tool for RunPlugin {
         if name == "__list__" {
             let descs = router.list_descriptors().await;
             if descs.is_empty() {
-                return Ok("无已加载插件。将 .wasm/.md 放入 plugins/ 目录或配置 plugins/registry.toml。".to_string());
+                return Ok(
+                    "无已加载插件。将 .wasm/.md 放入 plugins/ 目录或配置 plugins/registry.toml。"
+                        .to_string(),
+                );
             }
             let lines: Vec<String> = descs
                 .iter()
-                .map(|d| format!("- {} [{}]{}: {}", d.name, d.source, d.version.as_deref().map(|v| format!(" v{v}")).unwrap_or_default(), d.description))
+                .map(|d| {
+                    format!(
+                        "- {} [{}]{}: {}",
+                        d.name,
+                        d.source,
+                        d.version
+                            .as_deref()
+                            .map(|v| format!(" v{v}"))
+                            .unwrap_or_default(),
+                        d.description
+                    )
+                })
                 .collect();
             return Ok(format!("可用插件:\n{}", lines.join("\n")));
         }
 
         let input: Value = match args.get("input") {
-            Some(v) if v.is_string() => {
-                serde_json::from_str(v.as_str().unwrap_or("{}"))
-                    .unwrap_or_else(|_| serde_json::json!({"raw": v}))
-            }
+            Some(v) if v.is_string() => serde_json::from_str(v.as_str().unwrap_or("{}"))
+                .unwrap_or_else(|_| serde_json::json!({"raw": v})),
             Some(v) => v.clone(),
             None => serde_json::json!({}),
         };
@@ -2656,7 +3179,9 @@ pub struct McpConnectReport {
 /// 创建包含内置工具 + MCP 远程工具的完整注册表
 ///
 /// 返回 (registry, report)，report 包含各 MCP Server 的连接结果。
-pub async fn full_registry(mcp_config: &crate::core::McpConfig) -> (ToolRegistry, McpConnectReport) {
+pub async fn full_registry(
+    mcp_config: &crate::core::McpConfig,
+) -> (ToolRegistry, McpConnectReport) {
     let config = GLOBAL_CONFIG.get().cloned().unwrap_or_default();
     let mut registry = builtin_registry(&config);
     let mut report = McpConnectReport {
@@ -2677,16 +3202,19 @@ pub async fn full_registry(mcp_config: &crate::core::McpConfig) -> (ToolRegistry
     for (name, config) in &mcp_config.servers {
         match crate::mcp::McpAdapter::connect(name.clone(), config).await {
             Ok(adapter) => {
-                let tool_count = adapter.tools().len();  // Vec 快照
+                let tool_count = adapter.tools().len(); // Vec 快照
                 mcp_tool_count += tool_count;
-                report.connected_servers.push(format!("{} ({} 工具)", name, tool_count));
+                report
+                    .connected_servers
+                    .push(format!("{} ({} 工具)", name, tool_count));
 
                 let parallel_safe = adapter.parallel_safe();
                 let tool_parallel_config = adapter.tool_parallel_safe().clone();
 
                 let adapter_arc = Arc::new(adapter);
 
-                for tool_info in adapter_arc.tools() {  // Vec 快照迭代
+                for tool_info in adapter_arc.tools() {
+                    // Vec 快照迭代
                     let remote_tool = crate::mcp::McpRemoteTool::new(
                         name,
                         &tool_info.original_name,
@@ -2745,10 +3273,8 @@ pub async fn full_registry(mcp_config: &crate::core::McpConfig) -> (ToolRegistry
 
     // ── WASM 插件注册（Tool 直挂，向后兼容）──
     if config.wasm.enabled {
-        let wasm_tools = crate::tools::wasm_plugin::load_plugins(
-            &config.wasm.plugins_dir,
-            &config.wasm,
-        );
+        let wasm_tools =
+            crate::tools::wasm_plugin::load_plugins(&config.wasm.plugins_dir, &config.wasm);
         if !wasm_tools.is_empty() {
             registry = registry.register_all(wasm_tools);
         }
@@ -2798,7 +3324,10 @@ mod tests {
         assert_eq!(super::sanitize_filename("机器学习"), "机器学习");
         assert_eq!(super::sanitize_filename("数据结构与算法"), "数据结构与算法");
         // 空格/斜杠/标点/危险字符仍替换为下划线
-        assert_eq!(super::sanitize_filename("数据结构/算法 v2"), "数据结构_算法_v2");
+        assert_eq!(
+            super::sanitize_filename("数据结构/算法 v2"),
+            "数据结构_算法_v2"
+        );
         assert_eq!(super::sanitize_filename("a<b>:c"), "a_b__c");
         // ASCII 行为不变
         assert_eq!(super::sanitize_filename("a-B_3"), "a-B_3");
@@ -2942,9 +3471,7 @@ mod tests {
         // 语义边界：严格模式的允许根只有 GLOBAL_WORKSPACE；若 data_root 本就位于
         // ws 之内（生产可移动模式正是 ws/home/ 布局），严格模式物理上无法拒绝，
         // 此时放行才是正确行为 —— 断言随配置自适应，消除对全局量取值的顺序依赖。
-        let data_root = crate::core::PathManager::detect()
-            .data_root()
-            .to_path_buf();
+        let data_root = crate::core::PathManager::detect().data_root().to_path_buf();
         let inside_home = format!("{}/evil.txt", data_root.to_string_lossy());
         let ws_includes_home = GLOBAL_WORKSPACE
             .get()
@@ -3028,11 +3555,22 @@ mod tests {
 
     #[test]
     fn test_dangerous_command_blocked() {
-        let blocked = ["rm -rf /", "format C:", "shutdown /s", "net user hacker pwd /add"];
+        let blocked = [
+            "rm -rf /",
+            "format C:",
+            "shutdown /s",
+            "net user hacker pwd /add",
+        ];
         for cmd in &blocked {
             assert!(is_dangerous_command(cmd).is_some(), "应拦截: {}", cmd);
         }
-        let allowed = ["cargo build", "npm install", "python main.py", "ls -la", "git status"];
+        let allowed = [
+            "cargo build",
+            "npm install",
+            "python main.py",
+            "ls -la",
+            "git status",
+        ];
         for cmd in &allowed {
             assert!(is_dangerous_command(cmd).is_none(), "不应拦截: {}", cmd);
         }
@@ -3044,7 +3582,12 @@ mod tests {
         for p in &blocked {
             assert!(is_protected_path(p), "应保护: {}", p);
         }
-        let allowed = ["src/main.rs", "README.md", "output.txt", "data/config_backup.md"];
+        let allowed = [
+            "src/main.rs",
+            "README.md",
+            "output.txt",
+            "data/config_backup.md",
+        ];
         for p in &allowed {
             assert!(!is_protected_path(p), "不应保护: {}", p);
         }

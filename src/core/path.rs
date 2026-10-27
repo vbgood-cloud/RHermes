@@ -1,3 +1,4 @@
+use std::fs;
 /// RHermes 路径管理器
 ///
 /// 核心职责：管理所有文件路径。
@@ -5,9 +6,7 @@
 /// ## 可移动模式（Portable Mode）
 /// 所有配置/记忆/技能/会话都保存在可执行文件旁的 `home/` 目录中。
 /// 适用于：U盘、云同步文件夹、Docker volume、CI/CD 挂载点。
-
 use std::path::{Path, PathBuf};
-use std::fs;
 
 // ---------------------------------------------------------------------------
 // PathManager
@@ -34,17 +33,14 @@ impl PathManager {
     /// 2. 取其父目录作为 `exe_dir`
     /// 3. 取 `exe_dir/home/` 作为数据根目录
     pub fn detect() -> Self {
-        let exe_path = std::env::current_exe()
-            .expect("无法获取可执行文件路径");
-        let exe_dir = exe_path.parent()
+        let exe_path = std::env::current_exe().expect("无法获取可执行文件路径");
+        let exe_dir = exe_path
+            .parent()
             .expect("无法获取可执行文件所在目录")
             .to_path_buf();
         let home_dir = exe_dir.join("home");
 
-        tracing::info!(
-            "可移动模式 · 数据目录: {}",
-            home_dir.display()
-        );
+        tracing::info!("可移动模式 · 数据目录: {}", home_dir.display());
 
         Self {
             data_root: home_dir,

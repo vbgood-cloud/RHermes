@@ -3,9 +3,9 @@
 //! 每次触发上下文压缩时，自动将压缩前的消息序列写入按日期分片的
 //! `compressions/YYYY-MM-DD.jsonl` 文件，用于调试和分析。
 
-use std::path::Path;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::path::Path;
 
 use chrono::Local;
 use serde::Serialize;

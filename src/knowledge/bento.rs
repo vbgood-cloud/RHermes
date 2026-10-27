@@ -2,13 +2,17 @@
 
 use std::fmt::Write as _;
 
-use super::store::{mastery_stage, stage_name, KbStats};
+use super::store::{KbStats, mastery_stage, stage_name};
 
 /// 终端 Bento（Unicode 框线 + ANSI 色，2×3 格）
 pub fn render_terminal(stats: &KbStats) -> String {
     let mut s = String::with_capacity(1024);
     let bar = progress_bar(stats.avg_mastery, 10);
-    let lit_pct = if stats.total_nodes > 0 { stats.lit_nodes * 100 / stats.total_nodes } else { 0 };
+    let lit_pct = if stats.total_nodes > 0 {
+        stats.lit_nodes * 100 / stats.total_nodes
+    } else {
+        0
+    };
     let node_bar = format!("{}/{}", stats.lit_nodes, stats.total_nodes);
 
     // 颜色
@@ -37,27 +41,65 @@ pub fn render_terminal(stats: &KbStats) -> String {
             .join(" · ")
     };
 
-    let _ = writeln!(s, "{BOLD}╭──────────────────────┬────────────────┬────────────────╮{RESET}");
-    let _ = writeln!(s, "│ {CYAN}🎯 总掌握度{RESET}        │ {CYAN}📚 节点{RESET}       │ {CYAN}✅ 测验{RESET}        │");
-    let _ = writeln!(s, "│   {BOLD}{mastery_color}{:>3}%{RESET}           │    {BOLD}{:>4}{RESET}       │  {BOLD}{:>3}%{RESET} 正确率    │",
-        stats.avg_mastery, node_bar, stats.quiz_avg);
-    let _ = writeln!(s, "│   {mastery_color}{bar}{RESET} │  点亮 {lit_pct}%      │  共 {:>3} 次      │", stats.quiz_total);
-    let _ = writeln!(s, "{BOLD}├──────────────────────┼────────────────┼────────────────┤{RESET}");
-    let _ = writeln!(s, "│ {CYAN}⏱ 学习步数{RESET}        │ {CYAN}📅 今日{RESET}       │ {RED}⚠ 待攻克{RESET}        │");
-    let _ = writeln!(s, "│      {:>5}          │   {:>4} 步       │  {YELLOW}{}{RESET}  │",
-        stats.learn_steps, stats.today_steps, truncate(&weakest, 14));
-    let _ = writeln!(s, "│   累计讲解次数       │  今日测验 {} 次  │  （掌握<80%）    │", stats.quiz_today);
-    let _ = writeln!(s, "{BOLD}╰──────────────────────┴────────────────┴────────────────╯{RESET}");
+    let _ = writeln!(
+        s,
+        "{BOLD}╭──────────────────────┬────────────────┬────────────────╮{RESET}"
+    );
+    let _ = writeln!(
+        s,
+        "│ {CYAN}🎯 总掌握度{RESET}        │ {CYAN}📚 节点{RESET}       │ {CYAN}✅ 测验{RESET}        │"
+    );
+    let _ = writeln!(
+        s,
+        "│   {BOLD}{mastery_color}{:>3}%{RESET}           │    {BOLD}{:>4}{RESET}       │  {BOLD}{:>3}%{RESET} 正确率    │",
+        stats.avg_mastery, node_bar, stats.quiz_avg
+    );
+    let _ = writeln!(
+        s,
+        "│   {mastery_color}{bar}{RESET} │  点亮 {lit_pct}%      │  共 {:>3} 次      │",
+        stats.quiz_total
+    );
+    let _ = writeln!(
+        s,
+        "{BOLD}├──────────────────────┼────────────────┼────────────────┤{RESET}"
+    );
+    let _ = writeln!(
+        s,
+        "│ {CYAN}⏱ 学习步数{RESET}        │ {CYAN}📅 今日{RESET}       │ {RED}⚠ 待攻克{RESET}        │"
+    );
+    let _ = writeln!(
+        s,
+        "│      {:>5}          │   {:>4} 步       │  {YELLOW}{}{RESET}  │",
+        stats.learn_steps,
+        stats.today_steps,
+        truncate(&weakest, 14)
+    );
+    let _ = writeln!(
+        s,
+        "│   累计讲解次数       │  今日测验 {} 次  │  （掌握<80%）    │",
+        stats.quiz_today
+    );
+    let _ = writeln!(
+        s,
+        "{BOLD}╰──────────────────────┴────────────────┴────────────────╯{RESET}"
+    );
 
     // 待复习 / 保持率摘要（框线外单行，避免撑破三列宽度）
     let due_line = if stats.due_reviews == 0 {
-        format!("{GRAY}⏰ 暂无到期复习{RESET} · 平均保持率 {CYAN}{}%{RESET}", stats.avg_retention)
+        format!(
+            "{GRAY}⏰ 暂无到期复习{RESET} · 平均保持率 {CYAN}{}%{RESET}",
+            stats.avg_retention
+        )
     } else {
-        let urgent = stats.due_review_names.first()
+        let urgent = stats
+            .due_review_names
+            .first()
             .map(|(n, m)| format!(" · 最紧急 {}（{}%）", truncate(n, 12), m))
             .unwrap_or_default();
-        format!("{YELLOW}⏰ 待复习 {} 个{RESET}{urgent} · 平均保持率 {CYAN}{}%{RESET}",
-            stats.due_reviews, stats.avg_retention)
+        format!(
+            "{YELLOW}⏰ 待复习 {} 个{RESET}{urgent} · 平均保持率 {CYAN}{}%{RESET}",
+            stats.due_reviews, stats.avg_retention
+        )
     };
     let _ = writeln!(s, "{due_line}");
     s
@@ -70,16 +112,27 @@ pub fn render_svg_bento(stats: &KbStats, out_path: &std::path::Path) -> std::io:
 }
 
 fn build_bento_html(stats: &KbStats) -> String {
-    let lit_pct = if stats.total_nodes > 0 { stats.lit_nodes * 100 / stats.total_nodes } else { 0 };
+    let lit_pct = if stats.total_nodes > 0 {
+        stats.lit_nodes * 100 / stats.total_nodes
+    } else {
+        0
+    };
     let weakest = if stats.weakest.is_empty() {
         "— 全部掌握或未开始 —".to_string()
     } else {
-        stats.weakest.iter().map(|(n, m)| format!("{n}（{m}%）")).collect::<Vec<_>>().join("、")
+        stats
+            .weakest
+            .iter()
+            .map(|(n, m)| format!("{n}（{m}%）"))
+            .collect::<Vec<_>>()
+            .join("、")
     };
     let due_sub = if stats.due_reviews == 0 {
         "暂无到期复习".to_string()
     } else {
-        stats.due_review_names.first()
+        stats
+            .due_review_names
+            .first()
             .map(|(n, m)| format!("最紧急 {n}（{m}%）"))
             .unwrap_or_else(|| "尚无清单".to_string())
     };
@@ -154,7 +207,9 @@ fn truncate(s: &str, max_chars: usize) -> String {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]

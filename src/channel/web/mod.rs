@@ -3,21 +3,21 @@
 //! 启动一个 axum Web 服务器，提供聊天 UI + REST API。
 //! 在通用模式和教育模式下都可用。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::collections::HashMap;
 
 use axum::{
+    Router,
+    extract::Path,
     extract::State,
     response::{Html, IntoResponse, Json},
     routing::{get, post},
-    Router,
-    extract::Path,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::channel::{Channel, ChannelStatus};
 use crate::channel::types::InboundMessage;
+use crate::channel::{Channel, ChannelStatus};
 
 /// Web 通道
 pub struct WebChannel {
@@ -116,7 +116,8 @@ impl Channel for WebChannel {
     }
 
     fn status(&self) -> ChannelStatus {
-        self.state.snapshot("web", Some(format!("端口 {}", self.port)))
+        self.state
+            .snapshot("web", Some(format!("端口 {}", self.port)))
     }
 }
 
@@ -142,10 +143,7 @@ struct ChatResponse {
     error: Option<String>,
 }
 
-async fn chat(
-    State(state): State<WebState>,
-    Json(req): Json<ChatRequest>,
-) -> impl IntoResponse {
+async fn chat(State(state): State<WebState>, Json(req): Json<ChatRequest>) -> impl IntoResponse {
     let tx = {
         let tx = state.inbound_tx.lock().unwrap();
         tx.clone()
@@ -160,7 +158,9 @@ async fn chat(
 
     let mut inbound = InboundMessage::new("web", &req.chat_id, &req.message);
     if !req.course_suffix.is_empty() {
-        inbound.metadata.insert("course_suffix".to_string(), req.course_suffix);
+        inbound
+            .metadata
+            .insert("course_suffix".to_string(), req.course_suffix);
     }
 
     match tx.send(inbound) {

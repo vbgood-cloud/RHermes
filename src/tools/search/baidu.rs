@@ -16,7 +16,9 @@ impl BaiduEngine {
     pub fn new(proxy: Option<&str>) -> Self {
         let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0");
+            .user_agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0",
+            );
 
         if let Some(p) = proxy {
             if let Ok(proxy) = reqwest::Proxy::all(p) {
@@ -34,7 +36,9 @@ const NAME: &str = "baidu";
 
 #[async_trait]
 impl SearchEngine for BaiduEngine {
-    fn name(&self) -> &str { NAME }
+    fn name(&self) -> &str {
+        NAME
+    }
 
     async fn search(
         &self,
@@ -56,10 +60,7 @@ impl SearchEngine for BaiduEngine {
             .map_err(|e| SearchError::Network(format!("{e}")))?;
 
         if !resp.status().is_success() {
-            return Err(SearchError::Network(format!(
-                "百度返回 {}",
-                resp.status()
-            )));
+            return Err(SearchError::Network(format!("百度返回 {}", resp.status())));
         }
 
         let html = resp

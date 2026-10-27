@@ -63,11 +63,19 @@ pub struct PluginOutput {
 
 impl PluginOutput {
     pub fn ok(output: String) -> Self {
-        Self { success: true, output, error: None }
+        Self {
+            success: true,
+            output,
+            error: None,
+        }
     }
 
     pub fn err(error: impl Into<String>) -> Self {
-        Self { success: false, output: String::new(), error: Some(error.into()) }
+        Self {
+            success: false,
+            output: String::new(),
+            error: Some(error.into()),
+        }
     }
 }
 
@@ -143,7 +151,10 @@ pub struct WasmSandboxConfig {
 
 impl Default for WasmSandboxConfig {
     fn default() -> Self {
-        Self { max_memory: 32 * 1024 * 1024, timeout_ms: 30_000 }
+        Self {
+            max_memory: 32 * 1024 * 1024,
+            timeout_ms: 30_000,
+        }
     }
 }
 
@@ -153,16 +164,22 @@ mod tests {
 
     #[test]
     fn test_plugin_source_display() {
-        let s = PluginSource::Wasm { path: "/home/u/data/plugins/echo.wasm".into() };
+        let s = PluginSource::Wasm {
+            path: "/home/u/data/plugins/echo.wasm".into(),
+        };
         assert_eq!(s.to_string(), "wasm:echo.wasm");
-        let s = PluginSource::SkillMd { path: "skills/coding.md".into() };
+        let s = PluginSource::SkillMd {
+            path: "skills/coding.md".into(),
+        };
         assert_eq!(s.to_string(), "skill_md:coding.md");
         assert_eq!(PluginSource::Native.to_string(), "native");
     }
 
     #[test]
     fn test_plugin_source_serde_roundtrip() {
-        let s = PluginSource::Mcp { server: "github".into() };
+        let s = PluginSource::Mcp {
+            server: "github".into(),
+        };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"kind\":\"mcp\""));
         let back: PluginSource = serde_json::from_str(&json).unwrap();

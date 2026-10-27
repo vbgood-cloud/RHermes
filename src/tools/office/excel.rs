@@ -35,19 +35,16 @@ impl Tool for ReadExcel {
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let path = crate::tools::get_string_arg(&args, "path")?;
         let sheet = crate::tools::get_optional_string(&args, "sheet");
-        let max_rows = args
-            .get("max_rows")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(500) as usize;
+        let max_rows = args.get("max_rows").and_then(|v| v.as_u64()).unwrap_or(500) as usize;
 
         let abs = check_workspace(&path).map_err(ToolError::ExecutionFailed)?;
 
         // spawn_blocking: calamine 是同步 API
         let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            use calamine::{open_workbook, Reader, Xlsx};
+            use calamine::{Reader, Xlsx, open_workbook};
 
-            let mut workbook: Xlsx<_> = open_workbook(&abs)
-                .map_err(|e| format!("打开 Excel 失败: {e}"))?;
+            let mut workbook: Xlsx<_> =
+                open_workbook(&abs).map_err(|e| format!("打开 Excel 失败: {e}"))?;
 
             // 确定要读取的 sheet
             let sheet_names = workbook.sheet_names();
@@ -160,14 +157,18 @@ impl Tool for WriteExcel {
     fn parameters(&self) -> Vec<ParamDef> {
         vec![
             ParamDef::required("path", ParamType::String, "输出文件路径(.xlsx)"),
-            ParamDef::required("data", ParamType::Array, "二维数组数据，如 [[\"姓名\",\"年龄\"],[\"张三\",28]]"),
+            ParamDef::required(
+                "data",
+                ParamType::Array,
+                "二维数组数据，如 [[\"姓名\",\"年龄\"],[\"张三\",28]]",
+            ),
             ParamDef::optional("sheet", ParamType::String, "工作表名称（默认 Sheet1）"),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let path = crate::tools::get_string_arg(&args, "path")?;
-        let sheet_name = crate::tools::get_optional_string(&args, "sheet")
-            .unwrap_or_else(|| "Sheet1".into());
+        let sheet_name =
+            crate::tools::get_optional_string(&args, "sheet").unwrap_or_else(|| "Sheet1".into());
         let data = args
             .get("data")
             .ok_or_else(|| ToolError::MissingParam("data".into()))?
@@ -192,9 +193,9 @@ impl Tool for WriteExcel {
             let mut col_count = 0usize;
 
             for (row_idx, row) in data.iter().enumerate() {
-                let row_arr = row.as_array().ok_or_else(|| {
-                    format!("data[{row_idx}] 不是数组（每行必须是数组）")
-                })?;
+                let row_arr = row
+                    .as_array()
+                    .ok_or_else(|| format!("data[{row_idx}] 不是数组（每行必须是数组）"))?;
                 row_count += 1;
                 if row_arr.len() > col_count {
                     col_count = row_arr.len();
@@ -202,7 +203,11 @@ impl Tool for WriteExcel {
 
                 for (col_idx, cell) in row_arr.iter().enumerate() {
                     // 第一行用表头格式（加粗）
-                    let format = if row_idx == 0 { &header_format } else { &Format::new() };
+                    let format = if row_idx == 0 {
+                        &header_format
+                    } else {
+                        &Format::new()
+                    };
 
                     match cell {
                         Value::String(s) => {
@@ -211,16 +216,31 @@ impl Tool for WriteExcel {
                         }
                         Value::Number(n) => {
                             if let Some(i) = n.as_i64() {
-                                ws.write_number_with_format(row_idx as u32, col_idx as u16, i as f64, format)
-                                    .map_err(|e| format!("写入失败: {e}"))?;
+                                ws.write_number_with_format(
+                                    row_idx as u32,
+                                    col_idx as u16,
+                                    i as f64,
+                                    format,
+                                )
+                                .map_err(|e| format!("写入失败: {e}"))?;
                             } else if let Some(f) = n.as_f64() {
-                                ws.write_number_with_format(row_idx as u32, col_idx as u16, f, format)
-                                    .map_err(|e| format!("写入失败: {e}"))?;
+                                ws.write_number_with_format(
+                                    row_idx as u32,
+                                    col_idx as u16,
+                                    f,
+                                    format,
+                                )
+                                .map_err(|e| format!("写入失败: {e}"))?;
                             }
                         }
                         Value::Bool(b) => {
-                            ws.write_string_with_format(row_idx as u32, col_idx as u16, b.to_string(), format)
-                                .map_err(|e| format!("写入失败: {e}"))?;
+                            ws.write_string_with_format(
+                                row_idx as u32,
+                                col_idx as u16,
+                                b.to_string(),
+                                format,
+                            )
+                            .map_err(|e| format!("写入失败: {e}"))?;
                         }
                         Value::Null => {}
                         _ => {
@@ -264,7 +284,11 @@ mod tests {
         // 注意：`include_data_root=false` 时允许根**只有** GLOBAL_WORKSPACE，所以这里
         // 必须显式初始化它 —— 详见 `crate::tools::office::test_workspace_dir`。
         let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
-        let path_str = dir.path().join("test_excel.xlsx").to_string_lossy().to_string();
+        let path_str = dir
+            .path()
+            .join("test_excel.xlsx")
+            .to_string_lossy()
+            .to_string();
 
         // 先写
         let write_tool = WriteExcel;

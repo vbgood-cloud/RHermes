@@ -2,8 +2,8 @@
 //!
 //! 提供 SearchEngine trait + 搜索缓存 + 多引擎降级
 
-pub mod bing;
 pub mod baidu;
+pub mod bing;
 pub mod duckduckgo;
 pub mod searxng;
 pub mod serper;
@@ -52,7 +52,11 @@ impl std::fmt::Display for SearchError {
 #[async_trait]
 pub trait SearchEngine: Send + Sync {
     fn name(&self) -> &str;
-    async fn search(&self, query: &str, max_results: usize) -> Result<Vec<SearchResult>, SearchError>;
+    async fn search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<SearchResult>, SearchError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,11 +179,18 @@ impl MultiEngineSearcher {
 
         // 3. 依次尝试引擎（每个引擎最多重试 2 次）
         for engine in &self.engines {
-            if let Some(results) = self.try_engine_with_retry(engine.as_ref(), query, max_results).await {
+            if let Some(results) = self
+                .try_engine_with_retry(engine.as_ref(), query, max_results)
+                .await
+            {
                 // D18 P3c: 判断层相关性预筛（失败/全滤空 → 保留原结果）
                 let results = judge_filter_results(query, results).await;
                 let engine_name = engine.name().to_string();
-                let formatted = format!("🔍 搜索引擎: {}\n{}", engine_name, format_results(query, &results));
+                let formatted = format!(
+                    "🔍 搜索引擎: {}\n{}",
+                    engine_name,
+                    format_results(query, &results)
+                );
                 self.cache.put(&cache_key, formatted.clone()).await;
                 tracing::info!(
                     "搜索成功: engine={}, results={}",
@@ -266,7 +277,10 @@ async fn judge_filter_results(query: &str, results: Vec<SearchResult>) -> Vec<Se
         );
     }
 
-    let Ok(resp) = judge.ask("搜索结果相关性过滤，按每个问题独立判断。", questions).await else {
+    let Ok(resp) = judge
+        .ask("搜索结果相关性过滤，按每个问题独立判断。", questions)
+        .await
+    else {
         tracing::debug!("D18 P3c: 判断层不可用，保留全部结果");
         return results;
     };

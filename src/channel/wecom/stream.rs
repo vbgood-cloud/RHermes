@@ -143,7 +143,11 @@ impl NativeStreamApi {
             Arc::clone(&shared),
             cmd_rx,
         ));
-        Self { shared, cmd_tx, task }
+        Self {
+            shared,
+            cmd_tx,
+            task,
+        }
     }
 
     /// 发送一帧（内部）
@@ -159,10 +163,17 @@ impl NativeStreamApi {
     }
 
     /// 构造 respond 帧（透传原帧 req_id + 同一 streamId）
-    pub fn respond_stream_frame(frame: &WsFrame, stream_id: &str, content: &str, finish: bool) -> WsFrame {
+    pub fn respond_stream_frame(
+        frame: &WsFrame,
+        stream_id: &str,
+        content: &str,
+        finish: bool,
+    ) -> WsFrame {
         WsFrame {
             cmd: Some(wscmd::RESPONSE.into()),
-            headers: WsFrameHeaders { req_id: frame.headers.req_id.clone() },
+            headers: WsFrameHeaders {
+                req_id: frame.headers.req_id.clone(),
+            },
             body: Some(serde_json::json!({
                 "msgtype": "stream",
                 "stream": { "id": stream_id, "finish": finish, "content": content },
@@ -176,7 +187,9 @@ impl NativeStreamApi {
     pub fn send_text_frame(chatid: &str, text: &str) -> WsFrame {
         WsFrame {
             cmd: Some(wscmd::SEND_MSG.into()),
-            headers: WsFrameHeaders { req_id: generate_req_id(wscmd::SEND_MSG) },
+            headers: WsFrameHeaders {
+                req_id: generate_req_id(wscmd::SEND_MSG),
+            },
             body: Some(serde_json::json!({
                 "chatid": chatid,
                 "msgtype": "text",
@@ -189,7 +202,13 @@ impl NativeStreamApi {
 }
 
 /// 连接任务：建连 → subscribe → 收发循环 + 心跳 → 断线指数退避重连
-async fn run_link(bot_id: String, secret: String, ws_url: String, shared: Arc<Shared>, mut cmd_rx: mpsc::UnboundedReceiver<Cmd>) {
+async fn run_link(
+    bot_id: String,
+    secret: String,
+    ws_url: String,
+    shared: Arc<Shared>,
+    mut cmd_rx: mpsc::UnboundedReceiver<Cmd>,
+) {
     let mut backoff_secs = 1u64;
     loop {
         shared.set_state(LinkState::Connecting);
@@ -212,13 +231,21 @@ async fn run_link(bot_id: String, secret: String, ws_url: String, shared: Arc<Sh
         // subscribe 认证
         let sub = WsFrame {
             cmd: Some(wscmd::SUBSCRIBE.into()),
-            headers: WsFrameHeaders { req_id: generate_req_id(wscmd::SUBSCRIBE) },
+            headers: WsFrameHeaders {
+                req_id: generate_req_id(wscmd::SUBSCRIBE),
+            },
             body: Some(serde_json::json!({ "bot_id": bot_id, "secret": secret })),
             errcode: None,
             errmsg: None,
         };
         let sub_req_id = sub.headers.req_id.clone();
-        if sink.send(Message::Text(serde_json::to_string(&sub).unwrap_or_default())).await.is_err() {
+        if sink
+            .send(Message::Text(
+                serde_json::to_string(&sub).unwrap_or_default(),
+            ))
+            .await
+            .is_err()
+        {
             continue; // 发送失败 → 重连
         }
 
@@ -371,7 +398,13 @@ pub trait WeComStreamApi: Send + Sync {
     /// 注册文本消息回调（同步闭包；解析与转发必须无 await）
     async fn on_text_message<F: Fn(&WsFrame) + Send + Sync + 'static>(&self, handler: F);
     /// 流式回复：透传原帧 req_id + 同一 streamId（finish=false 增量 / true 定格）
-    async fn reply_stream(&self, frame: &WsFrame, stream_id: &str, content: &str, finish: bool) -> Result<(), String>;
+    async fn reply_stream(
+        &self,
+        frame: &WsFrame,
+        stream_id: &str,
+        content: &str,
+        finish: bool,
+    ) -> Result<(), String>;
     /// 主动发送文本（无需原帧；前提：用户先给机器人发过消息）
     async fn send_text(&self, chatid: &str, text: &str) -> Result<(), String>;
     /// 断开并结束连接任务
@@ -407,11 +440,23 @@ impl WeComStreamApi for NativeStreamApi {
     }
 
     async fn on_text_message<F: Fn(&WsFrame) + Send + Sync + 'static>(&self, handler: F) {
-        self.shared.text_handlers.lock().unwrap().push(Arc::new(handler));
+        self.shared
+            .text_handlers
+            .lock()
+            .unwrap()
+            .push(Arc::new(handler));
     }
 
-    async fn reply_stream(&self, frame: &WsFrame, stream_id: &str, content: &str, finish: bool) -> Result<(), String> {
-        self.send_frame(Self::respond_stream_frame(frame, stream_id, content, finish))
+    async fn reply_stream(
+        &self,
+        frame: &WsFrame,
+        stream_id: &str,
+        content: &str,
+        finish: bool,
+    ) -> Result<(), String> {
+        self.send_frame(Self::respond_stream_frame(
+            frame, stream_id, content, finish,
+        ))
     }
 
     async fn send_text(&self, chatid: &str, text: &str) -> Result<(), String> {
@@ -521,7 +566,10 @@ impl WeComStreamChannel {
             Some(id) => id,
             None if sender != "unknown" => {
                 // 回退：单聊场景下「用户 userid」即唯一会话键
-                let ct = body.get("chattype").and_then(|v| v.as_str()).unwrap_or("unknown");
+                let ct = body
+                    .get("chattype")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
                 tracing::debug!(
                     "wecom 推送无 chatid（chattype={ct}），回退用 from.userid 作为会话键: {sender}"
                 );
@@ -534,7 +582,13 @@ impl WeComStreamChannel {
     }
 
     /// 流式回复指定会话（P2 的 WecomStreamSink 与 mock 测试共用此通路）
-    pub async fn reply_chat(&self, chat_id: &str, stream_id: &str, content: &str, finish: bool) -> Result<(), String> {
+    pub async fn reply_chat(
+        &self,
+        chat_id: &str,
+        stream_id: &str,
+        content: &str,
+        finish: bool,
+    ) -> Result<(), String> {
         let frame = self
             .latest_frames
             .lock()
@@ -542,7 +596,9 @@ impl WeComStreamChannel {
             .get(chat_id)
             .cloned()
             .ok_or_else(|| format!("会话 {chat_id} 无待回复消息帧"))?;
-        self.api.reply_stream(&frame, stream_id, content, finish).await
+        self.api
+            .reply_stream(&frame, stream_id, content, finish)
+            .await
     }
 
     /// 连接状态快照（供门面转发给 ChannelManager）
@@ -610,8 +666,14 @@ impl Channel for WeComStreamChannel {
                     }
                     tracing::info!("wecom 消息入路由: chat_id={chat_id} sender={sender}");
                     msg_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    frames.lock().unwrap().insert(chat_id.clone(), frame.clone());
-                    if tx.send(InboundMessage::new("wecom", &chat_id, &content)).is_err() {
+                    frames
+                        .lock()
+                        .unwrap()
+                        .insert(chat_id.clone(), frame.clone());
+                    if tx
+                        .send(InboundMessage::new("wecom", &chat_id, &content))
+                        .is_err()
+                    {
                         let msg = format!("inbound 通道已关闭，消息丢弃: chat_id={chat_id}");
                         tracing::error!("wecom {msg}");
                         *last_error.lock().unwrap() = Some(msg);
@@ -718,7 +780,9 @@ mod tests {
                 if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
                     while let Some(Ok(msg)) = futures_util::StreamExt::next(&mut ws).await {
                         let Message::Text(txt) = msg else { continue };
-                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else { continue };
+                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else {
+                            continue;
+                        };
                         let cmd = frame.cmd.clone().unwrap_or_default();
                         // 认证/心跳/回复 → 统一回 ack（req_id 透传 + errcode=0）
                         let ack = serde_json::json!({
@@ -728,7 +792,10 @@ mod tests {
                         });
                         let _ = ws.send(Message::Text(ack.to_string())).await;
                         if cmd == wscmd::RESPONSE || cmd == wscmd::SEND_MSG {
-                            recv_clone.lock().unwrap().push(frame.body.clone().unwrap_or_default());
+                            recv_clone
+                                .lock()
+                                .unwrap()
+                                .push(frame.body.clone().unwrap_or_default());
                         }
                     }
                 }
@@ -756,7 +823,9 @@ mod tests {
                 if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
                     while let Some(Ok(msg)) = futures_util::StreamExt::next(&mut ws).await {
                         let Message::Text(txt) = msg else { continue };
-                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else { continue };
+                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else {
+                            continue;
+                        };
                         let cmd = frame.cmd.clone().unwrap_or_default();
                         cmds_clone.lock().unwrap().push(cmd.clone());
                         let ack = serde_json::json!({
@@ -785,7 +854,9 @@ mod tests {
                     let mut n = 0u32;
                     while let Some(Ok(msg)) = futures_util::StreamExt::next(&mut ws).await {
                         let Message::Text(txt) = msg else { continue };
-                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else { continue };
+                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else {
+                            continue;
+                        };
                         n += 1;
                         // req_id 故意与本地不同
                         let ack = serde_json::json!({
@@ -810,7 +881,9 @@ mod tests {
                 if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
                     while let Some(Ok(msg)) = futures_util::StreamExt::next(&mut ws).await {
                         let Message::Text(txt) = msg else { continue };
-                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else { continue };
+                        let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else {
+                            continue;
+                        };
                         // 无 errcode 字段
                         let ack = serde_json::json!({
                             "cmd": frame.cmd.clone().unwrap_or_default(),
@@ -925,7 +998,10 @@ mod tests {
             &cfg.channels.wecom.bot_secret,
             &url,
         );
-        assert_eq!(await_state(&api, Duration::from_secs(3)).await, LinkState::Authenticated);
+        assert_eq!(
+            await_state(&api, Duration::from_secs(3)).await,
+            LinkState::Authenticated
+        );
         tokio::time::sleep(Duration::from_millis(600)).await;
         let seen = cmds.lock().unwrap().clone();
         assert!(
@@ -943,7 +1019,8 @@ mod tests {
         api.force_close();
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(
-            api.send_frame(NativeStreamApi::send_text_frame("chat", "x")).is_err(),
+            api.send_frame(NativeStreamApi::send_text_frame("chat", "x"))
+                .is_err(),
             "force_close 后不应还能发送（任务已终止、通道已断开）"
         );
     }
@@ -961,27 +1038,52 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert_eq!(channel.api.shared.state(), LinkState::Authenticated, "mock 应回 subscribe ack");
+        assert_eq!(
+            channel.api.shared.state(),
+            LinkState::Authenticated,
+            "mock 应回 subscribe ack"
+        );
 
         // 帧解析（chatid/text/sender）
-        let cb = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": wscmd::CALLBACK,
-            "headers": { "req_id": "cb_1" },
-            "body": {
-                "msgtype": "text",
-                "chatid": "CHAT_001",
-                "sender": { "userid": "zhangsan" },
-                "text": { "content": "什么是 Rust 所有权？" }
-            }
-        }).to_string()).unwrap();
+        let cb = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": wscmd::CALLBACK,
+                "headers": { "req_id": "cb_1" },
+                "body": {
+                    "msgtype": "text",
+                    "chatid": "CHAT_001",
+                    "sender": { "userid": "zhangsan" },
+                    "text": { "content": "什么是 Rust 所有权？" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
         let parsed = WeComStreamChannel::parse_text_frame(&cb).unwrap();
-        assert_eq!(parsed, ("CHAT_001".into(), "zhangsan".into(), "什么是 Rust 所有权？".into()));
+        assert_eq!(
+            parsed,
+            (
+                "CHAT_001".into(),
+                "zhangsan".into(),
+                "什么是 Rust 所有权？".into()
+            )
+        );
 
         // 流式回复两帧
-        channel.latest_frames.lock().unwrap().insert("CHAT_001".into(), cb);
+        channel
+            .latest_frames
+            .lock()
+            .unwrap()
+            .insert("CHAT_001".into(), cb);
         let sid = generate_req_id("stream");
-        channel.reply_chat("CHAT_001", &sid, "Rust 的所有权是", false).await.unwrap();
-        channel.reply_chat("CHAT_001", &sid, "Rust 的所有权是一套内存管理规则……", true).await.unwrap();
+        channel
+            .reply_chat("CHAT_001", &sid, "Rust 的所有权是", false)
+            .await
+            .unwrap();
+        channel
+            .reply_chat("CHAT_001", &sid, "Rust 的所有权是一套内存管理规则……", true)
+            .await
+            .unwrap();
 
         tokio::time::sleep(Duration::from_millis(500)).await;
         let frames = received.lock().unwrap().clone();
@@ -998,32 +1100,44 @@ mod tests {
     /// 非文本帧/缺字段必须被拒，且**给出可诊断的丢弃原因**（不再静默 None）
     #[test]
     fn test_parse_rejects_non_text_with_reason() {
-        let img = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": wscmd::CALLBACK,
-            "headers": { "req_id": "cb_2" },
-            "body": { "msgtype": "image", "chattype": "single",
-                      "from": { "userid": "u" }, "image": { "url": "x" } }
-        }).to_string()).unwrap();
+        let img = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": wscmd::CALLBACK,
+                "headers": { "req_id": "cb_2" },
+                "body": { "msgtype": "image", "chattype": "single",
+                          "from": { "userid": "u" }, "image": { "url": "x" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
         assert_eq!(
             WeComStreamChannel::parse_text_frame(&img).unwrap_err(),
             "非 text 消息（本版本仅处理文本）"
         );
 
-        let no_body = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": wscmd::CALLBACK,
-            "headers": { "req_id": "cb_4" }
-        }).to_string()).unwrap();
+        let no_body = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": wscmd::CALLBACK,
+                "headers": { "req_id": "cb_4" }
+            })
+            .to_string(),
+        )
+        .unwrap();
         assert_eq!(
             WeComStreamChannel::parse_text_frame(&no_body).unwrap_err(),
             "body 非对象或缺失"
         );
 
         // 既无 chatid 也无 from.userid → 无法确定会话
-        let orphan = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": wscmd::CALLBACK,
-            "headers": { "req_id": "cb_5" },
-            "body": { "msgtype": "text", "text": { "content": "hi" } }
-        }).to_string()).unwrap();
+        let orphan = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": wscmd::CALLBACK,
+                "headers": { "req_id": "cb_5" },
+                "body": { "msgtype": "text", "text": { "content": "hi" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
         assert_eq!(
             WeComStreamChannel::parse_text_frame(&orphan).unwrap_err(),
             "既无 chatid 也无 from.userid，无法确定会话"
@@ -1061,17 +1175,21 @@ mod tests {
     /// 群聊：若有显式群 id 字段必须优先采用（而非回退到 userid）
     #[test]
     fn test_parse_prefers_explicit_chat_id() {
-        let frame = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": "aibot_msg_callback",
-            "headers": { "req_id": "g1" },
-            "body": {
-                "chattype": "group",
-                "chatid": "ROOM_42",
-                "from": { "userid": "alice" },
-                "msgtype": "text",
-                "text": { "content": "@bot hi" }
-            }
-        }).to_string()).unwrap();
+        let frame = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": "aibot_msg_callback",
+                "headers": { "req_id": "g1" },
+                "body": {
+                    "chattype": "group",
+                    "chatid": "ROOM_42",
+                    "from": { "userid": "alice" },
+                    "msgtype": "text",
+                    "text": { "content": "@bot hi" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
         let (chat_id, sender, _) = WeComStreamChannel::parse_text_frame(&frame).unwrap();
         assert_eq!(chat_id, "ROOM_42", "显式 chatid 应优先");
         assert_eq!(sender, "alice");
@@ -1080,12 +1198,16 @@ mod tests {
     /// 兼容旧字段名（`sender.userid`）—— 若协议回退或灰度版本仍用该字段
     #[test]
     fn test_parse_accepts_legacy_sender_field() {
-        let frame = serde_json::from_str::<WsFrame>(&serde_json::json!({
-            "cmd": "aibot_msg_callback",
-            "headers": { "req_id": "l1" },
-            "body": { "msgtype": "text", "sender": { "userid": "bob" },
-                      "text": { "content": "hi" } }
-        }).to_string()).unwrap();
+        let frame = serde_json::from_str::<WsFrame>(
+            &serde_json::json!({
+                "cmd": "aibot_msg_callback",
+                "headers": { "req_id": "l1" },
+                "body": { "msgtype": "text", "sender": { "userid": "bob" },
+                          "text": { "content": "hi" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
         let (chat_id, sender, _) = WeComStreamChannel::parse_text_frame(&frame).unwrap();
         assert_eq!(sender, "bob");
         assert_eq!(chat_id, "bob");
@@ -1118,7 +1240,11 @@ mod tests {
         }
         let st = channel.status();
         assert!(st.connected, "认证通过后 connected 应为 true");
-        assert!(st.detail.as_deref().unwrap_or("").contains("已认证"), "detail: {:?}", st.detail);
+        assert!(
+            st.detail.as_deref().unwrap_or("").contains("已认证"),
+            "detail: {:?}",
+            st.detail
+        );
 
         channel.api.force_close();
     }
@@ -1154,12 +1280,18 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            let Ok((stream, _)) = listener.accept().await else { return };
-            let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { return };
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                return;
+            };
             let mut greeted = false;
             while let Some(Ok(msg)) = futures_util::StreamExt::next(&mut ws).await {
                 let Message::Text(txt) = msg else { continue };
-                let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else { continue };
+                let Ok(frame) = serde_json::from_str::<WsFrame>(&txt) else {
+                    continue;
+                };
                 if frame.cmd.as_deref() != Some(wscmd::SUBSCRIBE) || greeted {
                     continue;
                 }
@@ -1202,7 +1334,8 @@ mod tests {
             let tx2 = tx.clone();
             ch.api
                 .on_text_message(move |frame| {
-                    let Ok((chat_id, sender, content)) = WeComStreamChannel::parse_text_frame(frame)
+                    let Ok((chat_id, sender, content)) =
+                        WeComStreamChannel::parse_text_frame(frame)
                     else {
                         return;
                     };
@@ -1210,7 +1343,10 @@ mod tests {
                         return;
                     }
                     cnt.fetch_add(1, Ordering::Relaxed);
-                    frames.lock().unwrap().insert(chat_id.clone(), frame.clone());
+                    frames
+                        .lock()
+                        .unwrap()
+                        .insert(chat_id.clone(), frame.clone());
                     let _ = tx2.send(InboundMessage::new("wecom", &chat_id, &content));
                 })
                 .await;
@@ -1228,7 +1364,10 @@ mod tests {
             ch.latest_frames.lock().unwrap().contains_key("ShenXiaoKe"),
             "待回复帧应按会话键留存（流式回复需透传原帧 req_id）"
         );
-        assert!(ch.msg_count.load(Ordering::Relaxed) >= 1, "status 应上报消息计数");
+        assert!(
+            ch.msg_count.load(Ordering::Relaxed) >= 1,
+            "status 应上报消息计数"
+        );
         ch.api.force_close();
     }
 }

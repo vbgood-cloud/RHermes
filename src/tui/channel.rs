@@ -43,8 +43,15 @@ impl TuiChannel {
         inbound_tx: mpsc::UnboundedSender<InboundMessage>,
     ) -> App {
         let mut app = App::new(
-            mode, dispatcher, memory, skill_engine, resume, config_path,
-            max_memory_md_chars, memories_dir, debug,
+            mode,
+            dispatcher,
+            memory,
+            skill_engine,
+            resume,
+            config_path,
+            max_memory_md_chars,
+            memories_dir,
+            debug,
         );
         app.set_channel_inbound(inbound_tx);
         app

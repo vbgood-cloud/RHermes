@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::tools::wasm_host_functions::HostAccessConfig;
 use super::types::{PluginDescriptor, PluginError, PluginOutput, PluginSource, WasmSandboxConfig};
-use crate::tools::wasm_plugin::WasmPluginTool;
-use crate::tools::Tool; // trait 方法在作用域内才可调用
+use crate::tools::Tool;
+use crate::tools::wasm_host_functions::HostAccessConfig;
+use crate::tools::wasm_plugin::WasmPluginTool; // trait 方法在作用域内才可调用
 
 /// Extism Wasm 沙盒插件（Plugin trait 实现）
 pub struct ExtismPlugin {
@@ -60,7 +60,9 @@ impl super::Plugin for ExtismPlugin {
             .get_or_init(|| PluginDescriptor {
                 name: self.tool.name(),
                 description: self.tool.description(),
-                source: PluginSource::Wasm { path: self.wasm_path.display().to_string() },
+                source: PluginSource::Wasm {
+                    path: self.wasm_path.display().to_string(),
+                },
                 parallel_safe: self.tool.parallel_safe(),
                 version: self.version.clone(),
             })
@@ -73,7 +75,7 @@ impl super::Plugin for ExtismPlugin {
                 // Wasm 约定输出是 JSON 字符串或纯文本
                 match serde_json::from_str::<PluginOutput>(&output) {
                     Ok(po) if po.success => Ok(po),
-                    Ok(po) => Ok(po), // 结构化错误也原样透传
+                    Ok(po) => Ok(po),                       // 结构化错误也原样透传
                     Err(_) => Ok(PluginOutput::ok(output)), // 纯文本 → 包装
                 }
             }
@@ -91,7 +93,8 @@ impl super::Plugin for ExtismPlugin {
         // 都从 wasm_bytes 新建 Plugin 实例，重载只需刷新字节）
         let _ = &self.tool;
         // WasmPluginTool 持有的是加载时的字节快照，真正热重载需要重建 tool
-        Err(PluginError::Config("Wasm 热重载请通过重启进程或重新扫描 plugins/ 实现".into()))
+        Err(PluginError::Config(
+            "Wasm 热重载请通过重启进程或重新扫描 plugins/ 实现".into(),
+        ))
     }
 }
-

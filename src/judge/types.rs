@@ -49,17 +49,26 @@ pub enum Question {
 impl Question {
     /// 便捷构造：Noul 问题
     pub fn noul(instructions: impl Into<String>) -> Self {
-        Self::Noul { instructions: instructions.into(), criteria: None }
+        Self::Noul {
+            instructions: instructions.into(),
+            criteria: None,
+        }
     }
 
     /// 便捷构造：Choice 问题
     pub fn choice(instructions: impl Into<String>, criteria: HashMap<String, String>) -> Self {
-        Self::Choice { instructions: instructions.into(), criteria }
+        Self::Choice {
+            instructions: instructions.into(),
+            criteria,
+        }
     }
 
     /// 便捷构造：Score 问题
     pub fn score(instructions: impl Into<String>, criteria: Vec<String>) -> Self {
-        Self::Score { instructions: instructions.into(), criteria }
+        Self::Score {
+            instructions: instructions.into(),
+            criteria,
+        }
     }
 }
 
@@ -112,7 +121,9 @@ impl TypedAnswer {
     /// (选中项, confidence)（非 Choice 类型返回 None）
     pub fn as_choice(&self) -> Option<(&str, f64)> {
         match self {
-            Self::Choice { choice, confidence, .. } => Some((choice.as_str(), *confidence)),
+            Self::Choice {
+                choice, confidence, ..
+            } => Some((choice.as_str(), *confidence)),
             _ => None,
         }
     }
@@ -122,7 +133,9 @@ impl TypedAnswer {
     /// ⚠️ score 只可做阈值比较，不可当连续分数使用
     pub fn as_score(&self) -> Option<(f64, f64)> {
         match self {
-            Self::Score { score, confidence, .. } => Some((*score, *confidence)),
+            Self::Score {
+                score, confidence, ..
+            } => Some((*score, *confidence)),
             _ => None,
         }
     }
@@ -162,8 +175,14 @@ mod tests {
             Question::noul("The message conveys urgency or time-sensitivity"),
         );
         let mut criteria = HashMap::new();
-        criteria.insert("billing".to_string(), "Payment or subscription issues".to_string());
-        criteria.insert("technical".to_string(), "Bugs or integration problems".to_string());
+        criteria.insert(
+            "billing".to_string(),
+            "Payment or subscription issues".to_string(),
+        );
+        criteria.insert(
+            "technical".to_string(),
+            "Bugs or integration problems".to_string(),
+        );
         questions.insert(
             "department".to_string(),
             Question::choice("Which team should handle this", criteria),

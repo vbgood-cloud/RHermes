@@ -43,7 +43,11 @@ pub fn render_markdown(content: &str) -> Vec<Line<'static>> {
                 let header = if lang.is_empty() {
                     format!(" {:━^width$} ", "", width = 30)
                 } else {
-                    format!(" {lang} {:━^width$}", "", width = 30usize.saturating_sub(lang.len() + 2))
+                    format!(
+                        " {lang} {:━^width$}",
+                        "",
+                        width = 30usize.saturating_sub(lang.len() + 2)
+                    )
                 };
                 lines.push(Line::from(Span::styled(header, code_block_style)));
             } else {
@@ -61,7 +65,10 @@ pub fn render_markdown(content: &str) -> Vec<Line<'static>> {
         }
 
         // ---- 分隔线 ----
-        if !line.is_empty() && line.chars().all(|c| c == '-' || c == '*' || c == '=') && line.len() >= 3 {
+        if !line.is_empty()
+            && line.chars().all(|c| c == '-' || c == '*' || c == '=')
+            && line.len() >= 3
+        {
             lines.push(Line::from(Span::styled(
                 format!("{:━^width$}", "", width = 40),
                 hr_style,
@@ -95,7 +102,10 @@ pub fn render_markdown(content: &str) -> Vec<Line<'static>> {
                     1 | 2 => Modifier::BOLD | Modifier::UNDERLINED,
                     _ => Modifier::BOLD,
                 });
-            lines.push(Line::from(Span::styled(format!("{}. {}", heading_level, text), style)));
+            lines.push(Line::from(Span::styled(
+                format!("{}. {}", heading_level, text),
+                style,
+            )));
             continue;
         }
 
@@ -146,7 +156,10 @@ fn parse_inline(line: &str, list_prefix: Option<&str>, base: &Style) -> Vec<Span
     while pos < len {
         // 检查行内代码 `...`
         if chars[pos] == '`' {
-            let end = chars[pos + 1..].iter().position(|c| *c == '`').map(|i| pos + 1 + i);
+            let end = chars[pos + 1..]
+                .iter()
+                .position(|c| *c == '`')
+                .map(|i| pos + 1 + i);
             if let Some(end_pos) = end {
                 let code: String = chars[pos + 1..end_pos].iter().collect();
                 spans.push(Span::styled(
@@ -168,7 +181,10 @@ fn parse_inline(line: &str, list_prefix: Option<&str>, base: &Style) -> Vec<Span
             while end + 1 < len {
                 if chars[end] == '*' && chars[end + 1] == '*' {
                     let bold_text: String = chars[pos + 2..end].iter().collect();
-                    spans.push(Span::styled(bold_text, Style::default().add_modifier(Modifier::BOLD)));
+                    spans.push(Span::styled(
+                        bold_text,
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ));
                     pos = end + 2;
                     break;
                 }
@@ -226,7 +242,9 @@ mod tests {
         let content = "```rust\nfn main() {}\n```";
         let lines = render_markdown(content);
         assert!(lines.len() >= 3);
-        assert!(lines[0].spans[0].content.contains("rust") || lines[0].spans[0].content.contains("━"));
+        assert!(
+            lines[0].spans[0].content.contains("rust") || lines[0].spans[0].content.contains("━")
+        );
     }
 
     #[test]
@@ -263,7 +281,11 @@ mod tests {
         let lines = render_markdown(md);
         assert_eq!(lines.len(), 1);
         // 应该有粗体、文本、行内代码、文本至少 4 个 span
-        assert!(lines[0].spans.len() >= 3, "expected at least 3 spans, got {}", lines[0].spans.len());
+        assert!(
+            lines[0].spans.len() >= 3,
+            "expected at least 3 spans, got {}",
+            lines[0].spans.len()
+        );
     }
 
     #[test]

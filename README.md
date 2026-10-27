@@ -20,7 +20,6 @@
 | ⚡ **Token 省到极致** | 三段式 Context（Immutable Prefix + Append Log + Scratch），专为 DeepSeek 前缀缓存设计；压缩阈值 0.8、工具结果按工具分级截断 |
 | ⚖️ **Jev 判断层（D18）** | 高频结构化判断（记忆保存 / 技能巡检 / 修复可信度 / 学习反思 / 搜索预筛）接入 System One 决策模型——单次前向出校准概率，300ms 级；纯增益非硬依赖，失败自动回退启发式 |
 | 📚 **知识库学习模式** | `/learn` 一键进出：文档→知识图谱→引导式学习，带遗忘曲线复习（SM-2）、Bento 战绩面板、知识库导入导出，全通道可用 |
-| 🎓 **去中心化教学班** | edu 模式：教师建课/学生认证/多老师多班/iroh gossip P2P 课堂通信/签名白名单与撤销轮换/教师仪表盘，三独立可执行程序 |
 | 🔧 **33 个内置工具** | 文件读写 / ripgrep 搜索 / PDF 解析 / Office 文档(Excel/Word/PPT) / 命令执行 / 子 Agent 委派 / 知识库 kb_* / Wasm 插件 / MCP 远程工具 |
 | 🔌 **统一 Plugin 系统** | Plugin trait + PluginRouter：Extism Wasm 沙盒插件（host functions 权限网关）与 SKILL.md 技能插件同一入口 |
 | 🌐 **多渠道接入** | TUI 终端 / 微信个号 / 企业微信 / Telegram 稳定可用；QQ 已实现未收尾、Web 为半成品（详见「渠道成熟度」） |
@@ -63,14 +62,6 @@ rhermes gateway stop            # 停了
 rhermes                         # TUI 里 /learn <文档或目录> 建库学习
                                 # /learn /stop 退出；/summary 阶段总结
                                 # 复习面板自动按遗忘曲线出题
-
-# 教育模式三件套（超集架构）
-rhermes-teacher init-teacher 张老师          # 教师初始化（必须先做）
-rhermes-teacher course create CS101 数据结构  # 教师建课
-rhermes-teacher serve --all                  # 托管教学班
-rhermes-stu login 2026001 pass               # 学生认证
-rhermes-stu live                             # 进入课堂（多老师多班）
-rhermes edu ...                              # 通用入口也能跑教育命令
 
 # MCP 远程工具
 rhermes mcp setup               # 添加 MCP Server（向导）
@@ -189,21 +180,18 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 测试 | 静态计数 399 个单测（`src/`）+ 6 个集成测试；v0.7.27 实测为 414+6=420，**删除 `cost.rs` 后尚未重测** |
 | 顶层模块 | 15 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram（QQ 未收尾、Web 半成品） |
-| 可执行程序 | rhermes / rhermes-stu / rhermes-teacher 三件套 |
+| 可执行程序 | rhermes / rhermes-gui |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.7.40）
+### 近期亮点（v0.7.9 → v0.8.0）
 
+- **v0.8.0** 移除教育版（edu P2P 教学班）：删除 `src/edu/`、rhermes-stu / rhermes-teacher 两个 bin 与 iroh 依赖族；`/learn` 知识库学习模式完整保留
 - **v0.7.28–40** 企业微信**智能机器人长连接**（D19 · API 模式）：主动 wss 连出、免公网回调、免 AES 加解密；`aibot_subscribe` 认证 + ping 30s 心跳 + 指数退避重连；旧 webhook/轮询链路整体删除；⚠️ 确诊网关按 **TLS 指纹**区别对待 → 必须 `native-tls`
 - **v0.7.36** 删除死代码 `cost.rs`（560 行，全项目零引用）
 - **v0.7.23–27** learn 体验打磨：库名/图谱中文名不再被改写，答题后无响应修复，用户指南完善
 - **v0.7.28** 文档-代码一致性全量审计：修正 24 篇 + 新增 `docs/modules/` 8 篇
 - **v0.7.20–22** D18 判断层 P1–P3：记忆保存、技能巡检、修复可信度、学习反思、搜索预筛五处接入
-- **v0.7.14–15** SectionHost：驱动无关会话宿主，REPL 第一个迁移
-- **v0.7.16** 教师端 AI 答疑循环：自动应答学生提问并广播回班
-- **v0.7.11–13** edu 多老师拓扑 + 身份持久化 + 师端多班托管 + CLI 冒烟缺陷修复
-- **v0.7.9–10** 去中心化 P2P 教学班（iroh）：Topic 隔离 / 签名白名单 / 撤销轮换
 - **v0.7.1–8** `/learn` 知识库学习系统全链路：建库闭环 / 遗忘曲线 SM-2 / 图谱点亮 / 导入导出
 
 详细功能清单见 [FEATURES.md](FEATURES.md)。
@@ -217,7 +205,6 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 功能清单 | [FEATURES.md](FEATURES.md) |
 | 护栏与修复管线 | [docs/guardrails.md](docs/guardrails.md) |
 | `/learn` 知识库学习 | [docs/learn-user-guide.md](docs/learn-user-guide.md) |
-| 教育版（P2P 教学班） | [docs/edu-guide.md](docs/edu-guide.md) |
 | 微信 / 企微接入 | [docs/wechat-setup.md](docs/wechat-setup.md) |
 | 网络代理 | [docs/proxy.md](docs/proxy.md) |
 | 版本历史 | [docs/CHANGELOG.md](docs/CHANGELOG.md) |

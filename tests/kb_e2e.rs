@@ -1,4 +1,3 @@
-
 //! kb_* 工具端到端集成测试（建库 → 学习 → 测验 → 图谱 → 统计 → 列表）
 //! 用独立临时 data_root 避免污染真实数据。
 
@@ -16,9 +15,9 @@ fn setup() {
 #[tokio::test]
 async fn kb_full_workflow() {
     setup();
-    use serde_json::json;
     use rhermes::knowledge::store::REVIEW_FLOOR_DEFAULT;
     use rhermes::tools::{KbCreate, KbGraph, KbLearn, KbList, KbQuiz, KbStatsTool, Tool};
+    use serde_json::json;
 
     let topic = format!("e2e测试库{}", std::process::id());
 
@@ -41,10 +40,13 @@ async fn kb_full_workflow() {
     assert!(learn.contains("所有权"), "应显示后续: {learn}");
 
     // 3. 测验（90 分 → 掌握度 90）
-    let quiz = KbQuiz.execute(json!({
-        "topic": topic, "node": "变量与类型", "score": 90,
-        "question": "测试题", "answer": "测试答"
-    })).await.unwrap();
+    let quiz = KbQuiz
+        .execute(json!({
+            "topic": topic, "node": "变量与类型", "score": 90,
+            "question": "测试题", "answer": "测试答"
+        }))
+        .await
+        .unwrap();
     assert!(quiz.contains("90%"), "{quiz}");
 
     // 4. 再学（应为 所有权 L1）
@@ -63,12 +65,15 @@ async fn kb_full_workflow() {
     assert!(stats.contains("18%"), "5节点一个90%: {stats}"); // 90/5=18
 
     // 7. 统计 HTML
-    let stats2 = stats_tool.execute(json!({"topic": topic, "html": true})).await.unwrap();
+    let stats2 = stats_tool
+        .execute(json!({"topic": topic, "html": true}))
+        .await
+        .unwrap();
     assert!(stats2.contains("Bento 面板 ->"), "{stats2}");
 
     // 8. 列表
     let list = KbList.execute(json!({})).await.unwrap();
-    
+
     assert!(list.contains(&topic), "{list}");
     assert!(list.contains("1/5"), "{list}");
 
@@ -78,13 +83,19 @@ async fn kb_full_workflow() {
 
 #[tokio::test]
 async fn kb_quiz_draw_empty_bank() {
-    use serde_json::json;
     use rhermes::tools::{KbCreate, KbQuiz, Tool};
+    use serde_json::json;
     let topic = format!("e2e题库{}", std::process::id());
-    KbCreate.execute(json!({
-        "topic": topic,
-        "nodes": r#"[{"name":"x","summary":"s"}]"#
-    })).await.unwrap();
-    let out = KbQuiz.execute(json!({"topic": topic, "node": "x", "draw": true})).await.unwrap();
+    KbCreate
+        .execute(json!({
+            "topic": topic,
+            "nodes": r#"[{"name":"x","summary":"s"}]"#
+        }))
+        .await
+        .unwrap();
+    let out = KbQuiz
+        .execute(json!({"topic": topic, "node": "x", "draw": true}))
+        .await
+        .unwrap();
     assert!(out.contains("题库暂无"), "空题库提示: {out}");
 }

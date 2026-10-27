@@ -69,7 +69,10 @@ impl ChannelManager {
     /// 取出入站消息接收端（解除与 ChannelManager 的借用关系）
     /// 调用后 ChannelManager 不再能接收新消息
     pub fn take_inbound_rx(&mut self) -> mpsc::UnboundedReceiver<InboundMessage> {
-        std::mem::replace(&mut self.inbound_rx, mpsc::unbounded_channel::<InboundMessage>().1)
+        std::mem::replace(
+            &mut self.inbound_rx,
+            mpsc::unbounded_channel::<InboundMessage>().1,
+        )
     }
 
     /// 向所有 Channel 广播消息
@@ -108,7 +111,10 @@ impl ChannelManager {
             "channels": statuses,
             "updated_at": chrono::Utc::now().to_rfc3339(),
         });
-        if let Err(e) = std::fs::write(path, serde_json::to_string_pretty(&json).unwrap_or_default()) {
+        if let Err(e) = std::fs::write(
+            path,
+            serde_json::to_string_pretty(&json).unwrap_or_default(),
+        ) {
             tracing::warn!("写入通道状态文件失败: {e}");
         }
     }

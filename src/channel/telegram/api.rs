@@ -25,7 +25,9 @@ impl std::fmt::Display for TgError {
 }
 
 impl From<reqwest::Error> for TgError {
-    fn from(e: reqwest::Error) -> Self { TgError::Http(e) }
+    fn from(e: reqwest::Error) -> Self {
+        TgError::Http(e)
+    }
 }
 
 // ---- 数据类型 ----
@@ -92,23 +94,25 @@ impl TelegramApi {
     pub async fn get_me(&self) -> Result<TgBotInfo, TgError> {
         let url = self.api_url("getMe");
         let resp = self.client.get(&url).send().await?;
-        let body: TgResponse<TgBotInfo> = resp.json().await
+        let body: TgResponse<TgBotInfo> = resp
+            .json()
+            .await
             .map_err(|e| TgError::Parse(format!("{e}")))?;
         if body.ok {
-            body.result.ok_or_else(|| TgError::Api("getMe 返回空结果".into()))
+            body.result
+                .ok_or_else(|| TgError::Api("getMe 返回空结果".into()))
         } else {
-            Err(TgError::Api(body.description.unwrap_or_else(|| "未知错误".into())))
+            Err(TgError::Api(
+                body.description.unwrap_or_else(|| "未知错误".into()),
+            ))
         }
     }
 
     /// Long Polling 获取更新
-    pub async fn get_updates(
-        &self,
-        offset: i64,
-        timeout: u32,
-    ) -> Result<Vec<TgUpdate>, TgError> {
+    pub async fn get_updates(&self, offset: i64, timeout: u32) -> Result<Vec<TgUpdate>, TgError> {
         let url = self.api_url("getUpdates");
-        let resp = self.client
+        let resp = self
+            .client
             .post(&url)
             .json(&serde_json::json!({
                 "offset": offset,
@@ -118,12 +122,16 @@ impl TelegramApi {
             .timeout(std::time::Duration::from_secs(timeout as u64 + 10))
             .send()
             .await?;
-        let body: TgResponse<Vec<TgUpdate>> = resp.json().await
+        let body: TgResponse<Vec<TgUpdate>> = resp
+            .json()
+            .await
             .map_err(|e| TgError::Parse(format!("{e}")))?;
         if body.ok {
             Ok(body.result.unwrap_or_default())
         } else {
-            Err(TgError::Api(body.description.unwrap_or_else(|| "未知错误".into())))
+            Err(TgError::Api(
+                body.description.unwrap_or_else(|| "未知错误".into()),
+            ))
         }
     }
 
@@ -143,45 +151,46 @@ impl TelegramApi {
             payload["parse_mode"] = serde_json::Value::String(pm.into());
         }
         let resp = self.client.post(&url).json(&payload).send().await?;
-        let body: TgResponse<serde_json::Value> = resp.json().await
+        let body: TgResponse<serde_json::Value> = resp
+            .json()
+            .await
             .map_err(|e| TgError::Parse(format!("{e}")))?;
         if body.ok {
             Ok(())
         } else {
-            Err(TgError::Api(body.description.unwrap_or_else(|| "发送失败".into())))
+            Err(TgError::Api(
+                body.description.unwrap_or_else(|| "发送失败".into()),
+            ))
         }
     }
 
     /// 发送聊天动作（如 typing 状态）
-    pub async fn send_chat_action(
-        &self,
-        chat_id: &str,
-        action: &str,
-    ) -> Result<(), TgError> {
+    pub async fn send_chat_action(&self, chat_id: &str, action: &str) -> Result<(), TgError> {
         let url = self.api_url("sendChatAction");
         let payload = serde_json::json!({
             "chat_id": chat_id,
             "action": action,
         });
         let resp = self.client.post(&url).json(&payload).send().await?;
-        let body: TgResponse<serde_json::Value> = resp.json().await
+        let body: TgResponse<serde_json::Value> = resp
+            .json()
+            .await
             .map_err(|e| TgError::Parse(format!("{e}")))?;
         if body.ok {
             Ok(())
         } else {
-            Err(TgError::Api(body.description.unwrap_or_else(|| "未知错误".into())))
+            Err(TgError::Api(
+                body.description.unwrap_or_else(|| "未知错误".into()),
+            ))
         }
     }
 
     /// 发送文档（预留）
     #[allow(dead_code)]
-    pub async fn send_document(
-        &self,
-        chat_id: &str,
-        file_path: &str,
-    ) -> Result<(), TgError> {
+    pub async fn send_document(&self, chat_id: &str, file_path: &str) -> Result<(), TgError> {
         let url = self.api_url("sendDocument");
-        let file = tokio::fs::read(file_path).await
+        let file = tokio::fs::read(file_path)
+            .await
             .map_err(|e| TgError::Parse(format!("读取文件失败: {e}")))?;
         let file_name = std::path::Path::new(file_path)
             .file_name()
@@ -195,12 +204,16 @@ impl TelegramApi {
             .text("chat_id", chat_id.to_string())
             .part("document", part);
         let resp = self.client.post(&url).multipart(form).send().await?;
-        let body: TgResponse<serde_json::Value> = resp.json().await
+        let body: TgResponse<serde_json::Value> = resp
+            .json()
+            .await
             .map_err(|e| TgError::Parse(format!("{e}")))?;
         if body.ok {
             Ok(())
         } else {
-            Err(TgError::Api(body.description.unwrap_or_else(|| "发送文件失败".into())))
+            Err(TgError::Api(
+                body.description.unwrap_or_else(|| "发送文件失败".into()),
+            ))
         }
     }
 }

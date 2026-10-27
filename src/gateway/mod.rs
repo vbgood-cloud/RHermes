@@ -12,30 +12,24 @@ use std::sync::Mutex;
 use crate::channel::ChannelManager;
 use crate::core::Config;
 use crate::core::PathManager;
-use crate::{GatewayCommand, GatewayChannelCommand};
+use crate::{GatewayChannelCommand, GatewayCommand};
 
 /// 处理所有 Gateway 子命令
 pub async fn handle_command(cmd: GatewayCommand, config_path: &Path) -> Result<(), String> {
     match cmd {
-        GatewayCommand::Setup => {
-            setup::run_gateway_setup(config_path)
-        }
-        GatewayCommand::Start => {
-            gateway_start(config_path).await
-        }
-        GatewayCommand::Stop => {
-            gateway_stop(config_path)
-        }
-        GatewayCommand::Status => {
-            gateway_status(config_path)
-        }
-        GatewayCommand::Channel { command } => {
-            match command {
-                GatewayChannelCommand::List => channel_list(config_path),
-                GatewayChannelCommand::Enable { name } => channel_enable_disable(config_path, &name, true),
-                GatewayChannelCommand::Disable { name } => channel_enable_disable(config_path, &name, false),
+        GatewayCommand::Setup => setup::run_gateway_setup(config_path),
+        GatewayCommand::Start => gateway_start(config_path).await,
+        GatewayCommand::Stop => gateway_stop(config_path),
+        GatewayCommand::Status => gateway_status(config_path),
+        GatewayCommand::Channel { command } => match command {
+            GatewayChannelCommand::List => channel_list(config_path),
+            GatewayChannelCommand::Enable { name } => {
+                channel_enable_disable(config_path, &name, true)
             }
-        }
+            GatewayChannelCommand::Disable { name } => {
+                channel_enable_disable(config_path, &name, false)
+            }
+        },
     }
 }
 
@@ -263,7 +257,11 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
             let status_line = format!("{icon} {} {}", st.name, detail);
             tracing::info!("通道状态: {}", status_line);
             if let Some(e) = &st.last_error {
-                let trunc = if e.len() > 40 { format!("{}...", &e[..40]) } else { e.clone() };
+                let trunc = if e.len() > 40 {
+                    format!("{}...", &e[..40])
+                } else {
+                    e.clone()
+                };
                 println!("│    └ 错误: {}", trunc);
                 tracing::error!("通道 {} 错误: {}", st.name, trunc);
             }
@@ -314,7 +312,8 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
                 system_prompt: system_prompt.to_string(),
                 session_config: session_config.clone(),
             };
-            if let Some(scheduler) = crate::scheduler::Scheduler::with_shared(&config, sched_shared) {
+            if let Some(scheduler) = crate::scheduler::Scheduler::with_shared(&config, sched_shared)
+            {
                 let handles = scheduler.start();
                 tracing::info!("[Gateway] ⏰ 定时任务调度器已启动");
                 handles
@@ -337,11 +336,9 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
             config_path.to_path_buf(),
         );
 
-        // 设置教育模式角色
-        router.set_edu_role(&config.edu.role);
-
         // 定期写通道状态文件
-        let status_path = config_path.parent()
+        let status_path = config_path
+            .parent()
             .unwrap_or(Path::new("."))
             .join("home/channel_status.json");
         let channel_mgr_for_status = channel_mgr_arc.clone();
@@ -354,7 +351,11 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 
         // 轮询 inbound 消息
         while let Some(inbound) = inbound_rx.recv().await {
-            tracing::info!("[Gateway] 收到消息 [{}]: {}", inbound.channel, inbound.content);
+            tracing::info!(
+                "[Gateway] 收到消息 [{}]: {}",
+                inbound.channel,
+                inbound.content
+            );
             router.dispatch(inbound).await;
         }
 
@@ -364,7 +365,11 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
         tracing::warn!("Gateway: Transport 未初始化，无法处理消息");
         // 即使无 LLM 也要消费 inbound 并回错，避免 gui/web 等通道消息静默丢失
         while let Some(inbound) = inbound_rx.recv().await {
-            tracing::warn!("[Gateway] 丢弃消息 [{}]: {}", inbound.channel, inbound.content);
+            tracing::warn!(
+                "[Gateway] 丢弃消息 [{}]: {}",
+                inbound.channel,
+                inbound.content
+            );
             if let Some(ch) = channel_mgr.get(&inbound.channel) {
                 let hint = "⚠️ Gateway 未配置 API Key（.env 中设置 *_API_KEY 后重启）";
                 let _ = ch.send_message(&inbound.chat_id, hint).await;
@@ -465,7 +470,8 @@ fn gateway_status(config_path: &Path) -> Result<(), String> {
     println!("│  📁 日志文件: {}", log_file);
 
     // 读取通道状态文件（实时）
-    let status_path = config_path.parent()
+    let status_path = config_path
+        .parent()
         .unwrap_or(Path::new("."))
         .join("home/channel_status.json");
 
@@ -480,13 +486,16 @@ fn gateway_status(config_path: &Path) -> Result<(), String> {
                 if let Some(channels) = json.get("channels").and_then(|v| v.as_array()) {
                     for ch in channels {
                         let name = ch.get("name").and_then(|v| v.as_str()).unwrap_or("?");
-                        let connected = ch.get("connected").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let connected = ch
+                            .get("connected")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         let detail = ch.get("detail").and_then(|v| v.as_str());
                         let msg_count = ch.get("msg_count").and_then(|v| v.as_u64()).unwrap_or(0);
                         let last_error = ch.get("last_error").and_then(|v| v.as_str());
 
                         let icon = if connected { "✅" } else { "❌" };
-                        let mut line = format!("│     {icon} {name:<12}", );
+                        let mut line = format!("│     {icon} {name:<12}",);
                         if let Some(d) = detail {
                             line.push_str(&format!(" {d}"));
                         }
@@ -536,33 +545,75 @@ fn channel_list(config_path: &Path) -> Result<(), String> {
 
     println!("可用通道:");
     println!("  wechat — 微信个号 (iLink Bot)");
-    println!("    启用: {}", if config.channels.wechat.enabled { "✅" } else { "⏹" });
+    println!(
+        "    启用: {}",
+        if config.channels.wechat.enabled {
+            "✅"
+        } else {
+            "⏹"
+        }
+    );
     if config.channels.wechat.enabled {
         println!("    token_path: {}", config.channels.wechat.token_path);
     }
     println!();
     println!("  wecom  — 企业微信 Bot");
-    println!("    启用: {}", if config.channels.wecom.enabled { "✅" } else { "⏹" });
+    println!(
+        "    启用: {}",
+        if config.channels.wecom.enabled {
+            "✅"
+        } else {
+            "⏹"
+        }
+    );
     if config.channels.wecom.enabled {
         println!("    bot_id: {}（长连接模式）", config.channels.wecom.bot_id);
     }
     println!();
     println!("  telegram — Telegram Bot");
-    println!("    启用: {}", if config.channels.telegram.enabled { "✅" } else { "⏹" });
+    println!(
+        "    启用: {}",
+        if config.channels.telegram.enabled {
+            "✅"
+        } else {
+            "⏹"
+        }
+    );
     if config.channels.telegram.enabled {
         let token_display = if config.channels.telegram.bot_token.is_empty() {
             "未配置".into()
         } else {
-            format!("{}...", &config.channels.telegram.bot_token[..8.min(config.channels.telegram.bot_token.len())])
+            format!(
+                "{}...",
+                &config.channels.telegram.bot_token
+                    [..8.min(config.channels.telegram.bot_token.len())]
+            )
         };
         println!("    bot_token: {}", token_display);
     }
     println!();
     println!("  gui — GUI 图形客户端（rhermes-gui 经本机 WebSocket 连接）");
-    println!("    启用: {}", if config.channels.gui.enabled { "✅" } else { "⏹" });
+    println!(
+        "    启用: {}",
+        if config.channels.gui.enabled {
+            "✅"
+        } else {
+            "⏹"
+        }
+    );
     if config.channels.gui.enabled {
-        println!("    地址: ws://{}:{}", config.channels.gui.host, config.channels.gui.port);
-        println!("    令牌: {}", if config.channels.gui.token.is_empty() { "未启用" } else { "已启用" });
+        println!(
+            "    地址: ws://{}:{}",
+            config.channels.gui.host, config.channels.gui.port
+        );
+        println!(
+            "    令牌: {}",
+            if config.channels.gui.token.is_empty() {
+                "未启用"
+            } else {
+                "已启用"
+            }
+        );
     }
     Ok(())
 }
@@ -577,10 +628,16 @@ fn channel_enable_disable(config_path: &Path, name: &str, enable: bool) -> Resul
         "telegram" => config.channels.telegram.enabled = enable,
         "qq" => config.channels.qq.enabled = enable,
         "gui" => config.channels.gui.enabled = enable,
-        _ => return Err(format!("不支持的通道: {name}，可用: wechat, wecom, telegram, qq, gui")),
+        _ => {
+            return Err(format!(
+                "不支持的通道: {name}，可用: wechat, wecom, telegram, qq, gui"
+            ));
+        }
     }
 
-    config.save(config_path).map_err(|e| format!("保存配置失败: {e}"))?;
+    config
+        .save(config_path)
+        .map_err(|e| format!("保存配置失败: {e}"))?;
 
     let action = if enable { "已启用" } else { "已禁用" };
     println!("✅ 通道「{name}」{action}");

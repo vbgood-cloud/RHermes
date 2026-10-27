@@ -19,7 +19,9 @@ impl SearXngEngine {
     pub fn new(base_url: &str, proxy: Option<&str>) -> Self {
         let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0");
+            .user_agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0",
+            );
 
         if let Some(p) = proxy {
             if let Ok(proxy) = reqwest::Proxy::all(p) {
@@ -72,11 +74,30 @@ impl SearXngEngine {
                 arr.iter()
                     .take(max_results)
                     .filter_map(|item| {
-                        let title = item.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string();
-                        let url = item.get("url").and_then(|u| u.as_str()).unwrap_or_default().to_string();
-                        let snippet = item.get("content").and_then(|c| c.as_str()).unwrap_or_default().to_string();
-                        if url.is_empty() && title.is_empty() { None } else {
-                            Some(SearchResult { title, url, snippet, source: "searxng".to_string() })
+                        let title = item
+                            .get("title")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let url = item
+                            .get("url")
+                            .and_then(|u| u.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let snippet = item
+                            .get("content")
+                            .and_then(|c| c.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        if url.is_empty() && title.is_empty() {
+                            None
+                        } else {
+                            Some(SearchResult {
+                                title,
+                                url,
+                                snippet,
+                                source: "searxng".to_string(),
+                            })
                         }
                     })
                     .collect::<Vec<_>>()
@@ -140,7 +161,9 @@ const NAME: &str = "searxng";
 
 #[async_trait]
 impl SearchEngine for SearXngEngine {
-    fn name(&self) -> &str { NAME }
+    fn name(&self) -> &str {
+        NAME
+    }
 
     async fn search(
         &self,
@@ -279,7 +302,11 @@ fn extract_text_by_class(html: &str, classes: &[&str]) -> String {
             if let Some(gt) = rest.find('>') {
                 let after = &rest[gt + 1..];
                 // 找匹配的闭合标签
-                if let Some(end) = after.find("</div>").or_else(|| after.find("</p>")).or_else(|| after.find("</span>")) {
+                if let Some(end) = after
+                    .find("</div>")
+                    .or_else(|| after.find("</p>"))
+                    .or_else(|| after.find("</span>"))
+                {
                     let text = strip_html_tags(&after[..end]);
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {

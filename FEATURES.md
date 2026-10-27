@@ -1,4 +1,4 @@
-# RHermes 功能清单
+﻿# RHermes 功能清单
 
 > RHermes = Reasonix x Hermes：Rust 版自进化终端 AI 编程 Agent
 > 融合极致 Token 缓存优化与自进化学习闭环
@@ -18,8 +18,6 @@
   - 空响应兜底：连续空回复最多补问 2 次（v0.7.25）
   - 动态工具筛选 `select_tools()`（命中不足 5 个时回退全量）与思考强度推断 `infer_reasoning_effort()`
   - 工具输出按工具分级截断（run_command 5000 / web_search 4000 / web_fetch 8000 / read_file 10000 / 默认 5000 字符）
-  - 教育模式：工具白名单 + 学习模式切换（explore/scaffold/locked）
-  - 教育反思闭环：自动生成反思提示、评分并落库
 
 ### 1.2 MemorySystem — 三层长期记忆系统
 - **描述**：基于 SQLite + FTS5 全文索引的三层记忆架构
@@ -94,10 +92,8 @@
 - **源文件**：`src/agent/router.rs`
 - **功能点**：
   - 多用户会话隔离（每个 `channel:chat_id` 独立会话）
-  - 教育课程上下文追踪（`course_contexts` / `course_profiles` / `current_course`）
   - 学生认证身份管理
   - 向导状态管理
-  - 教育模式角色："teacher" / "student" / ""
 
 ### 1.9 SubAgent — 子 Agent 系统
 - **描述**：主 Agent 将子任务委托给独立的子 Agent 执行
@@ -141,7 +137,7 @@
   - **Volatile Scratch** — 每轮重置（思考/计划/临时状态，不发送到上游）
   - 三条不变式：Prefix 一次计算 / Log 只追加 / Scratch 蒸馏后才能进入 Log
   - 压缩机制：达到 80% token 阈值时自动将中间历史压缩为结构化摘要（6 段式：Goal/Decisions/Files/Commands/Errors/Pending）
-  - 热更新系统提示（edu 学习模式切换时重建 prefix）
+  - 热更新系统提示（如知识库学习模式切换时重建 prefix）
   - Context 窗口统计（prefix_len / log_len / scratch_count）
   - `build_request_body()` 构建 API 请求 JSON
 
@@ -161,7 +157,7 @@
 - **功能点**：
   - `config.toml` — 非敏感配置（模型/地址/超时/通道/MCP/搜索/代理等）
   - `.env` — 敏感配置（API Key / Bot Token / Secret）
-  - 所有配置结构：API、Provider、请求超时、记忆、调试、显示、Agent行为、熔断器、通道(企业微信/微信/Telegram/QQ)、代理、Gateway、定时任务、WASM插件、MCP客户端、搜索引擎、教育模式、LiteParse
+  - 所有配置结构：API、Provider、请求超时、记忆、调试、显示、Agent行为、熔断器、通道(企业微信/微信/Telegram/QQ)、代理、Gateway、定时任务、WASM插件、MCP客户端、搜索引擎、LiteParse
   - 生成带注释的配置模板
   - API Key 写入 `.env`，永不落入 `config.toml`
   - 自动检测配置文件不存在时返回默认值
@@ -522,84 +518,10 @@
   - `rhermes gateway <start|stop|status|channel|setup>` — 守护进程管理
   - `rhermes mcp setup|remove|list|import` — MCP 客户端管理（**无 `add`**，添加走交互式 `setup`）
   - `rhermes config init|check` — 配置管理
-  - `rhermes edu student|teacher` — 教育模式
 
 ---
 
-## 13. 教育模式 (edu/)
-
-### 13.1 课程管理系统
-- **描述**：教育模式中的课程配置与 Profile 管理
-- **源文件**：`src/edu/course.rs`
-- **功能点**：
-  - 三种学习模式：`explore` / `scaffold` / `locked`
-  - `CourseProfile` — 课程参数配置（工具白名单/学习模式/系统提示/课程编号）
-  - `CourseContext` — 课程上下文（助教步骤/难度级别/课后反思/定时提醒）
-  - `SwCommand` — 斜杠命令解析（切换课程/查看进度/反思/总结等）
-  - `format_course_list()` — 课程列表展示
-
-### 13.2 学生认证系统
-- **描述**：教育模式下的学生身份认证
-- **源文件**：`src/edu/auth.rs`
-- **功能点**：
-  - `authenticate()` — 学号+密码认证
-  - `validate_token()` — Token 验证
-  - `interactive_auth()` — 交互式认证流程
-  - 支持登录/注册/退出
-
-### 13.3 教师仪表盘
-- **描述**：教师端 Web 管理界面
-- **源文件**：`src/edu/dashboard.rs`
-- **功能点**：
-  - 基于端口的 HTTP Dashboard
-  - 学生管理界面
-  - 成绩/进度展示
-  - 课程设置管理
-
-### 13.4 学习反思闭环
-- **描述**：自动化的学生反思评分系统
-- **源文件**：`src/edu/reflection.rs`
-- **功能点**：
-  - `ReflectionScore` — 多维评分结构（depth/accuracy/relevance/reflection/overall）
-  - `generate_reflection_prompt()` — 根据对话历史自动生成反思提示
-  - `pick_template_reflection()` — 根据使用工具选择反思模板
-  - `evaluate_reflection()` — 对反思文本评分（0.0-1.0）
-  - `evaluate_question_quality()` — 评估提问质量
-  - `generate_growth_report()` — 生成学习成长报告
-
-### 13.5 P2P 课堂网络
-- **描述**：基于 iroh 的去中心化课堂网络
-- **源文件**：`src/edu/p2p.rs`
-- **功能点**：
-  - `ClassroomMessage` 枚举（Heartbeat/Announce/Broadcast/Assignment/Submit/Grade）
-  - `CourseBrief` / `LessonBrief` / `AssignmentBrief` 数据结构
-  - `encode_course_code()` / `validate_course_code()` — 课程码编码与验证
-  - 消息序列化
-
-### 13.6 数据存储
-- **描述**：教育模式 SQLite 数据存储层
-- **源文件**：`src/edu/store.rs`
-- **功能点**：
-  - `EduStore` — 完整 CRUD 操作：
-  - 学生管理：`add_student()` / `get_student()` / `update_student()` / `delete_student()`
-  - 课程管理：`add_course()` / `get_courses()` / `update_course()`
-  - 成绩管理：`add_grade()` / `get_grades()` / `get_student_grades()`
-  - 出勤记录：`record_attendance()` / `get_attendance()`
-  - 反思记录：`save_reflection_journal()` / `get_reflection_journals()`
-  - 认证 Token 管理：`save_token()` / `validate_token()` / `revoke_token()`
-
-### 13.7 安装向导
-- **描述**：教育模式初始化流程
-- **源文件**：`src/edu/setup.rs`
-- **功能点**：
-  - `SetupState` 状态机（欢迎/角色选择/教师配置/学生配置/完成）
-  - 交互式安装引导
-
-### 13.8 E2E 测试
-- **描述**：教育模式端到端测试
-- **源文件**：`src/edu/e2e_tests.rs`
-
-### 13.9 初始化向导 (init.rs)
+## 13. 初始化向导 (init.rs)
 - **描述**：首次使用时的交互式配置引导
 - **源文件**：`src/init.rs`
 - **功能点**：
@@ -629,8 +551,6 @@ rhermes mcp list                # 列出 MCP Server
 rhermes mcp import              # 从 .mcp.json 导入
 rhermes config init             # 生成配置模板
 rhermes config check            # 检查配置完整性
-rhermes edu student             # 启动学生模式
-rhermes edu teacher             # 启动教师模式
 ```
 
 ---
@@ -645,7 +565,6 @@ rhermes edu teacher             # 启动教师模式
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
 | 通信通道 | 6 种在册；可用 4 种（TUI/微信/企微/Telegram），QQ 未收尾、Web 半成品 |
 | MCP 传输 | 3 种（stdio/SSE/Direct） |
-| 教育子模块 | 25 个文件（21 个顶层 + net/ 4 个） |
 | 测试 | 静态计数 399 个单测（`src/`）+ 6 集成；v0.7.27 实测 414+6=420，**删除 `cost.rs` 后尚未重测** |
 | 危险命令黑名单 | 75 条（48 危险模式 + 27 链式绕过） |
 | 学习模式 | 3 种（explore/scaffold/locked） |

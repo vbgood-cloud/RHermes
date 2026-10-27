@@ -3,6 +3,16 @@
 > ⚠️ **发布状态（2026-10-15 核对）**：已发布的最新版为 **v0.7.27**（tag `v0.7.27` → `521ba66`，2026-10-01）。
 > 下列 **v0.7.28 – v0.7.41 全部为「本地未发布」** —— 提交已在本地 `master` 上，但**未推送远端、未打 tag**。
 
+## v0.8.0 — 2026-10-27
+
+### 移除教育版（breaking）
+- **删除 `src/edu/` 全模块**（P2P 教学班、师生认证、反思闭环、教师仪表板）及 `tests/edu_p2p_e2e.rs`
+- **删除 `rhermes-stu` / `rhermes-teacher` 两个 bin** 与对应 CLI（`rhermes edu ...`、teacher/stu 命令族）；`src/bin/` 仅剩 `rhermes_gui.rs`
+- **依赖瘦身**：移除 iroh / iroh-gossip / iroh-blobs / blake3 / hex / bytes / anyhow / postcard
+- **代码摘除**：`Config.edu`（EduConfig 族）、SessionRouter 的 edu 切课/分流/班级推送、AgentSession 的学习模式白名单与反思闭环、init 向导教育配置项、TUI edu 斜杠命令
+- **`/learn` 知识库学习模式完整保留**（kb_* 工具、SM-2 复习、图谱、Bento 面板），不受影响
+- 部署目录 `e:\ai\stu\`、`e:\ai\teacher\` 为旧版遗留，保留不动，不再更新
+
 ## v0.7.41 — 2026-10-15
 
 ### 修复

@@ -80,7 +80,12 @@ impl ChannelSink {
         channel_name: String,
         chat_id: String,
     ) -> Self {
-        Self { channel_mgr, channel_name, chat_id, buffer: Mutex::new(String::new()) }
+        Self {
+            channel_mgr,
+            channel_name,
+            chat_id,
+            buffer: Mutex::new(String::new()),
+        }
     }
 
     /// 剥离思考流残留：session 层把 reasoning 用 format_thinking_block 注入正文流，
@@ -95,9 +100,8 @@ impl ChannelSink {
         let mut s = re.replace_all(text, "").to_string();
         // 成对 <think>…</think>：flush 时已是完整文本，整块删除内容而非仅删标记
         static THINK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let think = THINK.get_or_init(|| {
-            regex::Regex::new(r"(?s)<think>.*?</think>").expect("静态正则必合法")
-        });
+        let think = THINK
+            .get_or_init(|| regex::Regex::new(r"(?s)<think>.*?</think>").expect("静态正则必合法"));
         s = think.replace_all(&s, "").to_string();
         // 跨 chunk 残留的孤立标记：仅删字面量
         s = s.replace("<think>", "").replace("</think>", "");
@@ -107,13 +111,20 @@ impl ChannelSink {
     async fn flush_buffer(&self) {
         let text = {
             let mut buf = self.buffer.lock().unwrap();
-            if buf.is_empty() { return; }
+            if buf.is_empty() {
+                return;
+            }
             std::mem::take(&mut *buf)
         };
         let text = Self::strip_thinking(&text);
         if let Some(ch) = self.channel_mgr.get(&self.channel_name) {
             if let Err(e) = ch.send_message(&self.chat_id, &text).await {
-                tracing::warn!("{} flush_buffer 发送失败 (chat_id={}): {}", self.channel_name, self.chat_id, e);
+                tracing::warn!(
+                    "{} flush_buffer 发送失败 (chat_id={}): {}",
+                    self.channel_name,
+                    self.chat_id,
+                    e
+                );
             }
         } else {
             tracing::warn!("通道 {} 未注册，无法发送消息", self.channel_name);
@@ -124,15 +135,21 @@ impl ChannelSink {
 #[async_trait]
 impl EventSink for ChannelSink {
     async fn on_chunk(&self, text: &str) {
-        if let Ok(mut buf) = self.buffer.lock() { buf.push_str(text); }
+        if let Ok(mut buf) = self.buffer.lock() {
+            buf.push_str(text);
+        }
     }
     async fn on_tool_calls(&self, calls: &[ToolCallData]) {
-        let details: String = calls.iter()
+        let details: String = calls
+            .iter()
             .map(|c| format!("{}({})", c.name, c.arguments))
             .collect::<Vec<_>>()
             .join(", ");
         if let Some(ch) = self.channel_mgr.get(&self.channel_name) {
-            if let Err(e) = ch.send_message(&self.chat_id, &format!("🔧 正在执行: {}", details)).await {
+            if let Err(e) = ch
+                .send_message(&self.chat_id, &format!("🔧 正在执行: {}", details))
+                .await
+            {
                 tracing::warn!("{} on_tool_calls 发送失败: {}", self.channel_name, e);
             }
         }
@@ -140,12 +157,20 @@ impl EventSink for ChannelSink {
     async fn on_tool_result(&self, name: &str, _output: &str, duration_ms: u64, success: bool) {
         let icon = if success { "✅" } else { "❌" };
         if let Some(ch) = self.channel_mgr.get(&self.channel_name) {
-            if let Err(e) = ch.send_message(&self.chat_id, &format!("  {} {} ({}ms)", icon, name, duration_ms)).await {
+            if let Err(e) = ch
+                .send_message(
+                    &self.chat_id,
+                    &format!("  {} {} ({}ms)", icon, name, duration_ms),
+                )
+                .await
+            {
                 tracing::warn!("{} on_tool_result 发送失败: {}", self.channel_name, e);
             }
         }
     }
-    async fn on_done(&self) { self.flush_buffer().await; }
+    async fn on_done(&self) {
+        self.flush_buffer().await;
+    }
     async fn on_typing(&self) {
         if let Some(ch) = self.channel_mgr.get(&self.channel_name) {
             if let Err(e) = ch.send_typing(&self.chat_id).await {
@@ -155,7 +180,10 @@ impl EventSink for ChannelSink {
     }
     async fn on_error(&self, error: &str) {
         if let Some(ch) = self.channel_mgr.get(&self.channel_name) {
-            if let Err(e) = ch.send_message(&self.chat_id, &format!("❌ {}", error)).await {
+            if let Err(e) = ch
+                .send_message(&self.chat_id, &format!("❌ {}", error))
+                .await
+            {
                 tracing::warn!("{} on_error 发送失败: {}", self.channel_name, e);
             }
         }

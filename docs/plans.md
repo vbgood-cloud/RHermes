@@ -1,4 +1,4 @@
-# RHermes 开发计划存档
+﻿# RHermes 开发计划存档
 
 > 本文件记录项目里程碑状态与架构决策。
 >
@@ -29,7 +29,7 @@
 | | MCP 客户端（stdio/SSE/Direct 三传输） | ✅ |
 | | 统一 Plugin 系统（Extism Wasm + SKILL.md） | ✅ |
 | 教学与学习 | `/learn` 知识库学习（图谱/遗忘曲线/Bento/导入导出） | ✅ v0.7.1–v0.7.8 |
-| | edu 去中心化教学班（iroh P2P + 多老师） | ✅ v0.7.9–v0.7.16 |
+| | ~~edu 去中心化教学班（iroh P2P + 多老师）~~ **v0.8.0 已移除** | ✅ v0.7.9–v0.7.16（v0.8.0 删除） |
 | | Jev 判断层（D18 P0–P3） | ✅ v0.7.18–v0.7.22 |
 
 ---
@@ -105,7 +105,7 @@ volatile_scratch:  思考/计划/临时状态（每轮重置，蒸馏后才进 L
 **状态**：✅ 已实现  
 **决策**：TOML 格式，嵌套配置节。当前 **19 段**：
 `api` / `providers` / `request` / `memory` / `debug` / `display` / `agent` / `provider_pool` /
-`channels` / `proxy` / `gateway` / `scheduler` / `wasm` / `mcp` / `search` / `edu` /
+`channels` / `proxy` / `gateway` / `scheduler` / `wasm` / `mcp` / `search` /
 `liteparse` / `knowledge` / `jev`
 
 ### ADR-008：可移动模式锚点 = exe 目录
@@ -118,7 +118,7 @@ volatile_scratch:  思考/计划/临时状态（每轮重置，蒸馏后才进 L
 **决策**：Jev 判断层只做「加分项」—— 任何失败 / 置信不足一律回退启发式，
 绝不因判断层不可用而改变行为（所有错误路径吞成 `None`，无 panic）。
 
-### ADR-010：edu 采用 iroh 双 ALPN + 签名白名单
+### ADR-010：edu 采用 iroh 双 ALPN + 签名白名单（已于 v0.8.0 随教育版整体移除，历史决策存档）
 **状态**：✅ 已实现（v0.7.9+）  
 **决策**：`/class-auth/1.0`（开放认证）+ `/class-app/1.0`（受控业务）双 ALPN；
 成员表由教师 Ed25519 签名（`ALLOWLIST_VERSION = 1`），纪元单调防回放；

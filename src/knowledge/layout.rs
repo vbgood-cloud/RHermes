@@ -28,7 +28,11 @@ pub fn compute_layers(snapshot: &GraphSnapshot) -> HashMap<String, i64> {
     }
 
     let mut layers: HashMap<&str, i64> = HashMap::new();
-    let mut queue: VecDeque<&str> = indegree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
+    let mut queue: VecDeque<&str> = indegree
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(n, _)| *n)
+        .collect();
     for n in &queue {
         layers.insert(n, 0);
     }
@@ -57,7 +61,10 @@ pub fn compute_layers(snapshot: &GraphSnapshot) -> HashMap<String, i64> {
         layers.entry(n).or_insert(max_layer + 1);
     }
 
-    layers.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    layers
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect()
 }
 
 /// SVG 布局坐标：每层一行，层内均分水平位置并整体居中。
@@ -75,10 +82,15 @@ pub fn compute_positions(snapshot: &GraphSnapshot) -> HashMap<String, (f64, f64)
     by_layer.sort_by_key(|(l, _)| *l);
 
     const NODE_W: f64 = 170.0; // 节点框宽
-    const GAP_X: f64 = 34.0;   // 水平间距
-    const GAP_Y: f64 = 110.0;  // 层间距
+    const GAP_X: f64 = 34.0; // 水平间距
+    const GAP_Y: f64 = 110.0; // 层间距
 
-    let max_count = by_layer.iter().map(|(_, v)| v.len()).max().unwrap_or(1).max(1);
+    let max_count = by_layer
+        .iter()
+        .map(|(_, v)| v.len())
+        .max()
+        .unwrap_or(1)
+        .max(1);
     let total_w = max_count as f64 * NODE_W + (max_count - 1) as f64 * GAP_X;
     let margin_x = 40.0;
     let margin_y = 70.0;
@@ -97,9 +109,18 @@ pub fn compute_positions(snapshot: &GraphSnapshot) -> HashMap<String, (f64, f64)
 }
 
 /// 画布尺寸（宽, 高）
-pub fn canvas_size(snapshot: &GraphSnapshot, positions: &HashMap<String, (f64, f64)>) -> (f64, f64) {
-    let max_x = positions.values().map(|(x, _)| x + 170.0 + 40.0).fold(0.0_f64, f64::max);
-    let max_y = positions.values().map(|(_, y)| y + 60.0 + 60.0).fold(0.0_f64, f64::max);
+pub fn canvas_size(
+    snapshot: &GraphSnapshot,
+    positions: &HashMap<String, (f64, f64)>,
+) -> (f64, f64) {
+    let max_x = positions
+        .values()
+        .map(|(x, _)| x + 170.0 + 40.0)
+        .fold(0.0_f64, f64::max);
+    let max_y = positions
+        .values()
+        .map(|(_, y)| y + 60.0 + 60.0)
+        .fold(0.0_f64, f64::max);
     let _ = snapshot;
     (max_x.max(600.0), max_y.max(320.0))
 }
@@ -115,15 +136,26 @@ mod tests {
             nodes: nodes
                 .iter()
                 .map(|(n, l)| NodeRow {
-                    id: 0, name: n.to_string(), summary: String::new(),
-                    layer: *l, mastery: 0, review_count: 0, quiz_count: 0,
-                    stability: 1.0, last_review: None, effective_mastery: 0,
+                    id: 0,
+                    name: n.to_string(),
+                    summary: String::new(),
+                    layer: *l,
+                    mastery: 0,
+                    review_count: 0,
+                    quiz_count: 0,
+                    stability: 1.0,
+                    last_review: None,
+                    effective_mastery: 0,
                     easiness: 2.5,
                 })
                 .collect(),
             edges: edges
                 .iter()
-                .map(|(f, t)| EdgeRow { from: f.to_string(), to: t.to_string(), relation: "依赖".into() })
+                .map(|(f, t)| EdgeRow {
+                    from: f.to_string(),
+                    to: t.to_string(),
+                    relation: "依赖".into(),
+                })
                 .collect(),
         }
     }
@@ -139,7 +171,10 @@ mod tests {
 
     #[test]
     fn test_diamond() {
-        let s = snap(&[("a", 0), ("b", 0), ("c", 0), ("d", 0)], &[("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")]);
+        let s = snap(
+            &[("a", 0), ("b", 0), ("c", 0), ("d", 0)],
+            &[("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")],
+        );
         let l = compute_layers(&s);
         assert_eq!(l["a"], 0);
         assert_eq!(l["b"], 1);

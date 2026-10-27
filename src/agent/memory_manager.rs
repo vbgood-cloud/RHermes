@@ -335,7 +335,11 @@ mod tests {
     #[test]
     fn test_intercept() {
         let manager = setup_manager();
-        assert!(manager.intercept("read_file", r#"{"path":"test.txt"}"#).is_none());
+        assert!(
+            manager
+                .intercept("read_file", r#"{"path":"test.txt"}"#)
+                .is_none()
+        );
         assert!(manager.intercept("unknown_tool", "").is_none());
     }
 }

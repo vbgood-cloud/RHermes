@@ -10,9 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
-
 
 use crate::core::Config;
 // Re-export ApiMessage from core (single definition)
@@ -296,16 +295,18 @@ pub fn default_tools() -> Vec<ToolDef> {
 
 /// 从 ToolRegistry 动态生成工具定义列表
 pub fn tools_from_registry(registry: &crate::tools::ToolRegistry) -> Vec<ToolDef> {
-    registry.all_entries().iter().map(|(name, tool)| {
-        ToolDef {
+    registry
+        .all_entries()
+        .iter()
+        .map(|(name, tool)| ToolDef {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: name.clone(),
                 description: tool.description(),
                 parameters: param_defs_to_json(tool.parameters()),
             },
-        }
-    }).collect()
+        })
+        .collect()
 }
 
 /// 将 ParamDef 列表转换为 JSON Schema
@@ -521,7 +522,10 @@ impl DeepSeekClient {
 
     /// 聊天完成（非流式）
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ApiError> {
-        let url = format!("{}/chat/completions", self.config.api.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/chat/completions",
+            self.config.api.base_url.trim_end_matches('/')
+        );
 
         let mut req = request;
         req.stream = false;
@@ -554,7 +558,10 @@ impl DeepSeekClient {
         request: ChatRequest,
         tx: tokio::sync::mpsc::UnboundedSender<ApiEvent>,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/chat/completions", self.config.api.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/chat/completions",
+            self.config.api.base_url.trim_end_matches('/')
+        );
 
         let mut req = request;
         req.stream = true;
@@ -626,11 +633,14 @@ impl DeepSeekClient {
                                     // 合并工具调用（跨 chunk 按 index 组装）
                                     if let Some(ref calls) = choice.delta.tool_calls {
                                         for tc in calls {
-                                            let entry = tool_acc.entry(tc.index).or_insert_with(|| ToolCallData {
-                                                id: String::new(),
-                                                name: String::new(),
-                                                arguments: String::new(),
-                                            });
+                                            let entry =
+                                                tool_acc.entry(tc.index).or_insert_with(|| {
+                                                    ToolCallData {
+                                                        id: String::new(),
+                                                        name: String::new(),
+                                                        arguments: String::new(),
+                                                    }
+                                                });
                                             if let Some(ref id) = tc.id {
                                                 if !id.is_empty() {
                                                     entry.id = id.clone();
@@ -703,7 +713,10 @@ impl DeepSeekClient {
 
     /// 查询账户余额（人民币元）
     pub async fn get_balance(&self) -> Result<f64, ApiError> {
-        let url = format!("{}/user/balance", self.config.api.base_url.trim_end_matches('/'));
+        let url = format!(
+            "{}/user/balance",
+            self.config.api.base_url.trim_end_matches('/')
+        );
         let resp = self
             .http
             .get(&url)
@@ -743,10 +756,7 @@ impl DeepSeekClient {
             HeaderValue::from_str(&format!("Bearer {}", self.config.api_key))
                 .expect("无效的 API Key"),
         );
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers
     }
 }
@@ -980,6 +990,9 @@ mod tests {
         let sse_data = r#"{"choices":[{"delta":{"content":null},"finish_reason":"tool_calls"}]}"#;
         let chunk: StreamChunk = serde_json::from_str(sse_data).unwrap();
         assert!(chunk.choices[0].delta.content.is_none());
-        assert_eq!(chunk.choices[0].finish_reason.as_deref(), Some("tool_calls"));
+        assert_eq!(
+            chunk.choices[0].finish_reason.as_deref(),
+            Some("tool_calls")
+        );
     }
 }
