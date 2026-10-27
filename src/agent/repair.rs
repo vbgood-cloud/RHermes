@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::ResponseToolCall;
 
@@ -562,6 +562,20 @@ impl RepairPipeline {
         }
         all_calls.extend(scavenged);
 
+        // ---- 工序 1b: Flatten 还原 — dot-notation 参数还原为嵌套 ----
+        // 模型有时会把深层嵌套参数自行压平成 {"a.b": 1} 的形式；
+        // dispatch 前统一还原为 {"a": {"b": 1}}，工具端按嵌套 schema 正常取参。
+        // 仅当对象里确实存在含 "." 的键时才触发（避免误伤正常含点键名的工具）。
+        for call in &mut all_calls {
+            if let Value::Object(map) = &call.arguments {
+                let has_dot_key = map.keys().any(|k| k.contains('.'));
+                if has_dot_key {
+                    call.arguments = FlattenRepair::unflatten(&call.arguments);
+                    actions.push(RepairAction::RestoredNested);
+                }
+            }
+        }
+
         // ---- 工序 3: Truncation — 补全截断 ----
         let repaired_content = TruncationRepair::repair(content);
         if repaired_content != content {
@@ -588,6 +602,49 @@ impl RepairPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{ResponseToolCall, ResponseToolFunction};
+
+    /// 工序 1b（生产接线验证）：API 返回的 tool_calls 若带 dot-notation 参数，
+    /// repair_with_api 应还原为嵌套结构并记录 RestoredNested 动作。
+    #[test]
+    fn test_repair_with_api_restores_flattened_nested_args() {
+        let mut pipeline = RepairPipeline::default();
+        let api_calls = vec![ResponseToolCall {
+            id: "call-1".into(),
+            call_type: Some("function".into()),
+            function: ResponseToolFunction {
+                name: "write_file".into(),
+                arguments: r#"{"path":"a.txt","opts.overwrite":true,"opts.mode":"force"}"#.into(),
+            },
+        }];
+        let resp = pipeline.repair_with_api("", Some(&api_calls));
+        assert!(resp.actions.contains(&RepairAction::RestoredNested));
+        let call = &resp.tool_calls[0];
+        assert_eq!(call.arguments["path"], json!("a.txt"));
+        assert_eq!(call.arguments["opts"]["overwrite"], json!(true));
+        assert_eq!(call.arguments["opts"]["mode"], json!("force"));
+        assert!(call.arguments.get("opts.overwrite").is_none());
+    }
+
+    /// 正常嵌套参数（无 dot-key）不应触发还原。
+    #[test]
+    fn test_repair_with_api_keeps_normal_nested_args() {
+        let mut pipeline = RepairPipeline::default();
+        let api_calls = vec![ResponseToolCall {
+            id: "call-2".into(),
+            call_type: Some("function".into()),
+            function: ResponseToolFunction {
+                name: "write_file".into(),
+                arguments: r#"{"path":"a.txt","opts":{"overwrite":true}}"#.into(),
+            },
+        }];
+        let resp = pipeline.repair_with_api("", Some(&api_calls));
+        assert!(!resp.actions.contains(&RepairAction::RestoredNested));
+        assert_eq!(
+            resp.tool_calls[0].arguments["opts"]["overwrite"],
+            json!(true)
+        );
+    }
 
     // ---- Flatten ----
 

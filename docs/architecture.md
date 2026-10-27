@@ -460,7 +460,7 @@ rhermes                       # TUI
 | 项 | 位置 | 状态 |
 |----|------|------|
 | ~~`cost.rs` 五机制~~ | ~~`src/cost.rs`~~ | ✅ **已于 v0.7.36（`47ba060`）整体删除**（560 行全项目零引用）；成本统计由 `api::Usage` 承担 |
-| Repair 的 Flatten 工序 | `agent/repair.rs` | ⚠️ 生产路径不调用，仅单测覆盖 |
+| ~~Repair 的 Flatten 工序~~ | `agent/repair.rs` | ✅ **v0.8.1 已接生产**：repair_with_api 对含 dot-key 的参数自动 unflatten（RestoredNested），配 2 条单测 |
 | `ApiEvent::Thinking` / `ProviderMeta` | `provider/transport.rs` | ⚠️ 有消费者无生产者（读到的值进了空块） |
 | `DeepSeekClient` | `api/mod.rs:494` | ⚠️ 死代码，与 `provider::DeepSeekTransport` 重复 |
 | `OutboundMessage` | `channel/types.rs:38` | ⚠️ 定义后零引用 |
