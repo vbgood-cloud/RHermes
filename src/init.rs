@@ -1,4 +1,4 @@
-﻿//! RHermes init 命令 —— 交互式初始化向导
+//! RHermes init 命令 —— 交互式初始化向导
 //!
 //! 引导用户完成首次配置：API Key、模型选择、部署方式。
 
@@ -56,18 +56,19 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // ── 步骤 1: 创建数据目录 ──
+    // Portable 部署：home/ 与 config.toml 始终锚定到 exe 目录，
+    // 从任意 CWD 启动（含双击）都不改变数据落点。
     println!("【步骤 1/5】数据目录");
-    println!("   📦 所有数据保存在 ./home/ 目录");
+    println!("   📦 所有数据保存在可执行文件旁的 home/ 目录");
     println!();
 
-    let cwd = std::env::current_dir()?;
-    let home_dir = cwd.join("home");
+    let path_mgr = PathManager::detect();
+    let home_dir = path_mgr.data_root().to_path_buf();
     if home_dir.exists() {
         println!("   ℹ home/ 目录已存在: {}", home_dir.display());
     } else {
         println!("   📁 将创建 home/ 目录: {}", home_dir.display());
     }
-    let path_mgr = PathManager::with_root(cwd.clone());
     path_mgr.ensure_dirs()?;
 
     println!();
@@ -285,7 +286,11 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
         let ws_default = if !agent_config.workspace.is_empty() {
             agent_config.workspace.clone()
         } else {
-            cwd.to_string_lossy().to_string()
+            // workspace 默认值取当前工作目录（用户视角的“项目目录”）
+            std::env::current_dir()
+                .unwrap_or_else(|_| path_mgr.exe_dir().to_path_buf())
+                .to_string_lossy()
+                .to_string()
         };
         let workspace: String = Input::with_theme(&ColorfulTheme::default())
             .with_prompt("工作目录（Agent 文件操作限制在此目录，留空=不限制）")

@@ -544,12 +544,13 @@ impl WeChatChannel {
                 return Some(t.clone());
             }
         }
-        // 2. 再从文件读
-        let path = &self.config.channels.wechat.token_path;
-        if path.is_empty() {
+        // 2. 再从文件读（相对路径锚定到 exe 目录，保证可移动性）
+        let raw = &self.config.channels.wechat.token_path;
+        if raw.is_empty() {
             return None;
         }
-        match std::fs::read_to_string(path) {
+        let path = crate::core::PathManager::detect().resolve_runtime_path(raw);
+        match std::fs::read_to_string(&path) {
             Ok(content) => {
                 let token = content.trim().to_string();
                 if token.is_empty() {
@@ -572,12 +573,16 @@ impl WeChatChannel {
         if let Ok(mut cache) = self.bot_token.lock() {
             *cache = Some(token.to_string());
         }
-        // 写入文件
-        let path = &self.config.channels.wechat.token_path;
-        if path.is_empty() {
+        // 写入文件（相对路径锚定到 exe 目录）
+        let raw = &self.config.channels.wechat.token_path;
+        if raw.is_empty() {
             return;
         }
-        if let Err(e) = std::fs::write(path, token) {
+        let path = crate::core::PathManager::detect().resolve_runtime_path(raw);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(&path, token) {
             tracing::warn!("WeChat: 保存 token 到文件失败: {e}");
         }
     }
@@ -588,12 +593,13 @@ impl WeChatChannel {
         if let Ok(mut cache) = self.bot_token.lock() {
             *cache = None;
         }
-        // 清除文件
-        let path = &self.config.channels.wechat.token_path;
-        if path.is_empty() {
+        // 清除文件（相对路径锚定到 exe 目录）
+        let raw = &self.config.channels.wechat.token_path;
+        if raw.is_empty() {
             return;
         }
-        let _ = std::fs::remove_file(path);
+        let path = crate::core::PathManager::detect().resolve_runtime_path(raw);
+        let _ = std::fs::remove_file(&path);
     }
 
     /// 执行扫码登录流程
@@ -605,10 +611,12 @@ impl WeChatChannel {
             let (qr_display, img_data) = self.fetch_qrcode().await?;
             let qrcode_hash = Self::extract_qrcode_param(&qr_display);
 
-            // 2. 保存二维码图片
-            let qr_path = "wechat_qrcode.png";
-            let mut file =
-                std::fs::File::create(qr_path).map_err(|e| format!("创建二维码文件失败: {e}"))?;
+            // 2. 保存二维码图片（写到 exe 目录旁，可移动，不污染 CWD）
+            let qr_path = crate::core::PathManager::detect()
+                .exe_dir()
+                .join("wechat_qrcode.png");
+            let mut file = std::fs::File::create(&qr_path)
+                .map_err(|e| format!("创建二维码文件失败: {e}"))?;
             file.write_all(&img_data)
                 .map_err(|e| format!("写入二维码文件失败: {e}"))?;
             drop(file);
@@ -618,7 +626,7 @@ impl WeChatChannel {
             if qr_display.starts_with("http") {
                 println!("  扫码链接: {}", qr_display);
             }
-            println!("  二维码已保存至: {}", qr_path);
+            println!("  二维码已保存至: {}", qr_path.display());
             println!("========================================================");
 
             // 在控制台显示 ASCII 二维码（二维码更新时同步刷新）

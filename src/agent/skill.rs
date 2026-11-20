@@ -208,7 +208,10 @@ impl Skill {
                 };
             }
         };
-        let config = crate::core::Config::load(Path::new("")).unwrap_or_default();
+        // 配置从 exe 目录加载（可移动），不再依赖 CWD
+        let config =
+            crate::core::Config::load(crate::core::PathManager::detect().config_path())
+                .unwrap_or_default();
         let context = format!("{}\n\n## 任务\n{}", self.body, arguments);
         crate::agent::run_sub_agent(&context, "", &config, transport).await
     }

@@ -3272,9 +3272,13 @@ pub async fn full_registry(
     }
 
     // ── WASM 插件注册（Tool 直挂，向后兼容）──
+    // plugins_dir 相对路径锚定到 exe 目录，保证可移动部署
+    let plugins_dir = crate::core::PathManager::detect()
+        .resolve_runtime_path(&config.wasm.plugins_dir);
     if config.wasm.enabled {
+        let plugins_dir_str = plugins_dir.to_string_lossy().to_string();
         let wasm_tools =
-            crate::tools::wasm_plugin::load_plugins(&config.wasm.plugins_dir, &config.wasm);
+            crate::tools::wasm_plugin::load_plugins(&plugins_dir_str, &config.wasm);
         if !wasm_tools.is_empty() {
             registry = registry.register_all(wasm_tools);
         }
@@ -3286,7 +3290,6 @@ pub async fn full_registry(
             max_memory: config.wasm.max_memory,
             timeout_ms: config.wasm.timeout_ms,
         };
-        let plugins_dir = std::path::PathBuf::from(&config.wasm.plugins_dir);
         let n = crate::plugin::init_plugin_router(&plugins_dir, &sandbox).await;
         if n > 0 {
             tracing::info!("PluginRouter: {n} 个插件（run_plugin 工具可用）");

@@ -1,4 +1,4 @@
-﻿# RHermes — 终端 AI 编程 Agent（Rust）
+# RHermes — 终端 AI 编程 Agent（Rust）
 
 DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行工具调度、长期记忆与自主技能进化。
 
@@ -34,6 +34,7 @@ src/
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    三段式 Context (prefix/log/scratch)
+│   ├── archive.rs    上下文压缩事件归档 (compressions/YYYY-MM-DD.jsonl)
 │   ├── path.rs       PathManager (可移动模式)
 │   ├── prefix_cache.rs  前缀缓存管理器 (DeepSeek prefix cache)
 │   └── http_client.rs   代理感知 HTTP 客户端工厂
@@ -62,6 +63,7 @@ src/
 ├── plugin/           WASM 插件宿主 (extism) + skill.md 适配器；插件文件放仓库根 plugins/
 ├── scheduler/        Cron 定时任务调度器
 ├── gateway/          守护进程模式
+├── judge/            Jev 判断层 (D18: 门面 + 客户端 + 类型；纯增益非硬依赖, 失败即回退)
 ├── tui/mod.rs        ratatui 终端 UI (~2200 行)
 ├── debug.rs          调试日志缓冲区
 └── init.rs           交互式初始化向导
@@ -87,6 +89,8 @@ src/
 - D17: 分层网络代理方案 — 详见 [`docs/decisions/D17-proxy.md`](docs/decisions/D17-proxy.md)
 - D18: Jev 决策模型集成方案（判断层） — 详见 [`docs/decisions/D18-jev-judge.md`](docs/decisions/D18-jev-judge.md)
 - D19: 企微机器人切换智能机器人长连接（stream 模式，免回调） — 详见 [`docs/decisions/D19-wecom-stream.md`](docs/decisions/D19-wecom-stream.md)
+- D21: TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect + 渲染缓存） — 详见 [`docs/decisions/D21-tui-ratatui-030.md`](docs/decisions/D21-tui-ratatui-030.md)
+- D22: Portable 可移动性收口（运行时路径全部锚定 exe 目录 + package_portable.ps1） — 详见 [`docs/decisions/D22-portable-exe-anchoring.md`](docs/decisions/D22-portable-exe-anchoring.md)
 
 ### 构建产物部署（每次编译后必须执行）
 

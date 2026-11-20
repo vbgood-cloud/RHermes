@@ -64,6 +64,29 @@ impl PathManager {
         &self.data_root
     }
 
+    /// 返回可执行文件所在目录（config.toml / .env / rhermes.log 的位置）
+    pub fn exe_dir(&self) -> &Path {
+        &self.exe_dir
+    }
+
+    /// 把配置里的相对路径锚定到 `exe_dir`
+    ///
+    /// 可移动模式下 `config.toml` 里的 `home/gateway.pid`、`home/wechat_token.txt`
+    /// 这类相对路径必须相对**可执行文件**解析，而不是进程 CWD——否则从快捷方式、
+    /// 资源管理器双击、或 `cd /d` 之外的目录启动时，PID/日志/token 会写到别处。
+    /// 绝对路径原样返回；空串原样返回（调用方负责判空）。
+    pub fn resolve_runtime_path(&self, path: &str) -> PathBuf {
+        if path.is_empty() {
+            return PathBuf::new();
+        }
+        let p = Path::new(path);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            self.exe_dir.join(p)
+        }
+    }
+
     // ---- 子路径访问器 ----
 
     /// 主配置文件路径（与可执行文件同目录）
@@ -178,5 +201,44 @@ mod tests {
         assert!(pm.sessions_dir().exists());
         assert!(pm.logs_dir().exists());
         assert!(pm.cache_dir().exists());
+    }
+
+    #[test]
+    fn test_resolve_runtime_path() {
+        let tmp = setup_temp_dir();
+        let root = tmp.path().join("portable");
+        fs::create_dir_all(&root).unwrap();
+
+        let pm = PathManager::with_root(root.clone());
+
+        // 相对路径 → 锚定到 exe_dir
+        assert_eq!(
+            pm.resolve_runtime_path("home/gateway.pid"),
+            root.join("home").join("gateway.pid")
+        );
+        assert_eq!(pm.resolve_runtime_path("plugins"), root.join("plugins"));
+
+        // 绝对路径 → 原样返回（Windows 与 Unix 各自的形态）
+        let abs_win = r"D:\deploy\rhermes\home\gateway.pid";
+        assert_eq!(pm.resolve_runtime_path(abs_win).to_str().unwrap(), abs_win);
+        let abs_unix = "/opt/rhermes/home/gateway.pid";
+        assert!(pm.resolve_runtime_path(abs_unix).is_absolute());
+
+        // 空串 → 空 PathBuf（调用方负责判空）
+        assert_eq!(pm.resolve_runtime_path(""), PathBuf::new());
+    }
+
+    #[test]
+    fn test_exe_dir_accessor() {
+        let tmp = setup_temp_dir();
+        let root = tmp.path().join("portable2");
+        fs::create_dir_all(&root).unwrap();
+
+        let pm = PathManager::with_root(root.clone());
+        assert_eq!(pm.exe_dir(), root.as_path());
+
+        // 日志/二维码等运行时产物应落到 exe_dir，而不是 CWD
+        let log = pm.exe_dir().join("rhermes.log");
+        assert!(log.starts_with(&root));
     }
 }

@@ -1,4 +1,4 @@
-﻿//! RHermes Gateway 守护进程
+//! RHermes Gateway 守护进程
 //!
 //! 无 TUI 的后台运行模式，通过 Channel 系统连接微信/企业微信等外部通道。
 //! 支持 start/stop/status/channel 子命令管理。
@@ -38,9 +38,9 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
     let config = Config::load(config_path).map_err(|e| format!("配置加载失败: {e}"))?;
     let path_mgr = PathManager::detect();
 
-    // 检查 PID 文件 — 避免重复启动
-    let pid_file = &config.gateway.pid_file;
-    if let Ok(pid_str) = std::fs::read_to_string(pid_file) {
+    // 检查 PID 文件 — 避免重复启动（相对路径锚定到 exe 目录，保证可移动性）
+    let pid_file = path_mgr.resolve_runtime_path(&config.gateway.pid_file);
+    if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
         let pid = pid_str.trim();
         if !pid.is_empty() {
             // 在 Windows 上检查进程是否存在
@@ -58,10 +58,10 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 
     // 写 PID 文件
     let pid = std::process::id().to_string();
-    if let Some(parent) = Path::new(pid_file).parent() {
+    if let Some(parent) = pid_file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建 PID 目录失败: {e}"))?;
     }
-    std::fs::write(pid_file, &pid).map_err(|e| format!("写入 PID 文件失败: {e}"))?;
+    std::fs::write(&pid_file, &pid).map_err(|e| format!("写入 PID 文件失败: {e}"))?;
     tracing::info!("Gateway 已启动, PID: {}", pid);
 
     // --- 初始化公共组件 ---
@@ -186,15 +186,19 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
     // 扫码登录（使用 iter()，不冲突因为 rx 已被取出）
     for ch in channel_mgr.iter() {
         if let Some((qr_text, img_data)) = ch.login_qrcode().await {
-            let qr_path = format!("wechat_qrcode.{}.png", ch.name());
+            // 二维码写到 exe 目录旁（可移动），不污染 CWD
+            let qr_path = path_mgr
+                .exe_dir()
+                .join(format!("wechat_qrcode.{}.png", ch.name()));
+            let qr_display = qr_path.to_string_lossy().to_string();
             if let Err(e) = std::fs::write(&qr_path, &img_data) {
                 tracing::warn!("保存二维码图片失败: {e}");
             } else {
                 let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &qr_path])
+                    .args(["/C", "start", "", &qr_display])
                     .spawn();
-                println!("📱 {} 二维码已保存至: {}", ch.name(), qr_path);
-                tracing::info!("📱 {} 二维码已保存至: {}", ch.name(), qr_path);
+                println!("📱 {} 二维码已保存至: {}", ch.name(), qr_display);
+                tracing::info!("📱 {} 二维码已保存至: {}", ch.name(), qr_display);
             }
 
             // 如果是 URL，打印链接方便复制
@@ -383,13 +387,14 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 /// 停止 Gateway 守护进程
 fn gateway_stop(config_path: &Path) -> Result<(), String> {
     let config = Config::load(config_path).map_err(|e| format!("配置加载失败: {e}"))?;
-    let pid_file = &config.gateway.pid_file;
+    // 相对路径锚定到 exe 目录（可移动性）
+    let pid_file = crate::core::PathManager::detect().resolve_runtime_path(&config.gateway.pid_file);
 
-    if !Path::new(pid_file).exists() {
+    if !pid_file.exists() {
         return Err("Gateway 未在运行（PID 文件不存在）".into());
     }
 
-    let pid = std::fs::read_to_string(pid_file)
+    let pid = std::fs::read_to_string(&pid_file)
         .map_err(|e| format!("读取 PID 文件失败: {e}"))?
         .trim()
         .to_string();
@@ -403,11 +408,11 @@ fn gateway_stop(config_path: &Path) -> Result<(), String> {
         .map_err(|e| format!("停止进程失败: {e}"))?;
 
     if status.success() {
-        let _ = std::fs::remove_file(pid_file);
+        let _ = std::fs::remove_file(&pid_file);
         println!("✅ Gateway 已停止");
     } else {
         println!("⚠ 停止 Gateway 失败，PID 文件可能已过时");
-        let _ = std::fs::remove_file(pid_file);
+        let _ = std::fs::remove_file(&pid_file);
     }
 
     Ok(())
@@ -416,15 +421,17 @@ fn gateway_stop(config_path: &Path) -> Result<(), String> {
 /// 查看 Gateway 运行状态
 fn gateway_status(config_path: &Path) -> Result<(), String> {
     let config = Config::load(config_path).map_err(|e| format!("配置加载失败: {e}"))?;
-    let pid_file = &config.gateway.pid_file;
-    let log_file = &config.gateway.log_file;
+    // 相对路径锚定到 exe 目录（可移动性）
+    let path_mgr = crate::core::PathManager::detect();
+    let pid_file = path_mgr.resolve_runtime_path(&config.gateway.pid_file);
+    let log_file = path_mgr.resolve_runtime_path(&config.gateway.log_file);
 
     println!("┌────────────────────────────────────────────┐");
     println!("│        RHermes Gateway 运行状态              │");
     println!("├────────────────────────────────────────────┤");
 
     // 检查进程是否存活
-    let process_running = if let Ok(pid_str) = std::fs::read_to_string(pid_file) {
+    let process_running = if let Ok(pid_str) = std::fs::read_to_string(&pid_file) {
         let pid = pid_str.trim();
         #[cfg(target_os = "windows")]
         {
@@ -459,8 +466,8 @@ fn gateway_status(config_path: &Path) -> Result<(), String> {
         false
     };
 
-    println!("│  📁 PID 文件: {}", pid_file);
-    println!("│  📁 日志文件: {}", log_file);
+    println!("│  📁 PID 文件: {}", pid_file.display());
+    println!("│  📁 日志文件: {}", log_file.display());
 
     // 读取通道状态文件（实时）
     let status_path = config_path

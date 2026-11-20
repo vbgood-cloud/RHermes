@@ -261,8 +261,11 @@ impl AgentSession {
                     .unwrap_or_else(|| "unknown".into());
                 self.context
                     .compress(CONTEXT_WINDOW, compress_ratio, |_| summary);
+                // 归档到 data_root/compressions/（可移动），不再写到 CWD
+                let archive_root =
+                    crate::core::PathManager::detect().data_root().to_path_buf();
                 crate::core::archive_compression(
-                    &std::path::Path::new("."),
+                    &archive_root,
                     &session_id,
                     round,
                     msg_count,

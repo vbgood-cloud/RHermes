@@ -1,4 +1,4 @@
-﻿//! RHermes — Reasonix 的省 Token 肌肉 + Hermes 的自进化大脑 + Rust 的零开销骨架
+//! RHermes — Reasonix 的省 Token 肌肉 + Hermes 的自进化大脑 + Rust 的零开销骨架
 //!
 //! 终端 AI 编程 Agent，融合极致 Token 缓存优化与自进化学习闭环。
 //!
@@ -64,13 +64,29 @@ impl Write for MultiWriter {
 // 日志初始化
 // ---------------------------------------------------------------------------
 
+/// 日志文件名（放在可执行文件同目录，保证可移动模式下不污染启动目录）
+pub const LOG_FILE_NAME: &str = "rhermes.log";
+
+/// 返回日志文件的绝对路径（`<exe_dir>/rhermes.log`）
+///
+/// 可移动模式的关键约束：日志**不能**用相对路径打开，否则会写进进程 CWD，
+/// 从快捷方式/其它目录启动时日志会散落到任意位置。
+pub fn log_file_path() -> std::path::PathBuf {
+    PathManager::detect().exe_dir().join(LOG_FILE_NAME)
+}
+
 /// 初始化日志系统（所有应用入口共用）
 pub fn init_logging() {
+    // 关键：日志路径必须在订阅者建立**之前**解析一次。
+    // 若在 writer 闭包内调用 log_file_path()，detect() 里的 tracing::info!
+    // 会与 writer 形成「事件→建writer→detect→新事件→建writer…」无限互递归，
+    // 订阅器初始化后的第一个事件就会把 main 线程栈打爆（release 直接栈溢出）。
+    let log_path = log_file_path();
     let make_writer = move || -> Box<dyn Write + Send + 'static> {
         if let Ok(file) = OpenOptions::new()
             .create(true)
             .append(true)
-            .open("rhermes.log")
+            .open(&log_path)
         {
             Box::new(MultiWriter {
                 writers: vec![Box::new(std::io::stderr()), Box::new(file)],
@@ -232,11 +248,11 @@ enum DebugCommand {
 pub async fn run_default_app() {
     init_logging();
 
-    // 日志文件版本标记
+    // 日志文件版本标记（与 init_logging 写入同一文件，绝对路径）
     let log_file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open("rhermes.log")
+        .open(log_file_path())
         .ok();
     let _ = log_file
         .as_ref()
@@ -644,21 +660,22 @@ async fn run_code(resume: bool) {
     // ── 扫码登录：检查所有 Channel 是否需要二维码 ──
     for ch in channel_mgr.iter() {
         if let Some((qr_text, img_data)) = ch.login_qrcode().await {
-            // 保存二维码图片
-            let qr_path = "wechat_qrcode.png";
-            if let Err(e) = std::fs::write(qr_path, &img_data) {
+            // 保存二维码图片（写到 exe 目录旁，可移动，不污染 CWD）
+            let qr_path = path_mgr.exe_dir().join("wechat_qrcode.png");
+            let qr_display = qr_path.to_string_lossy().to_string();
+            if let Err(e) = std::fs::write(&qr_path, &img_data) {
                 tracing::warn!("保存二维码图片失败: {e}");
             } else {
                 // 跨平台打开图片查看器
                 let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", qr_path])
+                    .args(["/C", "start", "", &qr_display])
                     .spawn();
-                tracing::info!("二维码已保存至: {}", qr_path);
+                tracing::info!("二维码已保存至: {}", qr_display);
             }
             // 在 TUI 中显示 ASCII 二维码
             app.messages.push(tui::Message::system(format!(
                 "📱 微信扫码登录 — 二维码已保存到: {}",
-                qr_path
+                qr_display
             )));
             let qr_lines = crate::tui::render_ascii_qr(&qr_text);
             for line in &qr_lines {
