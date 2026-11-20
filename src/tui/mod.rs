@@ -6,6 +6,7 @@
 pub mod channel;
 mod markdown;
 mod qrcode;
+mod render_cache;
 pub use qrcode::render_ascii_qr;
 
 use std::io::{self, stdout};
@@ -25,7 +26,9 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{
+        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+    },
 };
 use tokio::sync::mpsc;
 
@@ -70,7 +73,6 @@ use crate::channel::InboundMessage;
 use crate::core::Config;
 use crate::core::Context;
 use crate::tools::ToolDispatcher;
-use crate::tui::markdown::render_markdown;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -311,6 +313,10 @@ pub struct App {
     last_provider_meta: Option<crate::api::ProviderMeta>,
     /// 是否展示思考流（默认开启，/thinking 命令切换）
     show_thinking: bool,
+
+    // ---- 渲染缓存（P2b：避免每帧重复解析 Markdown / 重复计算行数） ----
+    /// 消息渲染缓存：key = 消息内容指纹 + 宽度
+    render_cache: crate::tui::render_cache::RenderCache,
 }
 
 /// 可用命令列表（命令, 说明）
@@ -440,6 +446,7 @@ impl App {
             thinking_buffer: String::new(),
             last_provider_meta: None,
             show_thinking: true,
+            render_cache: crate::tui::render_cache::RenderCache::default(),
         };
         app.stats.mode = mode.to_string();
 
@@ -1842,7 +1849,7 @@ impl App {
 
     // ---- 渲染 ----
 
-    fn render(&self, frame: &mut Frame) {
+    fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -1904,7 +1911,7 @@ impl App {
         frame.render_widget(bar, area);
     }
 
-    fn render_main_panel(&self, frame: &mut Frame, area: Rect) {
+    fn render_main_panel(&mut self, frame: &mut Frame, area: Rect) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -1913,13 +1920,21 @@ impl App {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
-        // ---- 计算每条消息的视觉高度 ----
+        // ---- 计算每条消息的视觉高度（宽度感知 + 渲染缓存） ----
         struct MsgBlock {
             role: Role,
             prefix_style: (Color, Modifier),
             content: String,
             content_rows: usize,
+            /// 是否为流式块（渲染走纯文本快路径）
+            streaming: bool,
         }
+
+        // 内容宽度：内容渲染在 chunks[1]，占满 inner 宽度（前缀是独立一行，不缩进内容）。
+        // 预留最右 1 列给滚动条，避免滚动条压住正文最后一列。
+        // 注意：这里的宽度必须与下方实际渲染的 Paragraph 宽度一致，否则折行数会算错、
+        // 滚动位置随之漂移。
+        let content_width = inner.width.saturating_sub(1).max(1);
 
         let mut blocks: Vec<MsgBlock> = Vec::new();
 
@@ -1929,23 +1944,32 @@ impl App {
                 Role::Assistant => (Color::Cyan, Modifier::BOLD),
                 Role::System => (Color::Yellow, Modifier::DIM),
             };
-            let content_rows = msg.content.lines().count().max(1);
+            // 已完成的消息走完整 Markdown 解析，行数按真实折行测量
+            let content_rows = self
+                .render_cache
+                .get(&msg.content, content_width, false)
+                .rows;
             blocks.push(MsgBlock {
                 role: msg.role.clone(),
                 prefix_style: (color, modifier),
                 content: msg.content.clone(),
                 content_rows,
+                streaming: false,
             });
         }
 
-        // 流式缓冲
+        // 流式缓冲：流式期间走纯文本快路径（避免每个 chunk 都重新跑 syntect）
         if self.running && !self.streaming_buffer.is_empty() {
-            let stream_rows = self.streaming_buffer.lines().count().max(1);
+            let stream_rows = self
+                .render_cache
+                .get(&self.streaming_buffer, content_width, true)
+                .rows;
             blocks.push(MsgBlock {
                 role: Role::Assistant,
                 prefix_style: (Color::Cyan, Modifier::BOLD),
                 content: self.streaming_buffer.clone(),
                 content_rows: stream_rows + 1, // +1 for cursor
+                streaming: true,
             });
         }
 
@@ -1954,13 +1978,16 @@ impl App {
         // 每条 = prefix(1) + content_rows + 空行分隔(1)
         let total_rows: usize = blocks.iter().map(|b| 1 + b.content_rows + 1).sum();
 
-        // 滚动偏移：从底部开始显示
+        // 滚动偏移：从底部开始显示。
+        // 把 clamp 后的值写回 scroll_offset，否则 PageUp 连按会让内部偏移无限增大，
+        // 表现为「先滚不动、再突然跳回」，指示器数字也会与实际不符。
         let scroll = if total_rows > visible_height {
             self.scroll_offset
                 .min(total_rows.saturating_sub(visible_height))
         } else {
             0
         };
+        self.scroll_offset = scroll;
 
         // ---- 从尾部往前跳过 scroll 行（从底部向上滚动） ----
         let mut skip_remain = scroll;
@@ -1997,7 +2024,6 @@ impl App {
                 width: inner.width,
                 height: block_end - block_start,
             };
-
             // 子布局：prefix(1) + content(n) + separator(1)
             let content_rows = b.content_rows as u16;
             let chunks = Layout::vertical([
@@ -2006,6 +2032,14 @@ impl App {
                 Constraint::Length(1),
             ])
             .split(block_rect);
+
+            // 内容区右移出 1 列给滚动条，宽度与 content_width 保持一致
+            let content_rect = Rect {
+                x: chunks[1].x,
+                y: chunks[1].y,
+                width: content_width,
+                height: chunks[1].height,
+            };
 
             // 前缀行
             let prefix = match b.role {
@@ -2026,12 +2060,18 @@ impl App {
                 chunks[0],
             );
 
-            // 内容（Markdown 渲染为带样式的 Line）
+            // 内容（已渲染的行，来自缓存，避免每帧重解析）
             if !b.content.is_empty() {
-                let md_lines = render_markdown(&b.content);
+                let md_lines = self
+                    .render_cache
+                    .get(&b.content, content_width, b.streaming)
+                    .lines
+                    .clone();
                 frame.render_widget(
-                    Paragraph::new(Text::from(md_lines)).style(Style::default().fg(Color::White)),
-                    chunks[1],
+                    Paragraph::new(Text::from(md_lines))
+                        .style(Style::default().fg(Color::White))
+                        .wrap(Wrap { trim: false }),
+                    content_rect,
                 );
             }
 
@@ -2059,23 +2099,21 @@ impl App {
             y_pos += h;
         }
 
-        // 滚动指示器
-        if self.scroll_offset > 0 {
-            let scroll_bar = Paragraph::new(Line::from(Span::styled(
-                format!("   ↑ 已滚动 {} 行 ↑", self.scroll_offset),
-                Style::default()
-                    .fg(Color::DarkGray)
-                    .add_modifier(Modifier::DIM),
-            )));
-            frame.render_widget(
-                scroll_bar,
-                Rect {
-                    x: inner.x,
-                    y: inner.y,
-                    width: inner.width,
-                    height: 1,
-                },
-            );
+        // 滚动条：贴在右侧边框内沿，位置/长度精确反映当前视口
+        if total_rows > visible_height {
+            let max_scroll = total_rows.saturating_sub(visible_height);
+            // ratatui 的 ScrollbarState 以「内容长度 + 视口位置」驱动，
+            // 这里用 content_length = max_scroll + 1 让滑块在两端都能贴边。
+            let mut sb_state = ScrollbarState::new(max_scroll + 1)
+                .position(scroll)
+                .viewport_content_length(visible_height);
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .style(Style::default().fg(Color::DarkGray))
+                .begin_symbol(Some("↑"))
+                .end_symbol(Some("↓"))
+                .track_symbol(Some("│"))
+                .thumb_symbol("▐");
+            frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
         }
     }
 

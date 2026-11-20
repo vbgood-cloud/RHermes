@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "rhermes"
 version = "0.8.2"
 edition = "2024"
@@ -54,8 +54,11 @@ cron = "0.13"
 extism = "1.5"
 ureq = { version = "2", features = ["json"] }
 
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+crossterm = "0.29"
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5", default-features = false, features = ["parsing", "plist-load", "dump-load", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 qrcodegen = "1.8.0"
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 axum = { version = "0.8" }
