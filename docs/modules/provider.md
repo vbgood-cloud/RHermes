@@ -1,6 +1,6 @@
 # Provider 层（`src/provider/`）
 
-> 4 个文件 · 938 行。把「调 AI」抽象为 `Transport` trait，再叠加**熔断 + 降级**的 `ProviderPool`。
+> 4 个文件 · 1,201 行。把「调 AI」抽象为 `Transport` trait，再叠加**熔断 + 加权轮询**的 `ProviderPool`。
 > 代码：`provider/mod.rs` · `provider/transport.rs`（`Transport` + `DeepSeekTransport`）·
 > `provider/pool.rs`（`ProviderPool` + `CircuitBreaker`）· `provider/factory.rs`（`create_transport` / `create_main_transport`）
 > 相关：`api/mod.rs`（请求/响应/事件类型）· 代理见 `docs/proxy.md`
@@ -28,18 +28,17 @@ HTTP 客户端由 `create_proxied_client(&config.proxy, "llm", timeout)` 创建�
 
 持有 `Vec<ProviderEntry>`，每个条目 = `transport + CircuitBreaker + weight`。
 
-### 选择策略：**主 provider 优先 + 熔断降级轮询**
+### 选择策略：**加权轮询（smooth WRR）+ 熔断降级**
 
 ```
 next_healthy():
-  ① providers[0].is_healthy()  → 用它        ← 主 provider 优先
-  ② 否则 index.fetch_add(1) 起点，环形扫描 idx != 0 的健康者   ← 降级轮询
-  ③ 全不可用 → None
+  ① 用 nginx 平滑加权轮询算法在健康 provider 中选一个（weight 越大，分到的请求越多）
+  ② weight = 0 的 provider 被排除在轮询之外
+  ③ 全部不健康（熔断中）→ None
 ```
 
-> 🔴 **不是加权轮询**。`ProviderEntry.weight` 字段**只被写入、从不被读取**（死字段）。
-> `provider/mod.rs` 与 `pool.rs` 顶部的文档注释仍写「加权轮询 / weight」，**与实际实现不符**——见审计报告缺陷 A2。
-> 实际 `factory.rs` 给主 provider 传 `weight=10`、fallback 传 `weight=1`，但该值未被使用。
+> `ProviderEntry.weight` 是**生效的配置**：`factory.rs` 从 `[providers.<name>].weight` 读取——
+> 主 provider 缺省（或 0）回落 `10`，fallback 缺省 `1`，可在 `config.toml` 按 provider 显式配置。
 
 ### 熔断器（`CircuitBreaker`）
 
@@ -106,6 +105,5 @@ DSML 检测：正文里一旦出现 `DSML` 标记，**停止发文本**并累积
 
 - **`max_retries()` 硬编码 3**，不受配置影响。
 - **流式无重试**（见上）。
-- **`weight` 死字段**（见上）。
 - **`ProviderMeta` 无生产者**：`ApiEvent::ProviderMeta` 结构已定义、TUI 有渲染分支，但 transport 从不发送。
 - **`api/mod.rs::DeepSeekClient` 是另一套旧客户端**（未被 `provider/` 使用），属历史遗留。

@@ -64,7 +64,7 @@ create_proxied_client(config, feature, timeout)
 
 | 功能 | key | 生成模板默认值 | 影响范围 |
 |------|------|--------|---------|
-| AI API 调用 | `llm` | `true` | `DeepSeekTransport`（所有 Provider）+ edu 教师答疑运行时 |
+| AI API 调用 | `llm` | `true` | `DeepSeekTransport`（所有 Provider） |
 | 网络搜索 | `web_search` | `true` | DuckDuckGo / Bing / Serper 搜索引擎 |
 | 网页抓取 | `web_fetch` | `true` | `web_fetch` 工具 |
 | 判断层（Jev） | `jev` | —（缺省即 `false`） | D18 判断层 HTTP 客户端 |

@@ -40,7 +40,8 @@ rs_files.sort()
 info = {}
 for rel, full in rs_files:
     src = open(full, encoding="utf-8", errors="replace").read()
-    lines = src.count("\n") + 1
+    # wc -l 口径：数换行符；仅当末行无换行时补 1（旧写法 count+1 会每文件虚报 1 行）
+    lines = src.count("\n") + (1 if src and not src.endswith("\n") else 0)
 
     # 内部模块依赖：use crate::xxx / use super:: 父级 / pub mod
     deps = set()

@@ -1,4 +1,4 @@
-﻿# RHermes
+# RHermes
 
 > **RHermes** = **R**easonix + **Hermes**，也是 Rust 版 Hermes。
 
@@ -22,7 +22,7 @@
 | 📚 **知识库学习模式** | `/learn` 一键进出：文档→知识图谱→引导式学习，带遗忘曲线复习（SM-2）、Bento 战绩面板、知识库导入导出，全通道可用 |
 | 🔧 **33 个内置工具** | 文件读写 / ripgrep 搜索 / PDF 解析 / Office 文档(Excel/Word/PPT) / 命令执行 / 子 Agent 委派 / 知识库 kb_* / Wasm 插件 / MCP 远程工具 |
 | 🔌 **统一 Plugin 系统** | Plugin trait + PluginRouter：Extism Wasm 沙盒插件（host functions 权限网关）与 SKILL.md 技能插件同一入口 |
-| 🌐 **多渠道接入** | TUI 终端 / 微信个号 / 企业微信 / Telegram 稳定可用；QQ 已实现未收尾（详见「渠道成熟度」） |
+| 🌐 **多渠道接入** | TUI 终端 / 微信个号 / 企业微信 / Telegram 稳定可用；QQ 已收尾（仅 gateway 模式，详见「渠道成熟度」） |
 | 🦾 **Provider 高可用** | 10 类 Provider + 熔断器（连续 3 次失败 / 30s 冷却）+ 主备自动切换，全走 OpenAI 兼容协议 |
 | 🔒 **安全不是后话** | 命令黑名单 75 条（48 危险模式 + 27 链式绕过）/ 白名单 / 工作目录边界 / 配置写保护 / 内网 SSRF 防护 / Wasm 插件权限声明 |
 
@@ -115,7 +115,7 @@ rhermes config check            # 检查配置有没有写对
 | **微信个号** | ✅ 稳定 | iLink Bot 扫码登录，收发/typing 全套 |
 | **企业微信** | ✅ 文本可用 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）；⚠️ 打字机流式未接线，当前为一问一答 |
 | **Telegram** | ✅ 稳定 | Long Polling + MarkdownV2 + typing；**仅 gateway 模式注册** |
-| **QQ** | ⚠️ 未收尾 | WSS+REST 收发已实现，但状态上报恒为"未连接"、不在 setup 向导与配置模板中，仅 gateway 模式可用 |
+| **QQ** | ✅ 已收尾 | 官方 Bot API：WSS 收 + REST 发、断线 Resume 恢复、状态上报；已进 setup 向导与配置模板（`[channels.qq]`）；仅 gateway 模式可用 |
 
 > TUI 模式与 gateway 模式注册的通道集合不同：TUI 只挂 TUI + 微信 + 企微；Telegram / QQ 需走 gateway。
 
@@ -134,7 +134,6 @@ rhermes config check            # 检查配置有没有写对
 | 数据库 | rusqlite + FTS5 | 全文检索记忆，嵌在进程里 |
 | HTTP | reqwest | socks 代理、SSE 流、连接复用 |
 | 插件沙盒 | extism | Wasm 插件 + host functions 权限网关 |
-| P2P 课堂 | iroh + iroh-gossip | 去中心化教学班通信，每班独立 Topic |
 | 二维码 | qrcodegen | 微信扫码登录，BMP 手撸 |
 | 判断层 | System One 兼容 API | 结构化判断（noul/choice/score），自托管兼容端点亦可 |
 
@@ -165,7 +164,7 @@ DEEPSEEK_API_KEY=sk-your-key
 TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 ```
 
-`config.toml` 实际有 20 个顶层配置段；完整带注释模板：`rhermes config init` 一把生成。
+`config.toml` 实际有 19 个配置段；完整带注释模板：`rhermes config init` 一把生成。
 
 ---
 
@@ -173,18 +172,20 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 | 指标 | 值 |
 |------|:---|
-| 版本 | v0.7.40（⚠️ 本地未发布；**最新已发布版为 v0.7.27**，见 [CHANGELOG](docs/CHANGELOG.md) 顶部发布状态） |
-| 代码规模 | 110 个 `.rs` 文件（47,878 行，纯 Rust） |
+| 版本 | v0.8.2（⚠️ 本地未发布；**最新已发布版为 v0.7.27**，见 [CHANGELOG](docs/CHANGELOG.md) 顶部发布状态） |
+| 代码规模 | 83 个 `.rs` 文件（38,732 行，纯 Rust，`wc -l` 口径） |
 | 内置工具 | 33 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 静态计数 399 个单测（`src/`）+ 6 个集成测试；v0.7.27 实测为 414+6=420，**删除 `cost.rs` 后尚未重测** |
-| 顶层模块 | 15 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
-| 支持渠道 | TUI / 微信 / 企业微信 / Telegram（QQ 未收尾） |
+| 测试 | 实测 325 个通过（323 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 顶层模块 | 13 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
+| 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.8.0）
+### 近期亮点（v0.7.9 → v0.8.2）
 
+- **v0.8.2 后（本地未发版提交）** D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（setup 向导 + 配置模板 + 状态上报）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
+- **v0.8.1–v0.8.2** 移除 GUI（v0.8.1）与 Web 通道（v0.8.2，不可用半成品、全仓库无调用方）
 - **v0.8.0** 移除教育版（edu P2P 教学班）：删除 `src/edu/`、rhermes-stu / rhermes-teacher 两个 bin 与 iroh 依赖族；`/learn` 知识库学习模式完整保留
 - **v0.7.28–40** 企业微信**智能机器人长连接**（D19 · API 模式）：主动 wss 连出、免公网回调、免 AES 加解密；`aibot_subscribe` 认证 + ping 30s 心跳 + 指数退避重连；旧 webhook/轮询链路整体删除；⚠️ 确诊网关按 **TLS 指纹**区别对待 → 必须 `native-tls`
 - **v0.7.36** 删除死代码 `cost.rs`（560 行，全项目零引用）

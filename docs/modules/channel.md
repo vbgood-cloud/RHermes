@@ -1,8 +1,8 @@
-﻿# 消息通道抽象层（`src/channel/`）
+# 消息通道抽象层（`src/channel/`）
 
-> 11 个文件 · 3399 行。把「消息从哪来、往哪回」抽象为 `Channel` trait，由 `ChannelManager` 统一管理生命周期。
+> 11 个文件 · 4,756 行。把「消息从哪来、往哪回」抽象为 `Channel` trait，由 `ChannelManager` 统一管理生命周期。
 > 代码：`channel/mod.rs`（trait + `ChannelStatus` + `ChannelState`）· `channel/manager.rs` · `channel/types.rs`
-> 子通道：`wechat/` · `wecom/` · `telegram/` · `qq/` · `web/`
+> 子通道：`wechat/` · `wecom/` · `telegram/` · `qq/`
 > 相关：微信/企微配置见 `docs/wechat-setup.md`；代理见 `docs/proxy.md`；Gateway 见 `docs/modules/gateway.md`
 
 ## `Channel` trait
@@ -49,9 +49,9 @@ pub trait Channel: Send + Sync {
 | **微信个号** `wechat` | ✅ 可用 | 收发 | iLink Bot API（`/ilink/bot/*`）；扫码登录；token 落盘 `token_path`（默认 `home/wechat_token.txt`）；运行中 token 失效会**自动清 token 并重新扫码**；轮询 2s；支持 `[channels.wechat] proxy`（会迁移到全局 `[proxy]`） |
 | **企业微信** `wecom` | ✅ 文本可用 | 收发 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）：`aibot_subscribe`(BotID+Secret) → `aibot_msg_callback` 收 → `aibot_send_msg` 发；ping 30s；断线指数退避重连 1s→30s；凭证缺失走 `Disabled` 变体（**不静默降级**，且必须覆写 `status()` 否则 gateway 空等 30s）；⚠️ TLS 必须 `native-tls`（rustls 指纹被网关拒）；⚠️ 打字机通路 `reply_chat()` 已备但 **Sink 未接线**，6 分钟窗口 / `846608` 降级未实现。**旧 webhook + 轮询链路已删除（v0.7.34）** |
 | **Telegram** `telegram` | ✅ 可用 | 收发 | Long Polling（`poll_timeout_secs`）；**唯一覆写 `send_formatted`（MarkdownV2 转义，解析失败回退纯文本）与 `send_typing` 的通道**；`allowed_chats` 白名单；token 从 `.env` 的 `TELEGRAM_BOT_TOKEN` |
-| **QQ** `qq` | ⚠️ **未收尾** | 收（私聊/群） | Bot API + `sandbox` 开关；`allowed_groups` / `allow_private_chat`（默认 true）。🔴 **`state_connected()` 硬编码返回 `false`** → `status()` 无法反映真实连接状态 |
-| ~~**Web** `web`~~ | ✅ v0.8.2 已删除 | — | 半成品无调用方，整体移除 |\n
-> 注册路径只有一处：`gateway/mod.rs` 按 `[gateway].channels` 遍历。TUI 模式不注册任何外部通道。
+| **QQ** `qq` | ✅ 可用 | 收（群聊/C2C） | 官方 Bot API + `sandbox` 开关；`allowed_groups` / `allow_private_chat`（默认 true）；被动回复（`msg_id`+`msg_seq`，5 分钟窗口内 ≤5 条，超窗回落主动消息）；断线 Resume/Identify 重连；`state_connected()` 基于 ChannelState 如实反映 |
+| ~~**Web** `web`~~ | ✅ v0.8.2 已删除 | — | 半成品无调用方，整体移除 |
+> 外部通道注册路径有两条：`gateway/mod.rs` 按 `[gateway].channels` 遍历注册（四通道全量）；`lib.rs:593-608` TUI 模式仅注册 `tui` / `wecom` / `wechat`（Telegram 与 QQ 不进 TUI）。
 
 ## 配置片段
 
@@ -85,11 +85,10 @@ sandbox = false
 
 - **无「按用户路由到不同 Agent」能力**：所有通道汇入同一 Agent Loop，靠 `(channel, chat_id)` 分会话。
 - **`send_formatted` 默认退化为纯文本**：只有 Telegram 实现了 MarkdownV2；微信/企微/QQ 的 Markdown 会**原样发出**（可能被客户端当纯文本显示）。
-- **QQ 状态恒 false**（见上）。
 - **Web 通道不可用**（见上）。
-- **`ChannelState.connected` 由各通道自行维护**：没有统一的「健康探测」；`status.connected` 的准确度取决于实现（QQ 即反例）。
-- **TUI 也是一个 `Channel`**：`src/tui/channel.rs::TuiChannel`（`name() == "tui"`），`lib.rs:843` 注册进 `ChannelManager`；
+- **`ChannelState.connected` 由各通道自行维护**：没有统一的「健康探测」；`status.connected` 的准确度取决于实现。
+- **TUI 也是一个 `Channel`**：`src/tui/channel.rs::TuiChannel`（`name() == "tui"`），`lib.rs:595` 注册进 `ChannelManager`；
   `send_message` 把文本推入 `TUI_OUTBOUND` 全局队列，由 `App` 渲染循环上屏。`start()` 是**占位**（真正渲染循环在 `App::run()`）。
   这解释了 `router` 里 `inbound.channel == "tui"` 的判断以及 `reply_to_channel("tui", ..)` 能工作的原因。
-- **TUI 模式只注册 `tui` / `wecom` / `wechat`**（`lib.rs:841-855`）：**Telegram 与 QQ 只在 Gateway 模式注册**，TUI 下无法启用。
+- **TUI 模式只注册 `tui` / `wecom` / `wechat`**（`lib.rs:593-608`）：**Telegram 与 QQ 只在 Gateway 模式注册**，TUI 下无法启用。
 - **`reply_to_channel` 静默失败**：`channel_mgr.get(name)` 返回 `None` 时不报错、不回落，回复直接丢弃（对未注册通道发回复会无声消失）。

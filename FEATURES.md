@@ -1,4 +1,4 @@
-﻿# RHermes 功能清单
+# RHermes 功能清单
 
 > RHermes = Reasonix x Hermes：Rust 版自进化终端 AI 编程 Agent
 > 融合极致 Token 缓存优化与自进化学习闭环
@@ -318,8 +318,8 @@
 - **源文件**：`src/provider/pool.rs`
 - **功能点**：
   - `ProviderPool` — 多 Provider 管理器
-  - 调度策略：**主 provider 优先**（`providers[0]` 健康就一直用它），仅在主 provider 熔断时才在备选之间轮转
-  - ⚠️ `ProviderEntry.weight` 字段存在但**从不被读取** —— 不存在加权轮询；`factory` 设置的 10:1 权重无效
+  - 调度策略：**多 Provider 加权轮询（nginx 平滑 WRR）+ 熔断降级**——weight 越大分到的请求越多；`weight = 0` 的 provider 排除在轮询之外；全部熔断时返回 `None`
+  - `weight` 为**可配置生效字段**：`factory.rs` 读 `[providers.<name>].weight`（主 provider 缺省/0 回落 10，fallback 缺省 1）
   - **熔断器**三态（Closed / HalfOpen / Open）：连续失败 **3** 次断开、冷却 **30s** 后半开；成功即复位
   - 重试：可重试错误指数退避 `500×2^(n-1)` ms，最多 **3** 次（`max_retries()` 硬编码，未关联 `config.request.max_retries`）；4xx 不重试
   - 所有 Provider 共用 `DeepSeekTransport`，统一按 OpenAI 兼容 `/chat/completions` 发请求
@@ -404,14 +404,15 @@
 - **功能点**：
   - app_id/app_secret 换 access token（缓存，提前 60s 过期）→ WSS Gateway
   - op10 Hello → Identify（intents = 1 | (1<<25) | (1<<30)）→ op11 心跳 ACK → op0 Dispatch
-  - 群消息（GROUP_AT_MESSAGE_CREATE）/ 私聊（C2C_MESSAGE_CREATE）；发送先试群接口再试 C2C
+  - 群聊（GROUP_AT_MESSAGE_CREATE）/ C2C 私聊（C2C_MESSAGE_CREATE）；发送先试群接口再试 C2C
+  - **被动回复**：带 `msg_id`+`msg_seq` 引用回复，5 分钟窗口内最多 5 条，超窗自动回落主动消息（`REPLY_WINDOW_SECS=300` / `MAX_MSG_SEQ=5` / `REPLY_CACHE_CAP=128`）
+  - 断线 **Resume/Identify 重连**（记录 `session_id`/`resume_gateway_url`，心跳 ticker 按世代退出，不残留不叠加）
+  - `state_connected()` 基于 `ChannelState`，`status()` 如实反映连接状态
   - 沙箱环境开关（`sandbox.api.sgroup.qq.com` ↔ `api.sgroup.qq.com`）
-- ⚠️ **已知缺口**：① `state_connected()` 恒返回 `false` → `status()` 永远报「未连接」；② setup 向导、`channel list`、配置模板**均不含 QQ**，只能手改 config + `.env`；③ 每次 Hello 都 spawn 新心跳任务且无退出条件（重连会累积）；④ 仅 gateway 模式注册
+- ⚠️ **已知缺口**：① setup 向导与 `gateway channel list` 不含 QQ（配置模板已含 `[channels.qq]` 节，凭证走 `.env`）；② 仅 gateway 模式注册（TUI 模式不加载）
 
-### 6.7 Web 通道（❌ 半成品，暂不可用）
-- **描述**：axum HTTP 接口通道（内嵌 HTML + `POST /api/chat` + `GET /api/reply/:chat_id`）
-- **源文件**：`src/channel/web/mod.rs`
-- **状态**：⚠️ 未完成 —— ① `send_message` 为空实现；② 回复缓存 `replies` 只读不写，前端轮询永远拿空；③ **无任何调用方**（TUI / gateway 均未注册）；④ 无 `WebConfig`，端口无配置入口；⑤ `admin_token` 生成后从未校验
+### 6.7 Web 通道（❌ 已删除）
+- **状态**：**v0.8.2 整体删除**。原为 axum HTTP 接口半成品（`send_message` 空实现、回复缓存只读不写、无任何调用方、`admin_token` 从不校验），`src/channel/web/` 已不存在。当前通道共五种：TUI / 微信 / 企微 / Telegram / QQ
 
 ---
 
@@ -559,13 +560,13 @@ rhermes config check            # 检查配置完整性
 
 | 维度 | 数量 |
 |------|------|
-| 顶层模块 | 15 个目录 + debug.rs / init.rs / lib.rs / main.rs |
-| 代码规模 | 110 个 `.rs` / 47,878 行 |
+| 顶层模块 | 13 个目录 + debug.rs / init.rs / lib.rs / main.rs |
+| 代码规模 | 83 个 `.rs` / 38,732 行（v0.8.2，`wc -l` 口径，见 `docs/codegraph.md`） |
 | 内置工具 | 33 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
-| 通信通道 | 6 种在册；可用 4 种（TUI/微信/企微/Telegram），QQ 未收尾、Web 半成品 |
+| 通信通道 | 5 种（TUI/微信/企微/Telegram/QQ）；QQ 官方 Bot 支持群聊 + C2C + 被动回复；Web 通道已随 v0.8.2 删除 |
 | MCP 传输 | 3 种（stdio/SSE/Direct） |
-| 测试 | 静态计数 399 个单测（`src/`）+ 6 集成；v0.7.27 实测 414+6=420，**删除 `cost.rs` 后尚未重测** |
+| 测试 | 静态计数 323 个单测（`src/`）+ 2 集成；v0.8.2 `cargo test` 实测 325（323+2） |
 | 危险命令黑名单 | 75 条（48 危险模式 + 27 链式绕过） |
 | 学习模式 | 3 种（explore/scaffold/locked） |
 | 代理模式 | 3 种（all/off/auto） |

@@ -1,2518 +1,1529 @@
-﻿{
-    "version":  "0.7.40",
-    "generated":  "2026-10-09",
-    "totals":  {
-                   "files":  110,
-                   "lines":  47878,
-                   "pub_fns":  705,
-                   "tests":  399,
-                   "traits":  [
-                                  "Channel",
-                                  "EventSink",
-                                  "MemoryProvider",
-                                  "Plugin",
-                                  "RegistrarClient",
-                                  "SearchEngine",
-                                  "Tool",
-                                  "Transport",
-                                  "WeComStreamApi"
-                              ]
-               },
-    "modules":  {
-                    "agent":  {
-                                  "files":  11,
-                                  "lines":  7045,
-                                  "pub_fns":  107,
-                                  "tests":  68,
-                                  "traits":  [
-                                                 "EventSink",
-                                                 "MemoryProvider"
-                                             ],
-                                  "deps":  [
-                                               "api",
-                                               "channel",
-                                               "core",
-                                               "edu",
-                                               "knowledge",
-                                               "provider",
-                                               "tools"
-                                           ]
-                              },
-                    "api":  {
-                                "files":  1,
-                                "lines":  986,
-                                "pub_fns":  11,
-                                "tests":  6,
-                                "traits":  [
-
-                                           ],
-                                "deps":  [
-                                             "core",
-                                             "provider"
-                                         ]
-                            },
-                    "bin":  {
-                                "files":  2,
-                                "lines":  10,
-                                "pub_fns":  0,
-                                "tests":  0,
-                                "traits":  [
-
-                                           ],
-                                "deps":  [
-
-                                         ]
-                            },
-                    "channel":  {
-                                    "files":  12,
-                                    "lines":  3786,
-                                    "pub_fns":  48,
-                                    "tests":  13,
-                                    "traits":  [
-                                                   "Channel",
-                                                   "WeComStreamApi"
-                                               ],
-                                    "deps":  [
-                                                 "agent",
-                                                 "api",
-                                                 "core"
-                                             ]
-                                },
-                    "core":  {
-                                 "files":  7,
-                                 "lines":  3267,
-                                 "pub_fns":  50,
-                                 "tests":  36,
-                                 "traits":  [
-
-                                            ],
-                                 "deps":  [
-                                              "tui"
-                                          ]
-                             },
-                    "debug":  {
-                                  "files":  1,
-                                  "lines":  337,
-                                  "pub_fns":  8,
-                                  "tests":  6,
-                                  "traits":  [
-
-                                             ],
-                                  "deps":  [
-
-                                           ]
-                              },
-                    "edu":  {
-                                "files":  25,
-                                "lines":  13318,
-                                "pub_fns":  256,
-                                "tests":  145,
-                                "traits":  [
-                                               "RegistrarClient"
-                                           ],
-                                "deps":  [
-                                             "core"
-                                         ]
-                            },
-                    "gateway":  {
-                                    "files":  2,
-                                    "lines":  817,
-                                    "pub_fns":  2,
-                                    "tests":  0,
-                                    "traits":  [
-
-                                               ],
-                                    "deps":  [
-                                                 "channel",
-                                                 "core"
-                                             ]
-                                },
-                    "init":  {
-                                 "files":  1,
-                                 "lines":  867,
-                                 "pub_fns":  1,
-                                 "tests":  0,
-                                 "traits":  [
-
-                                            ],
-                                 "deps":  [
-                                              "core"
-                                          ]
-                             },
-                    "judge":  {
-                                  "files":  3,
-                                  "lines":  705,
-                                  "pub_fns":  17,
-                                  "tests":  10,
-                                  "traits":  [
-
-                                             ],
-                                  "deps":  [
-                                               "core"
-                                           ]
-                              },
-                    "knowledge":  {
-                                      "files":  5,
-                                      "lines":  2205,
-                                      "pub_fns":  42,
-                                      "tests":  37,
-                                      "traits":  [
-
-                                                 ],
-                                      "deps":  [
-
-                                               ]
-                                  },
-                    "lib":  {
-                                "files":  1,
-                                "lines":  1068,
-                                "pub_fns":  4,
-                                "tests":  0,
-                                "traits":  [
-
-                                           ],
-                                "deps":  [
-                                             "channel",
-                                             "core",
-                                             "tui"
-                                         ]
-                            },
-                    "main":  {
-                                 "files":  1,
-                                 "lines":  5,
-                                 "pub_fns":  0,
-                                 "tests":  0,
-                                 "traits":  [
-
-                                            ],
-                                 "deps":  [
-
-                                          ]
-                             },
-                    "mcp":  {
-                                "files":  8,
-                                "lines":  1832,
-                                "pub_fns":  51,
-                                "tests":  11,
-                                "traits":  [
-
-                                           ],
-                                "deps":  [
-                                             "core",
-                                             "tools"
-                                         ]
-                            },
-                    "plugin":  {
-                                   "files":  4,
-                                   "lines":  733,
-                                   "pub_fns":  16,
-                                   "tests":  11,
-                                   "traits":  [
-                                                  "Plugin"
-                                              ],
-                                   "deps":  [
-                                                "tools"
-                                            ]
-                               },
-                    "provider":  {
-                                     "files":  4,
-                                     "lines":  942,
-                                     "pub_fns":  12,
-                                     "tests":  0,
-                                     "traits":  [
-                                                    "Transport"
-                                                ],
-                                     "deps":  [
-                                                  "api",
-                                                  "core"
-                                              ]
-                                 },
-                    "scheduler":  {
-                                      "files":  1,
-                                      "lines":  219,
-                                      "pub_fns":  2,
-                                      "tests":  0,
-                                      "traits":  [
-
-                                                 ],
-                                      "deps":  [
-                                                   "agent",
-                                                   "channel",
-                                                   "core",
-                                                   "provider",
-                                                   "tools"
-                                               ]
-                                  },
-                    "tools":  {
-                                  "files":  17,
-                                  "lines":  6878,
-                                  "pub_fns":  60,
-                                  "tests":  37,
-                                  "traits":  [
-                                                 "Tool",
-                                                 "SearchEngine"
-                                             ],
-                                  "deps":  [
-                                               "api",
-                                               "core",
-                                               "knowledge",
-                                               "mcp"
-                                           ]
-                              },
-                    "tui":  {
-                                "files":  4,
-                                "lines":  2858,
-                                "pub_fns":  18,
-                                "tests":  19,
-                                "traits":  [
-
-                                           ],
-                                "deps":  [
-                                             "agent",
-                                             "api",
-                                             "channel",
-                                             "core",
-                                             "knowledge",
-                                             "tools"
-                                         ]
-                            }
-                },
-    "files":  {
-                  "agent/curator.rs":  {
-                                           "lines":  594,
-                                           "deps":  [
-                                                        "core"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  5,
-                                           "pub_structs":  [
-                                                               "UmbrellaAction",
-                                                               "SkillStatus",
-                                                               "Curator",
-                                                               "CuratorReport"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  7
-                                       },
-                  "agent/event_sink.rs":  {
-                                              "lines":  198,
-                                              "deps":  [
-                                                           "api",
-                                                           "channel"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  2,
-                                              "pub_structs":  [
-                                                                  "TuiSink",
-                                                                  "ChannelSink"
-                                                              ],
-                                              "pub_traits":  [
-                                                                 "EventSink"
-                                                             ],
-                                              "tests":  4
-                                          },
-                  "agent/guardrails.rs":  {
-                                              "lines":  212,
-                                              "deps":  [
-                                                           "agent",
-                                                           "tools"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  4,
-                                              "pub_structs":  [
-                                                                  "ValidationError",
-                                                                  "ValidationResult",
-                                                                  "ResponseValidator",
-                                                                  "NudgeBuilder"
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  6
-                                          },
-                  "agent/memory.rs":  {
-                                          "lines":  825,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  23,
-                                          "pub_structs":  [
-                                                              "MemoryType",
-                                                              "MemoryEntry",
-                                                              "MemorySystem",
-                                                              "UserProfile",
-                                                              "StoreMemory",
-                                                              "MemoryError"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  10
-                                      },
-                  "agent/memory_manager.rs":  {
-                                                  "lines":  342,
-                                                  "deps":  [
-                                                               "agent"
-                                                           ],
-                                                  "mods":  [
-
-                                                           ],
-                                                  "pub_fns":  11,
-                                                  "pub_structs":  [
-                                                                      "BuiltinProvider",
-                                                                      "ExternalProviderType",
-                                                                      "MemoryManager"
-                                                                  ],
-                                                  "pub_traits":  [
-                                                                     "MemoryProvider"
-                                                                 ],
-                                                  "tests":  5
-                                              },
-                  "agent/mod.rs":  {
-                                       "lines":  24,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-                                                    "curator",
-                                                    "event_sink",
-                                                    "guardrails",
-                                                    "memory",
-                                                    "memory_manager",
-                                                    "repair",
-                                                    "router",
-                                                    "session",
-                                                    "skill",
-                                                    "task"
-                                                ],
-                                       "pub_fns":  0,
-                                       "pub_structs":  [
-
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  0
-                                   },
-                  "agent/repair.rs":  {
-                                          "lines":  807,
-                                          "deps":  [
-                                                       "api"
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  10,
-                                          "pub_structs":  [
-                                                              "RepairedResponse",
-                                                              "RepairedToolCall",
-                                                              "RepairAction",
-                                                              "FlattenRepair",
-                                                              "ScavengeRepair",
-                                                              "TruncationRepair",
-                                                              "StormSuppression",
-                                                              "RepairPipeline"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  19
-                                      },
-                  "agent/router.rs":  {
-                                          "lines":  1699,
-                                          "deps":  [
-                                                       "agent",
-                                                       "channel",
-                                                       "edu",
-                                                       "knowledge",
-                                                       "provider",
-                                                       "tools"
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  7,
-                                          "pub_structs":  [
-                                                              "SessionRouter"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  3
-                                      },
-                  "agent/session.rs":  {
-                                           "lines":  1073,
-                                           "deps":  [
-                                                        "agent",
-                                                        "api",
-                                                        "core",
-                                                        "edu",
-                                                        "provider",
-                                                        "tools"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  12,
-                                           "pub_structs":  [
-                                                               "SessionConfig",
-                                                               "AgentSession",
-                                                               "ReflectionRecord"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  3
-                                       },
-                  "agent/skill.rs":  {
-                                         "lines":  956,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  29,
-                                         "pub_structs":  [
-                                                             "RunAs",
-                                                             "UsageTelemetry",
-                                                             "Skill",
-                                                             "SkillEngine",
-                                                             "SkillError"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  11
-                                     },
-                  "agent/task.rs":  {
-                                        "lines":  315,
-                                        "deps":  [
-                                                     "api",
-                                                     "core",
-                                                     "provider"
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  4,
-                                        "pub_structs":  [
-                                                            "SubAgentResult"
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  0
-                                    },
-                  "api/mod.rs":  {
-                                     "lines":  986,
-                                     "deps":  [
-                                                  "core",
-                                                  "provider"
-                                              ],
-                                     "mods":  [
-
-                                              ],
-                                     "pub_fns":  11,
-                                     "pub_structs":  [
-                                                         "ChatRequest",
-                                                         "ToolDef",
-                                                         "ToolFunction",
-                                                         "ChatResponse",
-                                                         "Choice",
-                                                         "ResponseMessage",
-                                                         "ResponseToolCall",
-                                                         "ResponseToolFunction",
-                                                         "Usage",
-                                                         "StreamEvent",
-                                                         "BalanceInfo",
-                                                         "BalanceResponse",
-                                                         "ProviderMeta",
-                                                         "ApiEvent",
-                                                         "ToolCallData",
-                                                         "DeepSeekClient",
-                                                         "ApiError"
-                                                     ],
-                                     "pub_traits":  [
-
-                                                    ],
-                                     "tests":  6
-                                 },
-                  "bin/rhermes_stu.rs":  {
-                                             "lines":  5,
-                                             "deps":  [
-
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  0,
-                                             "pub_structs":  [
-
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  0
-                                         },
-                  "bin/rhermes_teacher.rs":  {
-                                                 "lines":  5,
-                                                 "deps":  [
-
-                                                          ],
-                                                 "mods":  [
-
-                                                          ],
-                                                 "pub_fns":  0,
-                                                 "pub_structs":  [
-
-                                                                 ],
-                                                 "pub_traits":  [
-
-                                                                ],
-                                                 "tests":  0
-                                             },
-                  "channel/manager.rs":  {
-                                             "lines":  126,
-                                             "deps":  [
-                                                          "channel"
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  13,
-                                             "pub_structs":  [
-                                                                 "ChannelManager"
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  0
-                                         },
-                  "channel/mod.rs":  {
-                                         "lines":  162,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-                                                      "manager",
-                                                      "types",
-                                                      "wechat",
-                                                      "wecom",
-                                                      "telegram",
-                                                      "qq",
-                                                      "web"
-                                                  ],
-                                         "pub_fns":  6,
-                                         "pub_structs":  [
-                                                             "ChannelStatus",
-                                                             "ChannelState"
-                                                         ],
-                                         "pub_traits":  [
-                                                            "Channel"
-                                                        ],
-                                         "tests":  0
-                                     },
-                  "channel/qq/api.rs":  {
-                                            "lines":  312,
-                                            "deps":  [
-
-                                                     ],
-                                            "mods":  [
-
-                                                     ],
-                                            "pub_fns":  5,
-                                            "pub_structs":  [
-                                                                "QqApi",
-                                                                "QqError",
-                                                                "QqEvent",
-                                                                "GroupMessage",
-                                                                "GroupAuthor",
-                                                                "C2cMessage",
-                                                                "C2cAuthor"
-                                                            ],
-                                            "pub_traits":  [
-
-                                                           ],
-                                            "tests":  5
-                                        },
-                  "channel/qq/mod.rs":  {
-                                            "lines":  334,
-                                            "deps":  [
-                                                         "channel",
-                                                         "core"
-                                                     ],
-                                            "mods":  [
-                                                         "api"
-                                                     ],
-                                            "pub_fns":  1,
-                                            "pub_structs":  [
-                                                                "QqChannel"
-                                                            ],
-                                            "pub_traits":  [
-
-                                                           ],
-                                            "tests":  0
-                                        },
-                  "channel/telegram/api.rs":  {
-                                                  "lines":  207,
-                                                  "deps":  [
-
-                                                           ],
-                                                  "mods":  [
-
-                                                           ],
-                                                  "pub_fns":  6,
-                                                  "pub_structs":  [
-                                                                      "TgError",
-                                                                      "TgUpdate",
-                                                                      "TgMessage",
-                                                                      "TgChat",
-                                                                      "TgUser",
-                                                                      "TgBotInfo",
-                                                                      "TelegramApi"
-                                                                  ],
-                                                  "pub_traits":  [
-
-                                                                 ],
-                                                  "tests":  0
-                                              },
-                  "channel/telegram/mod.rs":  {
-                                                  "lines":  417,
-                                                  "deps":  [
-                                                               "channel",
-                                                               "core"
-                                                           ],
-                                                  "mods":  [
-                                                               "api",
-                                                               "sink"
-                                                           ],
-                                                  "pub_fns":  2,
-                                                  "pub_structs":  [
-                                                                      "TelegramChannel"
-                                                                  ],
-                                                  "pub_traits":  [
-
-                                                                 ],
-                                                  "tests":  0
-                                              },
-                  "channel/telegram/sink.rs":  {
-                                                   "lines":  165,
-                                                   "deps":  [
-                                                                "agent",
-                                                                "api",
-                                                                "channel"
-                                                            ],
-                                                   "mods":  [
-
-                                                            ],
-                                                   "pub_fns":  1,
-                                                   "pub_structs":  [
-                                                                       "TelegramSink"
-                                                                   ],
-                                                   "pub_traits":  [
-
-                                                                  ],
-                                                   "tests":  0
-                                               },
-                  "channel/types.rs":  {
-                                           "lines":  46,
-                                           "deps":  [
-
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  1,
-                                           "pub_structs":  [
-                                                               "InboundMessage",
-                                                               "OutboundMessage"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "channel/web/mod.rs":  {
-                                             "lines":  283,
-                                             "deps":  [
-                                                          "channel"
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  2,
-                                             "pub_structs":  [
-                                                                 "WebChannel"
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  0
-                                         },
-                  "channel/wechat/mod.rs":  {
-                                                "lines":  1016,
-                                                "deps":  [
-                                                             "channel",
-                                                             "core"
-                                                         ],
-                                                "mods":  [
-
-                                                         ],
-                                                "pub_fns":  3,
-                                                "pub_structs":  [
-                                                                    "WeChatChannel"
-                                                                ],
-                                                "pub_traits":  [
-
-                                                               ],
-                                                "tests":  6
-                                            },
-                  "channel/wecom/mod.rs":  {
-                                               "lines":  77,
-                                               "deps":  [
-                                                            "channel",
-                                                            "core"
-                                                        ],
-                                               "mods":  [
-                                                            "stream"
-                                                        ],
-                                               "pub_fns":  1,
-                                               "pub_structs":  [
-                                                                   "WeComChannel"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  0
-                                           },
-                  "channel/wecom/stream.rs":  {
-                                                  "lines":  641,
-                                                  "deps":  [
-                                                               "channel",
-                                                               "core"
-                                                           ],
-                                                  "mods":  [
-
-                                                           ],
-                                                  "pub_fns":  7,
-                                                  "pub_structs":  [
-                                                                      "WsFrame",
-                                                                      "WsFrameHeaders",
-                                                                      "NativeStreamApi",
-                                                                      "WeComStreamChannel"
-                                                                  ],
-                                                  "pub_traits":  [
-                                                                     "WeComStreamApi"
-                                                                 ],
-                                                  "tests":  2
-                                              },
-                  "core/archive.rs":  {
-                                          "lines":  83,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  1,
-                                          "pub_structs":  [
-
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  0
-                                      },
-                  "core/config.rs":  {
-                                         "lines":  2220,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  10,
-                                         "pub_structs":  [
-                                                             "Config",
-                                                             "ProxyMode",
-                                                             "ProxyConfig",
-                                                             "JevConfig",
-                                                             "ChannelsConfig",
-                                                             "WeComConfig",
-                                                             "WeComMode",
-                                                             "WeChatConfig",
-                                                             "TelegramConfig",
-                                                             "QqConfig",
-                                                             "GatewayConfig",
-                                                             "SchedulerConfig",
-                                                             "ScheduledTaskConfig",
-                                                             "WasmPluginConfig",
-                                                             "McpConfig",
-                                                             "SearchConfig",
-                                                             "McpServerConfig",
-                                                             "ProviderPoolConfig",
-                                                             "ProviderConfig",
-                                                             "ApiConfig",
-                                                             "RequestConfig",
-                                                             "MemoryConfig",
-                                                             "DebugConfig",
-                                                             "DisplayConfig",
-                                                             "AgentConfig",
-                                                             "ConfigError",
-                                                             "EduConfig",
-                                                             "EduStudentConfig",
-                                                             "EduTeacherPeer",
-                                                             "EduTeacherConfig",
-                                                             "EduServeSection",
-                                                             "LiteParseSettings",
-                                                             "KnowledgeConfig"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  18
-                                     },
-                  "core/context.rs":  {
-                                          "lines":  552,
-                                          "deps":  [
-                                                       "core",
-                                                       "tui"
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  18,
-                                          "pub_structs":  [
-                                                              "ApiMessage",
-                                                              "Context",
-                                                              "Message"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  11
-                                      },
-                  "core/http_client.rs":  {
-                                              "lines":  46,
-                                              "deps":  [
-                                                           "core"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  1,
-                                              "pub_structs":  [
-
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  0
-                                          },
-                  "core/mod.rs":  {
-                                      "lines":  42,
-                                      "deps":  [
-
-                                               ],
-                                      "mods":  [
-                                                   "archive",
-                                                   "config",
-                                                   "context",
-                                                   "http_client",
-                                                   "path",
-                                                   "prefix_cache"
-                                               ],
-                                      "pub_fns":  0,
-                                      "pub_structs":  [
-
-                                                      ],
-                                      "pub_traits":  [
-
-                                                     ],
-                                      "tests":  0
-                                  },
-                  "core/path.rs":  {
-                                       "lines":  187,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  11,
-                                       "pub_structs":  [
-                                                           "PathManager"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  3
-                                   },
-                  "core/prefix_cache.rs":  {
-                                               "lines":  137,
-                                               "deps":  [
-
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  9,
-                                               "pub_structs":  [
-                                                                   "PrefixCacheManager"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  4
-                                           },
-                  "debug.rs":  {
-                                   "lines":  337,
-                                   "deps":  [
-
-                                            ],
-                                   "mods":  [
-
-                                            ],
-                                   "pub_fns":  8,
-                                   "pub_structs":  [
-                                                       "DebugEntry",
-                                                       "SessionDebug",
-                                                       "DebugStats",
-                                                       "DebugError"
-                                                   ],
-                                   "pub_traits":  [
-
-                                                  ],
-                                   "tests":  6
-                               },
-                  "edu/allowlist.rs":  {
-                                           "lines":  805,
-                                           "deps":  [
-
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  17,
-                                           "pub_structs":  [
-                                                               "AllowlistEntry",
-                                                               "SignedAllowlist",
-                                                               "AllowlistState",
-                                                               "RevokeOutcome"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  10
-                                       },
-                  "edu/auth.rs":  {
-                                      "lines":  211,
-                                      "deps":  [
-                                                   "edu"
-                                               ],
-                                      "mods":  [
-
-                                               ],
-                                      "pub_fns":  4,
-                                      "pub_structs":  [
-                                                          "AuthResult"
-                                                      ],
-                                      "pub_traits":  [
-
-                                                     ],
-                                      "tests":  5
-                                  },
-                  "edu/authz.rs":  {
-                                       "lines":  356,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  15,
-                                       "pub_structs":  [
-                                                           "MemberBinding",
-                                                           "AuthRegistry",
-                                                           "WhitelistHook"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  4
-                                   },
-                  "edu/blobs.rs":  {
-                                       "lines":  180,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  3,
-                                       "pub_structs":  [
-
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  3
-                                   },
-                  "edu/client_app.rs":  {
-                                            "lines":  434,
-                                            "deps":  [
-                                                         "core"
-                                                     ],
-                                            "mods":  [
-
-                                                     ],
-                                            "pub_fns":  3,
-                                            "pub_structs":  [
-
-                                                            ],
-                                            "pub_traits":  [
-
-                                                           ],
-                                            "tests":  5
-                                        },
-                  "edu/course.rs":  {
-                                        "lines":  378,
-                                        "deps":  [
-                                                     "edu"
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  12,
-                                        "pub_structs":  [
-                                                            "LearnMode",
-                                                            "CourseProfile",
-                                                            "SwCommand",
-                                                            "CourseContext"
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  9
-                                    },
-                  "edu/dashboard.rs":  {
-                                           "lines":  207,
-                                           "deps":  [
-                                                        "edu"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  2,
-                                           "pub_structs":  [
-                                                               "TeacherDashboard"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "edu/e2e_tests.rs":  {
-                                           "lines":  222,
-                                           "deps":  [
-                                                        "edu"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  0,
-                                           "pub_structs":  [
-
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  5
-                                       },
-                  "edu/gossip.rs":  {
-                                        "lines":  401,
-                                        "deps":  [
-
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  19,
-                                        "pub_structs":  [
-                                                            "SectionMsg",
-                                                            "SectionSession"
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  3
-                                    },
-                  "edu/host.rs":  {
-                                      "lines":  745,
-                                      "deps":  [
-
-                                               ],
-                                      "mods":  [
-
-                                               ],
-                                      "pub_fns":  9,
-                                      "pub_structs":  [
-                                                          "Joined",
-                                                          "LiveSession",
-                                                          "NoticeKind",
-                                                          "HostEvent",
-                                                          "HostCommand",
-                                                          "HostSnapshot",
-                                                          "SectionHost"
-                                                      ],
-                                      "pub_traits":  [
-
-                                                     ],
-                                      "tests":  15
-                                  },
-                  "edu/identity.rs":  {
-                                          "lines":  300,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  7,
-                                          "pub_structs":  [
-
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  9
-                                      },
-                  "edu/mod.rs":  {
-                                     "lines":  990,
-                                     "deps":  [
-
-                                              ],
-                                     "mods":  [
-                                                  "auth",
-                                                  "authz",
-                                                  "allowlist",
-                                                  "blobs",
-                                                  "client_app",
-                                                  "course",
-                                                  "dashboard",
-                                                  "gossip",
-                                                  "host",
-                                                  "identity",
-                                                  "model",
-                                                  "net",
-                                                  "reflection",
-                                                  "registrar",
-                                                  "runtime",
-                                                  "serve",
-                                                  "setup",
-                                                  "store",
-                                                  "teacher"
-                                              ],
-                                     "pub_fns":  2,
-                                     "pub_structs":  [
-
-                                                     ],
-                                     "pub_traits":  [
-
-                                                    ],
-                                     "tests":  0
-                                 },
-                  "edu/model.rs":  {
-                                       "lines":  229,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  4,
-                                       "pub_structs":  [
-                                                           "MemberRole",
-                                                           "Course",
-                                                           "Section",
-                                                           "Member",
-                                                           "SectionKey",
-                                                           "SectionTicket",
-                                                           "SessionIdentity"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  3
-                                   },
-                  "edu/net/app_proto.rs":  {
-                                               "lines":  321,
-                                               "deps":  [
-                                                            "edu"
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  1,
-                                               "pub_structs":  [
-                                                                   "AppRequest",
-                                                                   "AppResponse",
-                                                                   "AppHandler"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  2
-                                           },
-                  "edu/net/auth_proto.rs":  {
-                                                "lines":  234,
-                                                "deps":  [
-                                                             "edu"
-                                                         ],
-                                                "mods":  [
-
-                                                         ],
-                                                "pub_fns":  1,
-                                                "pub_structs":  [
-                                                                    "AuthRequest",
-                                                                    "AuthResponse",
-                                                                    "AuthHandler"
-                                                                ],
-                                                "pub_traits":  [
-
-                                                               ],
-                                                "tests":  2
-                                            },
-                  "edu/net/client.rs":  {
-                                            "lines":  188,
-                                            "deps":  [
-
-                                                     ],
-                                            "mods":  [
-
-                                                     ],
-                                            "pub_fns":  5,
-                                            "pub_structs":  [
-
-                                                            ],
-                                            "pub_traits":  [
-
-                                                           ],
-                                            "tests":  3
-                                        },
-                  "edu/net/mod.rs":  {
-                                         "lines":  282,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-                                                      "app_proto",
-                                                      "auth_proto",
-                                                      "client"
-                                                  ],
-                                         "pub_fns":  13,
-                                         "pub_structs":  [
-                                                             "P2pNode"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  1
-                                     },
-                  "edu/p2p.rs":  {
-                                     "lines":  762,
-                                     "deps":  [
-
-                                              ],
-                                     "mods":  [
-
-                                              ],
-                                     "pub_fns":  18,
-                                     "pub_structs":  [
-                                                         "ClassroomMessage",
-                                                         "CourseBrief",
-                                                         "LessonBrief",
-                                                         "AssignmentBrief",
-                                                         "TeacherP2P",
-                                                         "StudentConnection",
-                                                         "P2pAuthResult"
-                                                     ],
-                                     "pub_traits":  [
-
-                                                    ],
-                                     "tests":  8
-                                 },
-                  "edu/reflection.rs":  {
-                                            "lines":  400,
-                                            "deps":  [
-
-                                                     ],
-                                            "mods":  [
-
-                                                     ],
-                                            "pub_fns":  6,
-                                            "pub_structs":  [
-                                                                "ReflectionScore",
-                                                                "ReflectionPrompt"
-                                                            ],
-                                            "pub_traits":  [
-
-                                                           ],
-                                            "tests":  10
-                                        },
-                  "edu/registrar.rs":  {
-                                           "lines":  686,
-                                           "deps":  [
-                                                        "edu"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  6,
-                                           "pub_structs":  [
-                                                               "SectionSpec",
-                                                               "StudentSpec",
-                                                               "HttpRegistrar",
-                                                               "CsvRegistrar",
-                                                               "SyncReport"
-                                                           ],
-                                           "pub_traits":  [
-                                                              "RegistrarClient"
-                                                          ],
-                                           "tests":  7
-                                       },
-                  "edu/runtime.rs":  {
-                                         "lines":  1042,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  28,
-                                         "pub_structs":  [
-                                                             "SectionEvent",
-                                                             "TeacherRuntime",
-                                                             "Enrollment",
-                                                             "StudentRuntime"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  3
-                                     },
-                  "edu/serve.rs":  {
-                                       "lines":  629,
-                                       "deps":  [
-                                                    "core"
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  5,
-                                       "pub_structs":  [
-                                                           "ServedSection"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  8
-                                   },
-                  "edu/setup.rs":  {
-                                       "lines":  427,
-                                       "deps":  [
-                                                    "edu"
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  5,
-                                       "pub_structs":  [
-                                                           "SetupStep",
-                                                           "SetupState"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  0
-                                   },
-                  "edu/store.rs":  {
-                                       "lines":  2225,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  57,
-                                       "pub_structs":  [
-                                                           "EduError",
-                                                           "Teacher",
-                                                           "Course",
-                                                           "Class",
-                                                           "Lesson",
-                                                           "Student",
-                                                           "LearningJournal",
-                                                           "SessionInfo",
-                                                           "Assignment",
-                                                           "ClassPublish",
-                                                           "ClassCourseOverride",
-                                                           "Submission",
-                                                           "EduStore",
-                                                           "SectionRow",
-                                                           "StudentSectionRow"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  21
-                                   },
-                  "edu/teacher.rs":  {
-                                         "lines":  664,
-                                         "deps":  [
-                                                      "edu"
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  14,
-                                         "pub_structs":  [
-                                                             "TeacherManager",
-                                                             "StudentAdd"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  9
-                                     },
-                  "gateway/mod.rs":  {
-                                         "lines":  568,
-                                         "deps":  [
-                                                      "channel",
-                                                      "core"
-                                                  ],
-                                         "mods":  [
-                                                      "setup"
-                                                  ],
-                                         "pub_fns":  1,
-                                         "pub_structs":  [
-
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  0
-                                     },
-                  "gateway/setup.rs":  {
-                                           "lines":  249,
-                                           "deps":  [
-                                                        "core"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  1,
-                                           "pub_structs":  [
-
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "init.rs":  {
-                                  "lines":  867,
-                                  "deps":  [
-                                               "core"
-                                           ],
-                                  "mods":  [
-
-                                           ],
-                                  "pub_fns":  1,
-                                  "pub_structs":  [
-
-                                                  ],
-                                  "pub_traits":  [
-
-                                                 ],
-                                  "tests":  0
-                              },
-                  "judge/client.rs":  {
-                                          "lines":  234,
-                                          "deps":  [
-                                                       "core",
-                                                       "judge"
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  3,
-                                          "pub_structs":  [
-                                                              "JudgeError",
-                                                              "JudgeClient"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  4
-                                      },
-                  "judge/mod.rs":  {
-                                       "lines":  216,
-                                       "deps":  [
-                                                    "core"
-                                                ],
-                                       "mods":  [
-                                                    "client",
-                                                    "types"
-                                                ],
-                                       "pub_fns":  8,
-                                       "pub_structs":  [
-                                                           "Judge"
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  3
-                                   },
-                  "judge/types.rs":  {
-                                         "lines":  255,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  6,
-                                         "pub_structs":  [
-                                                             "Question",
-                                                             "JudgeRequest",
-                                                             "TypedAnswer",
-                                                             "JudgeUsage",
-                                                             "JudgeResponse"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  3
-                                     },
-                  "knowledge/bento.rs":  {
-                                             "lines":  234,
-                                             "deps":  [
-
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  2,
-                                             "pub_structs":  [
-
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  5
-                                         },
-                  "knowledge/layout.rs":  {
-                                              "lines":  188,
-                                              "deps":  [
-                                                           "knowledge"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  3,
-                                              "pub_structs":  [
-
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  6
-                                          },
-                  "knowledge/mod.rs":  {
-                                           "lines":  70,
-                                           "deps":  [
-
-                                                    ],
-                                           "mods":  [
-                                                        "bento",
-                                                        "layout",
-                                                        "store",
-                                                        "svg"
-                                                    ],
-                                           "pub_fns":  7,
-                                           "pub_structs":  [
-
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "knowledge/store.rs":  {
-                                             "lines":  1454,
-                                             "deps":  [
-
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  28,
-                                             "pub_structs":  [
-                                                                 "NodeIn",
-                                                                 "EdgeIn",
-                                                                 "NodeRow",
-                                                                 "EdgeRow",
-                                                                 "GraphSnapshot",
-                                                                 "NextNode",
-                                                                 "KbStats",
-                                                                 "KbExport",
-                                                                 "TopicOut",
-                                                                 "GraphOut",
-                                                                 "NodeOut",
-                                                                 "EdgeOut",
-                                                                 "LearningOut",
-                                                                 "LearnNodeOut",
-                                                                 "QuizLogOut",
-                                                                 "SessionOut",
-                                                                 "ImportReport"
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  19
-                                         },
-                  "knowledge/svg.rs":  {
-                                           "lines":  259,
-                                           "deps":  [
-                                                        "knowledge"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  2,
-                                           "pub_structs":  [
-
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  7
-                                       },
-                  "lib.rs":  {
-                                 "lines":  1068,
-                                 "deps":  [
-                                              "channel",
-                                              "core",
-                                              "tui"
-                                          ],
-                                 "mods":  [
-                                              "agent",
-                                              "api",
-                                              "channel",
-                                              "core",
-                                              "debug",
-                                              "edu",
-                                              "gateway",
-                                              "init",
-                                              "judge",
-                                              "knowledge",
-                                              "mcp",
-                                              "plugin",
-                                              "provider",
-                                              "scheduler",
-                                              "tools",
-                                              "tui"
-                                          ],
-                                 "pub_fns":  4,
-                                 "pub_structs":  [
-                                                     "Cli",
-                                                     "CommonCommands",
-                                                     "TeacherCli",
-                                                     "TeacherCommands",
-                                                     "StudentCli",
-                                                     "StudentCommands"
-                                                 ],
-                                 "pub_traits":  [
-
-                                                ],
-                                 "tests":  0
-                             },
-                  "main.rs":  {
-                                  "lines":  5,
-                                  "deps":  [
-
-                                           ],
-                                  "mods":  [
-
-                                           ],
-                                  "pub_fns":  0,
-                                  "pub_structs":  [
-
-                                                  ],
-                                  "pub_traits":  [
-
-                                                 ],
-                                  "tests":  0
-                              },
-                  "mcp/adapter.rs":  {
-                                         "lines":  446,
-                                         "deps":  [
-
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  20,
-                                         "pub_structs":  [
-                                                             "McpLogLevel",
-                                                             "McpToolInfo",
-                                                             "McpResourceInfo",
-                                                             "McpAdapter",
-                                                             "McpAdapterManager"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  3
-                                     },
-                  "mcp/config.rs":  {
-                                        "lines":  4,
-                                        "deps":  [
-                                                     "core"
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  0,
-                                        "pub_structs":  [
-
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  0
-                                    },
-                  "mcp/import.rs":  {
-                                        "lines":  314,
-                                        "deps":  [
-                                                     "core"
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  2,
-                                        "pub_structs":  [
-
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  4
-                                    },
-                  "mcp/mod.rs":  {
-                                     "lines":  17,
-                                     "deps":  [
-
-                                              ],
-                                     "mods":  [
-                                                  "adapter",
-                                                  "config",
-                                                  "import",
-                                                  "setup",
-                                                  "sse_transport",
-                                                  "tool_wrapper",
-                                                  "transport"
-                                              ],
-                                     "pub_fns":  0,
-                                     "pub_structs":  [
-
-                                                     ],
-                                     "pub_traits":  [
-
-                                                    ],
-                                     "tests":  0
-                                 },
-                  "mcp/setup.rs":  {
-                                       "lines":  210,
-                                       "deps":  [
-                                                    "core"
-                                                ],
-                                       "mods":  [
-
-                                                ],
-                                       "pub_fns":  1,
-                                       "pub_structs":  [
-
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  0
-                                   },
-                  "mcp/sse_transport.rs":  {
-                                               "lines":  431,
-                                               "deps":  [
-
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  20,
-                                               "pub_structs":  [
-                                                                   "McpSseTransport",
-                                                                   "McpDirectTransport",
-                                                                   "McpTransportWrapper"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  0
-                                           },
-                  "mcp/tool_wrapper.rs":  {
-                                              "lines":  119,
-                                              "deps":  [
-                                                           "tools"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  1,
-                                              "pub_structs":  [
-                                                                  "McpRemoteTool"
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  2
-                                          },
-                  "mcp/transport.rs":  {
-                                           "lines":  291,
-                                           "deps":  [
-
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  7,
-                                           "pub_structs":  [
-                                                               "McpError",
-                                                               "McpTransport"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  2
-                                       },
-                  "plugin/extism_adapter.rs":  {
-                                                   "lines":  98,
-                                                   "deps":  [
-                                                                "tools"
-                                                            ],
-                                                   "mods":  [
-
-                                                            ],
-                                                   "pub_fns":  2,
-                                                   "pub_structs":  [
-                                                                       "ExtismPlugin"
-                                                                   ],
-                                                   "pub_traits":  [
-
-                                                                  ],
-                                                   "tests":  0
-                                               },
-                  "plugin/mod.rs":  {
-                                        "lines":  269,
-                                        "deps":  [
-                                                     "tools"
-                                                 ],
-                                        "mods":  [
-                                                     "extism_adapter",
-                                                     "skill_md_adapter",
-                                                     "types"
-                                                 ],
-                                        "pub_fns":  9,
-                                        "pub_structs":  [
-                                                            "PluginRouter"
-                                                        ],
-                                        "pub_traits":  [
-                                                           "Plugin"
-                                                       ],
-                                        "tests":  2
-                                    },
-                  "plugin/skill_md_adapter.rs":  {
-                                                     "lines":  160,
-                                                     "deps":  [
-                                                                  "plugin"
-                                                              ],
-                                                     "mods":  [
-
-                                                              ],
-                                                     "pub_fns":  3,
-                                                     "pub_structs":  [
-                                                                         "SkillMdPlugin"
-                                                                     ],
-                                                     "pub_traits":  [
-
-                                                                    ],
-                                                     "tests":  4
-                                                 },
-                  "plugin/types.rs":  {
-                                          "lines":  206,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  2,
-                                          "pub_structs":  [
-                                                              "PluginDescriptor",
-                                                              "PluginSource",
-                                                              "PluginOutput",
-                                                              "PluginError",
-                                                              "PluginEntry",
-                                                              "RegistryToml",
-                                                              "WasmSandboxConfig"
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  5
-                                      },
-                  "provider/factory.rs":  {
-                                              "lines":  214,
-                                              "deps":  [
-                                                           "core",
-                                                           "provider"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  4,
-                                              "pub_structs":  [
-
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  0
-                                          },
-                  "provider/mod.rs":  {
-                                          "lines":  14,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-                                                       "factory",
-                                                       "pool",
-                                                       "transport"
-                                                   ],
-                                          "pub_fns":  0,
-                                          "pub_structs":  [
-
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  0
-                                      },
-                  "provider/pool.rs":  {
-                                           "lines":  309,
-                                           "deps":  [
-                                                        "api",
-                                                        "provider"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  7,
-                                           "pub_structs":  [
-                                                               "ProviderPool"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "provider/transport.rs":  {
-                                                "lines":  405,
-                                                "deps":  [
-                                                             "api",
-                                                             "core"
-                                                         ],
-                                                "mods":  [
-
-                                                         ],
-                                                "pub_fns":  1,
-                                                "pub_structs":  [
-                                                                    "DeepSeekTransport"
-                                                                ],
-                                                "pub_traits":  [
-                                                                   "Transport"
-                                                               ],
-                                                "tests":  0
-                                            },
-                  "scheduler/mod.rs":  {
-                                           "lines":  219,
-                                           "deps":  [
-                                                        "agent",
-                                                        "channel",
-                                                        "core",
-                                                        "provider",
-                                                        "tools"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  2,
-                                           "pub_structs":  [
-                                                               "SchedulerShared",
-                                                               "Scheduler"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  0
-                                       },
-                  "tools/builtin.rs":  {
-                                           "lines":  2787,
-                                           "deps":  [
-                                                        "api",
-                                                        "knowledge",
-                                                        "mcp",
-                                                        "tools"
-                                                    ],
-                                           "mods":  [
-
-                                                    ],
-                                           "pub_fns":  20,
-                                           "pub_structs":  [
-                                                               "ReadFile",
-                                                               "SearchContent",
-                                                               "ReadPdf",
-                                                               "Glob",
-                                                               "WriteFile",
-                                                               "RunCommand",
-                                                               "GetCurrentTime",
-                                                               "WebSearch",
-                                                               "WebFetch",
-                                                               "DelegateTask",
-                                                               "RunSkill",
-                                                               "SkillList",
-                                                               "SkillSearch",
-                                                               "SkillCreate",
-                                                               "SkillPatch",
-                                                               "Memory",
-                                                               "SkillManage",
-                                                               "KbCreate",
-                                                               "KbAppend",
-                                                               "KbGraph",
-                                                               "KbLearn",
-                                                               "KbQuiz",
-                                                               "KbStatsTool",
-                                                               "KbList",
-                                                               "KbReset",
-                                                               "RunPlugin",
-                                                               "McpConnectReport"
-                                                           ],
-                                           "pub_traits":  [
-
-                                                          ],
-                                           "tests":  10
-                                       },
-                  "tools/dispatcher.rs":  {
-                                              "lines":  350,
-                                              "deps":  [
-                                                           "core",
-                                                           "tools"
-                                                       ],
-                                              "mods":  [
-
-                                                       ],
-                                              "pub_fns":  4,
-                                              "pub_structs":  [
-                                                                  "ToolDispatcher"
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  6
-                                          },
-                  "tools/liteparse.rs":  {
-                                             "lines":  304,
-                                             "deps":  [
-                                                          "core",
-                                                          "tools"
-                                                      ],
-                                             "mods":  [
-
-                                                      ],
-                                             "pub_fns":  2,
-                                             "pub_structs":  [
-                                                                 "ParseDocument",
-                                                                 "ScreenshotDocument",
-                                                                 "CheckDocumentComplexity"
-                                                             ],
-                                             "pub_traits":  [
-
-                                                            ],
-                                             "tests":  0
-                                         },
-                  "tools/mod.rs":  {
-                                       "lines":  19,
-                                       "deps":  [
-
-                                                ],
-                                       "mods":  [
-                                                    "wasm_host_functions",
-                                                    "wasm_plugin",
-                                                    "registry",
-                                                    "builtin",
-                                                    "dispatcher",
-                                                    "search",
-                                                    "office",
-                                                    "liteparse"
-                                                ],
-                                       "pub_fns":  0,
-                                       "pub_structs":  [
-
-                                                       ],
-                                       "pub_traits":  [
-
-                                                      ],
-                                       "tests":  0
-                                   },
-                  "tools/office/excel.rs":  {
-                                                "lines":  295,
-                                                "deps":  [
-                                                             "tools"
-                                                         ],
-                                                "mods":  [
-
-                                                         ],
-                                                "pub_fns":  0,
-                                                "pub_structs":  [
-                                                                    "ReadExcel",
-                                                                    "WriteExcel"
-                                                                ],
-                                                "pub_traits":  [
-
-                                                               ],
-                                                "tests":  1
-                                            },
-                  "tools/office/mod.rs":  {
-                                              "lines":  56,
-                                              "deps":  [
-
-                                                       ],
-                                              "mods":  [
-                                                           "excel",
-                                                           "word",
-                                                           "pptx"
-                                                       ],
-                                              "pub_fns":  0,
-                                              "pub_structs":  [
-
-                                                              ],
-                                              "pub_traits":  [
-
-                                                             ],
-                                              "tests":  0
-                                          },
-                  "tools/office/pptx.rs":  {
-                                               "lines":  175,
-                                               "deps":  [
-                                                            "tools"
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  0,
-                                               "pub_structs":  [
-                                                                   "ReadPptx"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  2
-                                           },
-                  "tools/office/word.rs":  {
-                                               "lines":  350,
-                                               "deps":  [
-                                                            "tools"
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  0,
-                                               "pub_structs":  [
-                                                                   "ReadDocx",
-                                                                   "WriteDocx"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  3
-                                           },
-                  "tools/registry.rs":  {
-                                            "lines":  361,
-                                            "deps":  [
-
-                                                     ],
-                                            "mods":  [
-
-                                                     ],
-                                            "pub_fns":  16,
-                                            "pub_structs":  [
-                                                                "ParamType",
-                                                                "ParamDef",
-                                                                "ToolCall",
-                                                                "ToolResult",
-                                                                "ToolError",
-                                                                "ToolRegistry"
-                                                            ],
-                                            "pub_traits":  [
-                                                               "Tool"
-                                                           ],
-                                            "tests":  5
-                                        },
-                  "tools/search/baidu.rs":  {
-                                                "lines":  205,
-                                                "deps":  [
-                                                             "tools"
-                                                         ],
-                                                "mods":  [
-
-                                                         ],
-                                                "pub_fns":  1,
-                                                "pub_structs":  [
-                                                                    "BaiduEngine"
-                                                                ],
-                                                "pub_traits":  [
-
-                                                               ],
-                                                "tests":  0
-                                            },
-                  "tools/search/bing.rs":  {
-                                               "lines":  168,
-                                               "deps":  [
-                                                            "tools"
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  1,
-                                               "pub_structs":  [
-                                                                   "BingEngine"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  0
-                                           },
-                  "tools/search/duckduckgo.rs":  {
-                                                     "lines":  332,
-                                                     "deps":  [
-                                                                  "tools"
-                                                              ],
-                                                     "mods":  [
-
-                                                              ],
-                                                     "pub_fns":  1,
-                                                     "pub_structs":  [
-                                                                         "DuckDuckGoEngine"
-                                                                     ],
-                                                     "pub_traits":  [
-
-                                                                    ],
-                                                     "tests":  0
-                                                 },
-                  "tools/search/mod.rs":  {
-                                              "lines":  313,
-                                              "deps":  [
-
-                                                       ],
-                                              "mods":  [
-                                                           "bing",
-                                                           "baidu",
-                                                           "duckduckgo",
-                                                           "searxng",
-                                                           "serper"
-                                                       ],
-                                              "pub_fns":  5,
-                                              "pub_structs":  [
-                                                                  "SearchResult",
-                                                                  "SearchError",
-                                                                  "SearchCache",
-                                                                  "MultiEngineSearcher"
-                                                              ],
-                                              "pub_traits":  [
-                                                                 "SearchEngine"
-                                                             ],
-                                              "tests":  0
-                                          },
-                  "tools/search/searxng.rs":  {
-                                                  "lines":  325,
-                                                  "deps":  [
-                                                               "tools"
-                                                           ],
-                                                  "mods":  [
-
-                                                           ],
-                                                  "pub_fns":  1,
-                                                  "pub_structs":  [
-                                                                      "SearXngEngine"
-                                                                  ],
-                                                  "pub_traits":  [
-
-                                                                 ],
-                                                  "tests":  0
-                                              },
-                  "tools/search/serper.rs":  {
-                                                 "lines":  99,
-                                                 "deps":  [
-                                                              "tools"
-                                                          ],
-                                                 "mods":  [
-
-                                                          ],
-                                                 "pub_fns":  1,
-                                                 "pub_structs":  [
-                                                                     "SerperEngine"
-                                                                 ],
-                                                 "pub_traits":  [
-
-                                                                ],
-                                                 "tests":  0
-                                             },
-                  "tools/wasm_host_functions.rs":  {
-                                                       "lines":  472,
-                                                       "deps":  [
-
-                                                                ],
-                                                       "mods":  [
-
-                                                                ],
-                                                       "pub_fns":  5,
-                                                       "pub_structs":  [
-                                                                           "HostAccessConfig"
-                                                                       ],
-                                                       "pub_traits":  [
-
-                                                                      ],
-                                                       "tests":  7
-                                                   },
-                  "tools/wasm_plugin.rs":  {
-                                               "lines":  267,
-                                               "deps":  [
-                                                            "core",
-                                                            "tools"
-                                                        ],
-                                               "mods":  [
-
-                                                        ],
-                                               "pub_fns":  3,
-                                               "pub_structs":  [
-                                                                   "WasmPluginTool"
-                                                               ],
-                                               "pub_traits":  [
-
-                                                              ],
-                                               "tests":  3
-                                           },
-                  "tui/channel.rs":  {
-                                         "lines":  90,
-                                         "deps":  [
-                                                      "channel",
-                                                      "tui"
-                                                  ],
-                                         "mods":  [
-
-                                                  ],
-                                         "pub_fns":  2,
-                                         "pub_structs":  [
-                                                             "TuiChannel"
-                                                         ],
-                                         "pub_traits":  [
-
-                                                        ],
-                                         "tests":  0
-                                     },
-                  "tui/markdown.rs":  {
-                                          "lines":  276,
-                                          "deps":  [
-
-                                                   ],
-                                          "mods":  [
-
-                                                   ],
-                                          "pub_fns":  1,
-                                          "pub_structs":  [
-
-                                                          ],
-                                          "pub_traits":  [
-
-                                                         ],
-                                          "tests":  8
-                                      },
-                  "tui/mod.rs":  {
-                                     "lines":  2397,
-                                     "deps":  [
-                                                  "agent",
-                                                  "api",
-                                                  "channel",
-                                                  "core",
-                                                  "knowledge",
-                                                  "tools",
-                                                  "tui"
-                                              ],
-                                     "mods":  [
-                                                  "markdown",
-                                                  "channel",
-                                                  "qrcode"
-                                              ],
-                                     "pub_fns":  14,
-                                     "pub_structs":  [
-                                                         "AppCommand",
-                                                         "Role",
-                                                         "Message",
-                                                         "Stats",
-                                                         "App"
-                                                     ],
-                                     "pub_traits":  [
-
-                                                    ],
-                                     "tests":  9
-                                 },
-                  "tui/qrcode.rs":  {
-                                        "lines":  95,
-                                        "deps":  [
-
-                                                 ],
-                                        "mods":  [
-
-                                                 ],
-                                        "pub_fns":  1,
-                                        "pub_structs":  [
-
-                                                        ],
-                                        "pub_traits":  [
-
-                                                       ],
-                                        "tests":  2
-                                    }
-              }
+{
+  "version": "0.8.2",
+  "generated": "2026-11-21",
+  "totals": {
+    "files": 83,
+    "lines": 38732,
+    "pub_fns": 449,
+    "tests": 323,
+    "traits": [
+      "Channel",
+      "EventSink",
+      "MemoryProvider",
+      "Plugin",
+      "SearchEngine",
+      "Tool",
+      "Transport",
+      "WeComStreamApi"
+    ]
+  },
+  "modules": {
+    "agent": {
+      "files": 11,
+      "lines": 6861,
+      "pub_fns": 99,
+      "tests": 71,
+      "traits": [
+        "EventSink",
+        "MemoryProvider"
+      ],
+      "deps": [
+        "api",
+        "channel",
+        "core",
+        "knowledge",
+        "provider",
+        "tools"
+      ]
+    },
+    "api": {
+      "files": 1,
+      "lines": 1051,
+      "pub_fns": 11,
+      "tests": 8,
+      "traits": [],
+      "deps": [
+        "core",
+        "provider"
+      ]
+    },
+    "channel": {
+      "files": 11,
+      "lines": 4745,
+      "pub_fns": 49,
+      "tests": 34,
+      "traits": [
+        "Channel",
+        "WeComStreamApi"
+      ],
+      "deps": [
+        "agent",
+        "api",
+        "core"
+      ]
+    },
+    "core": {
+      "files": 7,
+      "lines": 3435,
+      "pub_fns": 51,
+      "tests": 44,
+      "traits": [],
+      "deps": [
+        "tui"
+      ]
+    },
+    "debug": {
+      "files": 1,
+      "lines": 360,
+      "pub_fns": 8,
+      "tests": 6,
+      "traits": [],
+      "deps": []
+    },
+    "gateway": {
+      "files": 2,
+      "lines": 917,
+      "pub_fns": 2,
+      "tests": 0,
+      "traits": [],
+      "deps": [
+        "channel",
+        "core"
+      ]
+    },
+    "init": {
+      "files": 1,
+      "lines": 869,
+      "pub_fns": 1,
+      "tests": 0,
+      "traits": [],
+      "deps": [
+        "core"
+      ]
+    },
+    "judge": {
+      "files": 3,
+      "lines": 728,
+      "pub_fns": 17,
+      "tests": 10,
+      "traits": [],
+      "deps": [
+        "core"
+      ]
+    },
+    "knowledge": {
+      "files": 5,
+      "lines": 2809,
+      "pub_fns": 42,
+      "tests": 38,
+      "traits": [],
+      "deps": []
+    },
+    "lib": {
+      "files": 1,
+      "lines": 831,
+      "pub_fns": 3,
+      "tests": 0,
+      "traits": [],
+      "deps": [
+        "channel",
+        "core",
+        "tui"
+      ]
+    },
+    "main": {
+      "files": 1,
+      "lines": 4,
+      "pub_fns": 0,
+      "tests": 0,
+      "traits": [],
+      "deps": []
+    },
+    "mcp": {
+      "files": 8,
+      "lines": 2199,
+      "pub_fns": 51,
+      "tests": 11,
+      "traits": [],
+      "deps": [
+        "core",
+        "tools"
+      ]
+    },
+    "plugin": {
+      "files": 4,
+      "lines": 777,
+      "pub_fns": 16,
+      "tests": 11,
+      "traits": [
+        "Plugin"
+      ],
+      "deps": [
+        "tools"
+      ]
+    },
+    "provider": {
+      "files": 4,
+      "lines": 1197,
+      "pub_fns": 12,
+      "tests": 7,
+      "traits": [
+        "Transport"
+      ],
+      "deps": [
+        "api",
+        "core"
+      ]
+    },
+    "scheduler": {
+      "files": 1,
+      "lines": 237,
+      "pub_fns": 2,
+      "tests": 1,
+      "traits": [],
+      "deps": [
+        "agent",
+        "channel",
+        "core",
+        "provider",
+        "tools"
+      ]
+    },
+    "tools": {
+      "files": 17,
+      "lines": 7922,
+      "pub_fns": 62,
+      "tests": 49,
+      "traits": [
+        "Tool",
+        "SearchEngine"
+      ],
+      "deps": [
+        "api",
+        "core",
+        "knowledge",
+        "mcp"
+      ]
+    },
+    "tui": {
+      "files": 5,
+      "lines": 3790,
+      "pub_fns": 23,
+      "tests": 33,
+      "traits": [],
+      "deps": [
+        "agent",
+        "api",
+        "channel",
+        "core",
+        "knowledge",
+        "tools"
+      ]
+    }
+  },
+  "files": {
+    "agent/curator.rs": {
+      "lines": 612,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 5,
+      "pub_structs": [
+        "UmbrellaAction",
+        "SkillStatus",
+        "Curator",
+        "CuratorReport"
+      ],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "agent/event_sink.rs": {
+      "lines": 225,
+      "deps": [
+        "api",
+        "channel"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "TuiSink",
+        "ChannelSink"
+      ],
+      "pub_traits": [
+        "EventSink"
+      ],
+      "tests": 4
+    },
+    "agent/guardrails.rs": {
+      "lines": 209,
+      "deps": [
+        "agent",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 4,
+      "pub_structs": [
+        "ValidationError",
+        "ValidationResult",
+        "ResponseValidator",
+        "NudgeBuilder"
+      ],
+      "pub_traits": [],
+      "tests": 6
+    },
+    "agent/memory.rs": {
+      "lines": 1199,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 23,
+      "pub_structs": [
+        "MemoryType",
+        "MemoryEntry",
+        "MemorySystem",
+        "UserProfile",
+        "StoreMemory",
+        "MemoryError"
+      ],
+      "pub_traits": [],
+      "tests": 15
+    },
+    "agent/memory_manager.rs": {
+      "lines": 345,
+      "deps": [
+        "agent"
+      ],
+      "mods": [],
+      "pub_fns": 11,
+      "pub_structs": [
+        "BuiltinProvider",
+        "ExternalProviderType",
+        "MemoryManager"
+      ],
+      "pub_traits": [
+        "MemoryProvider"
+      ],
+      "tests": 5
+    },
+    "agent/mod.rs": {
+      "lines": 23,
+      "deps": [],
+      "mods": [
+        "curator",
+        "event_sink",
+        "guardrails",
+        "memory",
+        "memory_manager",
+        "repair",
+        "router",
+        "session",
+        "skill",
+        "task"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "agent/repair.rs": {
+      "lines": 787,
+      "deps": [
+        "api"
+      ],
+      "mods": [],
+      "pub_fns": 7,
+      "pub_structs": [
+        "RepairedResponse",
+        "RepairedToolCall",
+        "RepairAction",
+        "FlattenRepair",
+        "ScavengeRepair",
+        "TruncationRepair",
+        "StormSuppression",
+        "RepairPipeline"
+      ],
+      "pub_traits": [],
+      "tests": 17
+    },
+    "agent/router.rs": {
+      "lines": 1041,
+      "deps": [
+        "agent",
+        "channel",
+        "knowledge",
+        "provider",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 6,
+      "pub_structs": [
+        "SessionRouter"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "agent/session.rs": {
+      "lines": 1108,
+      "deps": [
+        "agent",
+        "api",
+        "core",
+        "provider",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 8,
+      "pub_structs": [
+        "SessionConfig",
+        "AgentSession"
+      ],
+      "pub_traits": [],
+      "tests": 6
+    },
+    "agent/skill.rs": {
+      "lines": 983,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 29,
+      "pub_structs": [
+        "RunAs",
+        "UsageTelemetry",
+        "Skill",
+        "SkillEngine",
+        "SkillError"
+      ],
+      "pub_traits": [],
+      "tests": 11
+    },
+    "agent/task.rs": {
+      "lines": 329,
+      "deps": [
+        "api",
+        "core",
+        "provider"
+      ],
+      "mods": [],
+      "pub_fns": 4,
+      "pub_structs": [
+        "SubAgentResult"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "api/mod.rs": {
+      "lines": 1051,
+      "deps": [
+        "core",
+        "provider"
+      ],
+      "mods": [],
+      "pub_fns": 11,
+      "pub_structs": [
+        "ChatRequest",
+        "ToolDef",
+        "ToolFunction",
+        "ChatResponse",
+        "Choice",
+        "ResponseMessage",
+        "ResponseToolCall",
+        "ResponseToolFunction",
+        "Usage",
+        "StreamEvent",
+        "BalanceInfo",
+        "BalanceResponse",
+        "ProviderMeta",
+        "ApiEvent",
+        "ToolCallData",
+        "DeepSeekClient",
+        "ApiError"
+      ],
+      "pub_traits": [],
+      "tests": 8
+    },
+    "channel/manager.rs": {
+      "lines": 131,
+      "deps": [
+        "channel"
+      ],
+      "mods": [],
+      "pub_fns": 13,
+      "pub_structs": [
+        "ChannelManager"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/mod.rs": {
+      "lines": 165,
+      "deps": [],
+      "mods": [
+        "manager",
+        "types",
+        "qq",
+        "telegram",
+        "wechat",
+        "wecom"
+      ],
+      "pub_fns": 7,
+      "pub_structs": [
+        "ChannelStatus",
+        "ChannelState"
+      ],
+      "pub_traits": [
+        "Channel"
+      ],
+      "tests": 0
+    },
+    "channel/qq/api.rs": {
+      "lines": 321,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 5,
+      "pub_structs": [
+        "QqApi",
+        "QqError",
+        "GroupMessage",
+        "GroupAuthor",
+        "C2cMessage",
+        "C2cAuthor"
+      ],
+      "pub_traits": [],
+      "tests": 5
+    },
+    "channel/qq/mod.rs": {
+      "lines": 693,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [
+        "api"
+      ],
+      "pub_fns": 1,
+      "pub_structs": [
+        "QqChannel"
+      ],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "channel/telegram/api.rs": {
+      "lines": 219,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 6,
+      "pub_structs": [
+        "TgError",
+        "TgUpdate",
+        "TgMessage",
+        "TgChat",
+        "TgUser",
+        "TgBotInfo",
+        "TelegramApi"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/telegram/mod.rs": {
+      "lines": 431,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [
+        "api",
+        "sink"
+      ],
+      "pub_fns": 2,
+      "pub_structs": [
+        "TelegramChannel"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/telegram/sink.rs": {
+      "lines": 172,
+      "deps": [
+        "agent",
+        "api",
+        "channel"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "TelegramSink"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/types.rs": {
+      "lines": 49,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "InboundMessage",
+        "OutboundMessage"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/wechat/mod.rs": {
+      "lines": 1098,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 3,
+      "pub_structs": [
+        "WeChatChannel"
+      ],
+      "pub_traits": [],
+      "tests": 8
+    },
+    "channel/wecom/mod.rs": {
+      "lines": 93,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [
+        "stream"
+      ],
+      "pub_fns": 1,
+      "pub_structs": [
+        "WeComChannel"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "channel/wecom/stream.rs": {
+      "lines": 1373,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 9,
+      "pub_structs": [
+        "WsFrame",
+        "WsFrameHeaders",
+        "NativeStreamApi",
+        "WeComStreamChannel"
+      ],
+      "pub_traits": [
+        "WeComStreamApi"
+      ],
+      "tests": 14
+    },
+    "core/archive.rs": {
+      "lines": 82,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "core/config.rs": {
+      "lines": 2139,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 8,
+      "pub_structs": [
+        "Config",
+        "ProxyMode",
+        "ProxyConfig",
+        "JevConfig",
+        "ChannelsConfig",
+        "WeComConfig",
+        "WeComMode",
+        "WeChatConfig",
+        "TelegramConfig",
+        "QqConfig",
+        "GatewayConfig",
+        "SchedulerConfig",
+        "ScheduledTaskConfig",
+        "WasmPluginConfig",
+        "McpConfig",
+        "SearchConfig",
+        "McpServerConfig",
+        "ProviderPoolConfig",
+        "ProviderConfig",
+        "ApiConfig",
+        "RequestConfig",
+        "MemoryConfig",
+        "DebugConfig",
+        "DisplayConfig",
+        "AgentConfig",
+        "ConfigError",
+        "LiteParseSettings",
+        "KnowledgeConfig"
+      ],
+      "pub_traits": [],
+      "tests": 12
+    },
+    "core/context.rs": {
+      "lines": 710,
+      "deps": [
+        "core",
+        "tui"
+      ],
+      "mods": [],
+      "pub_fns": 19,
+      "pub_structs": [
+        "ApiMessage",
+        "Context",
+        "Message"
+      ],
+      "pub_traits": [],
+      "tests": 21
+    },
+    "core/http_client.rs": {
+      "lines": 45,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "core/mod.rs": {
+      "lines": 36,
+      "deps": [],
+      "mods": [
+        "archive",
+        "config",
+        "context",
+        "http_client",
+        "path",
+        "prefix_cache"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "core/path.rs": {
+      "lines": 287,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 13,
+      "pub_structs": [
+        "PathManager"
+      ],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "core/prefix_cache.rs": {
+      "lines": 136,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 9,
+      "pub_structs": [
+        "PrefixCacheManager"
+      ],
+      "pub_traits": [],
+      "tests": 4
+    },
+    "debug.rs": {
+      "lines": 360,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 8,
+      "pub_structs": [
+        "DebugEntry",
+        "SessionDebug",
+        "DebugStats",
+        "DebugError"
+      ],
+      "pub_traits": [],
+      "tests": 6
+    },
+    "gateway/mod.rs": {
+      "lines": 641,
+      "deps": [
+        "channel",
+        "core"
+      ],
+      "mods": [
+        "setup"
+      ],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "gateway/setup.rs": {
+      "lines": 276,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "init.rs": {
+      "lines": 869,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "judge/client.rs": {
+      "lines": 231,
+      "deps": [
+        "core",
+        "judge"
+      ],
+      "mods": [],
+      "pub_fns": 3,
+      "pub_structs": [
+        "JudgeError",
+        "JudgeClient"
+      ],
+      "pub_traits": [],
+      "tests": 4
+    },
+    "judge/mod.rs": {
+      "lines": 224,
+      "deps": [
+        "core"
+      ],
+      "mods": [
+        "client",
+        "types"
+      ],
+      "pub_fns": 8,
+      "pub_structs": [
+        "Judge"
+      ],
+      "pub_traits": [],
+      "tests": 3
+    },
+    "judge/types.rs": {
+      "lines": 273,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 6,
+      "pub_structs": [
+        "Question",
+        "JudgeRequest",
+        "TypedAnswer",
+        "JudgeUsage",
+        "JudgeResponse"
+      ],
+      "pub_traits": [],
+      "tests": 3
+    },
+    "knowledge/bento.rs": {
+      "lines": 288,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 5
+    },
+    "knowledge/layout.rs": {
+      "lines": 245,
+      "deps": [
+        "knowledge"
+      ],
+      "mods": [],
+      "pub_fns": 3,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "knowledge/mod.rs": {
+      "lines": 90,
+      "deps": [],
+      "mods": [
+        "bento",
+        "layout",
+        "store",
+        "svg"
+      ],
+      "pub_fns": 7,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "knowledge/store.rs": {
+      "lines": 1787,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 28,
+      "pub_structs": [
+        "NodeIn",
+        "EdgeIn",
+        "NodeRow",
+        "EdgeRow",
+        "GraphSnapshot",
+        "NextNode",
+        "KbStats",
+        "KbExport",
+        "TopicOut",
+        "GraphOut",
+        "NodeOut",
+        "EdgeOut",
+        "LearningOut",
+        "LearnNodeOut",
+        "QuizLogOut",
+        "SessionOut",
+        "ImportReport"
+      ],
+      "pub_traits": [],
+      "tests": 19
+    },
+    "knowledge/svg.rs": {
+      "lines": 399,
+      "deps": [
+        "knowledge"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "lib.rs": {
+      "lines": 831,
+      "deps": [
+        "channel",
+        "core",
+        "tui"
+      ],
+      "mods": [
+        "agent",
+        "api",
+        "channel",
+        "core",
+        "debug",
+        "gateway",
+        "init",
+        "judge",
+        "knowledge",
+        "mcp",
+        "plugin",
+        "provider",
+        "scheduler",
+        "tools",
+        "tui"
+      ],
+      "pub_fns": 3,
+      "pub_structs": [
+        "Cli",
+        "CommonCommands"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "main.rs": {
+      "lines": 4,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "mcp/adapter.rs": {
+      "lines": 590,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 20,
+      "pub_structs": [
+        "McpLogLevel",
+        "McpToolInfo",
+        "McpResourceInfo",
+        "McpAdapter",
+        "McpAdapterManager"
+      ],
+      "pub_traits": [],
+      "tests": 3
+    },
+    "mcp/config.rs": {
+      "lines": 3,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "mcp/import.rs": {
+      "lines": 331,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 4
+    },
+    "mcp/mod.rs": {
+      "lines": 16,
+      "deps": [],
+      "mods": [
+        "adapter",
+        "config",
+        "import",
+        "setup",
+        "sse_transport",
+        "tool_wrapper",
+        "transport"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "mcp/setup.rs": {
+      "lines": 244,
+      "deps": [
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "mcp/sse_transport.rs": {
+      "lines": 559,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 20,
+      "pub_structs": [
+        "McpSseTransport",
+        "McpDirectTransport",
+        "McpTransportWrapper"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "mcp/tool_wrapper.rs": {
+      "lines": 156,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "McpRemoteTool"
+      ],
+      "pub_traits": [],
+      "tests": 2
+    },
+    "mcp/transport.rs": {
+      "lines": 300,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 7,
+      "pub_structs": [
+        "McpError",
+        "McpTransport"
+      ],
+      "pub_traits": [],
+      "tests": 2
+    },
+    "plugin/extism_adapter.rs": {
+      "lines": 100,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "ExtismPlugin"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "plugin/mod.rs": {
+      "lines": 288,
+      "deps": [
+        "tools"
+      ],
+      "mods": [
+        "extism_adapter",
+        "skill_md_adapter",
+        "types"
+      ],
+      "pub_fns": 9,
+      "pub_structs": [
+        "PluginRouter"
+      ],
+      "pub_traits": [
+        "Plugin"
+      ],
+      "tests": 2
+    },
+    "plugin/skill_md_adapter.rs": {
+      "lines": 167,
+      "deps": [
+        "plugin"
+      ],
+      "mods": [],
+      "pub_fns": 3,
+      "pub_structs": [
+        "SkillMdPlugin"
+      ],
+      "pub_traits": [],
+      "tests": 4
+    },
+    "plugin/types.rs": {
+      "lines": 222,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "PluginDescriptor",
+        "PluginSource",
+        "PluginOutput",
+        "PluginError",
+        "PluginEntry",
+        "RegistryToml",
+        "WasmSandboxConfig"
+      ],
+      "pub_traits": [],
+      "tests": 5
+    },
+    "provider/factory.rs": {
+      "lines": 256,
+      "deps": [
+        "core",
+        "provider"
+      ],
+      "mods": [],
+      "pub_fns": 4,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "provider/mod.rs": {
+      "lines": 14,
+      "deps": [],
+      "mods": [
+        "factory",
+        "pool",
+        "transport"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "provider/pool.rs": {
+      "lines": 436,
+      "deps": [
+        "api",
+        "provider"
+      ],
+      "mods": [],
+      "pub_fns": 7,
+      "pub_structs": [
+        "ProviderPool"
+      ],
+      "pub_traits": [],
+      "tests": 4
+    },
+    "provider/transport.rs": {
+      "lines": 491,
+      "deps": [
+        "api",
+        "core"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "DeepSeekTransport"
+      ],
+      "pub_traits": [
+        "Transport"
+      ],
+      "tests": 3
+    },
+    "scheduler/mod.rs": {
+      "lines": 237,
+      "deps": [
+        "agent",
+        "channel",
+        "core",
+        "provider",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "SchedulerShared",
+        "Scheduler"
+      ],
+      "pub_traits": [],
+      "tests": 1
+    },
+    "tools/builtin.rs": {
+      "lines": 3607,
+      "deps": [
+        "api",
+        "knowledge",
+        "mcp",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 22,
+      "pub_structs": [
+        "ReadFile",
+        "SearchContent",
+        "ReadPdf",
+        "Glob",
+        "WriteFile",
+        "RunCommand",
+        "GetCurrentTime",
+        "WebSearch",
+        "WebFetch",
+        "DelegateTask",
+        "RunSkill",
+        "SkillList",
+        "SkillSearch",
+        "SkillCreate",
+        "SkillPatch",
+        "Memory",
+        "SkillManage",
+        "KbCreate",
+        "KbAppend",
+        "KbGraph",
+        "KbLearn",
+        "KbQuiz",
+        "KbStatsTool",
+        "KbList",
+        "KbReset",
+        "RunPlugin",
+        "McpConnectReport"
+      ],
+      "pub_traits": [],
+      "tests": 21
+    },
+    "tools/dispatcher.rs": {
+      "lines": 387,
+      "deps": [
+        "core",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 4,
+      "pub_structs": [
+        "ToolDispatcher"
+      ],
+      "pub_traits": [],
+      "tests": 6
+    },
+    "tools/liteparse.rs": {
+      "lines": 347,
+      "deps": [
+        "core",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "ParseDocument",
+        "ScreenshotDocument",
+        "CheckDocumentComplexity"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/mod.rs": {
+      "lines": 18,
+      "deps": [],
+      "mods": [
+        "wasm_host_functions",
+        "wasm_plugin",
+        "builtin",
+        "dispatcher",
+        "liteparse",
+        "office",
+        "registry",
+        "search"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/office/excel.rs": {
+      "lines": 320,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 0,
+      "pub_structs": [
+        "ReadExcel",
+        "WriteExcel"
+      ],
+      "pub_traits": [],
+      "tests": 1
+    },
+    "tools/office/mod.rs": {
+      "lines": 61,
+      "deps": [
+        "tools"
+      ],
+      "mods": [
+        "excel",
+        "pptx",
+        "word"
+      ],
+      "pub_fns": 0,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/office/pptx.rs": {
+      "lines": 176,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 0,
+      "pub_structs": [
+        "ReadPptx"
+      ],
+      "pub_traits": [],
+      "tests": 2
+    },
+    "tools/office/word.rs": {
+      "lines": 361,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 0,
+      "pub_structs": [
+        "ReadDocx",
+        "WriteDocx"
+      ],
+      "pub_traits": [],
+      "tests": 3
+    },
+    "tools/registry.rs": {
+      "lines": 376,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 16,
+      "pub_structs": [
+        "ParamType",
+        "ParamDef",
+        "ToolCall",
+        "ToolResult",
+        "ToolError",
+        "ToolRegistry"
+      ],
+      "pub_traits": [
+        "Tool"
+      ],
+      "tests": 5
+    },
+    "tools/search/baidu.rs": {
+      "lines": 205,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "BaiduEngine"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/search/bing.rs": {
+      "lines": 171,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "BingEngine"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/search/duckduckgo.rs": {
+      "lines": 332,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "DuckDuckGoEngine"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/search/mod.rs": {
+      "lines": 353,
+      "deps": [],
+      "mods": [
+        "baidu",
+        "bing",
+        "duckduckgo",
+        "searxng",
+        "serper"
+      ],
+      "pub_fns": 5,
+      "pub_structs": [
+        "SearchResult",
+        "SearchError",
+        "SearchCache",
+        "MultiEngineSearcher"
+      ],
+      "pub_traits": [
+        "SearchEngine"
+      ],
+      "tests": 1
+    },
+    "tools/search/searxng.rs": {
+      "lines": 351,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "SearXngEngine"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/search/serper.rs": {
+      "lines": 105,
+      "deps": [
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [
+        "SerperEngine"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tools/wasm_host_functions.rs": {
+      "lines": 479,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 5,
+      "pub_structs": [
+        "HostAccessConfig"
+      ],
+      "pub_traits": [],
+      "tests": 7
+    },
+    "tools/wasm_plugin.rs": {
+      "lines": 273,
+      "deps": [
+        "core",
+        "tools"
+      ],
+      "mods": [],
+      "pub_fns": 3,
+      "pub_structs": [
+        "WasmPluginTool"
+      ],
+      "pub_traits": [],
+      "tests": 3
+    },
+    "tui/channel.rs": {
+      "lines": 96,
+      "deps": [
+        "channel",
+        "tui"
+      ],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [
+        "TuiChannel"
+      ],
+      "pub_traits": [],
+      "tests": 0
+    },
+    "tui/markdown.rs": {
+      "lines": 644,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 2,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 13
+    },
+    "tui/mod.rs": {
+      "lines": 2707,
+      "deps": [
+        "agent",
+        "api",
+        "channel",
+        "core",
+        "knowledge",
+        "tools"
+      ],
+      "mods": [
+        "channel",
+        "markdown",
+        "qrcode",
+        "render_cache"
+      ],
+      "pub_fns": 14,
+      "pub_structs": [
+        "AppCommand",
+        "Role",
+        "Message",
+        "Stats",
+        "App"
+      ],
+      "pub_traits": [],
+      "tests": 9
+    },
+    "tui/qrcode.rs": {
+      "lines": 99,
+      "deps": [],
+      "mods": [],
+      "pub_fns": 1,
+      "pub_structs": [],
+      "pub_traits": [],
+      "tests": 2
+    },
+    "tui/render_cache.rs": {
+      "lines": 244,
+      "deps": [
+        "tui"
+      ],
+      "mods": [],
+      "pub_fns": 4,
+      "pub_structs": [
+        "Fingerprint",
+        "RenderedMessage",
+        "RenderCache"
+      ],
+      "pub_traits": [],
+      "tests": 9
+    }
+  }
 }

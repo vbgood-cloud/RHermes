@@ -1,9 +1,9 @@
-﻿# RHermes 架构总览
+# RHermes 架构总览
 
-> 多 Provider 终端 AI Agent · Rust 2024 edition · **110 个 `.rs` 文件 / 47,878 行** ·
+> 多 Provider 终端 AI Agent · Rust 2024 edition · **83 个 `.rs` 文件 / 38,732 行** ·
 > **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习
 >
-> 本文对应当前代码：**v0.7.40**（`Cargo.toml`；⚠️ **最新已发布版为 v0.7.27** —— v0.7.28–v0.7.40 尚未推送/tag）。文中所有数字均按源码实测，权威计数见 `codegraph.md`。
+> 本文对应当前代码：**v0.8.2**（`Cargo.toml`；⚠️ **最新已发布版为 v0.7.27** —— v0.7.28 起均未推送/tag）。文中数字为 `wc -l` 口径（含空行），权威计数见 `codegraph.md`。
 
 ---
 
@@ -50,22 +50,21 @@
 
 | 模块 | 文件 | 行数 | 职责 | 专项文档 |
 |------|:---:|-----:|------|---------|
-| `agent/` | 11 | 7,045 | 智能体核心 | `guardrails.md` |
-| `tools/` | 17 | 6,878 | 工具注册/调度/内置实现/搜索/Office | 本文 §六 |
-| `channel/` | 12 | 3,786 | 六渠道接入 | `modules/channel.md` · `wechat-setup.md` |
-| `core/` | 7 | 3,267 | 配置/上下文/路径/HTTP/缓存/归档 | 本文 §十 |
-| `tui/` | 4 | 2,858 | 终端界面 | 本文 §三 |
-| 根级 | — | 2,277 | `lib.rs`(1068) `init.rs`(867) `debug.rs`(337) `main.rs`(5) | 本文 §十 |
-| `knowledge/` | 5 | 2,205 | 知识库存储/图谱/Bento | `learn-*.md` 3 篇 |
-| `mcp/` | 8 | 1,832 | MCP 客户端（三传输） | `modules/mcp.md` · 本文 §七 |
-| `api/` | 1 | 986 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
-| `provider/` | 4 | 942 | Provider 池/熔断/传输/工厂 | `modules/provider.md` · 本文 §五 |
-| `gateway/` | 2 | 817 | 守护进程 + 配置向导 | `modules/gateway.md` · 本文 §三 |
-| `plugin/` | 4 | 733 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
-| `judge/` | 3 | 705 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
-| `scheduler/` | 1 | 219 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
-| `bin/` | 0 | — | （v0.8.1 起 GUI 已移除，无独立 bin） | — |
-| **合计** | **110** | **47,878** | | |
+| `tools/` | 17 | 7,922 | 工具注册/调度/内置实现/搜索/Office | 本文 §六 |
+| `agent/` | 11 | 6,861 | 智能体核心 | `guardrails.md` |
+| `channel/` | 11 | 4,745 | 五渠道接入 | `modules/channel.md` · `wechat-setup.md` |
+| `tui/` | 5 | 3,790 | 终端界面（ratatui 0.30 + 渲染缓存） | 本文 §三 |
+| `core/` | 7 | 3,435 | 配置/上下文/路径/HTTP/缓存/归档 | 本文 §十 |
+| `knowledge/` | 5 | 2,809 | 知识库存储/图谱/Bento | `learn-*.md` 3 篇 |
+| `mcp/` | 8 | 2,199 | MCP 客户端（三传输） | `modules/mcp.md` · 本文 §七 |
+| `provider/` | 4 | 1,197 | Provider 池/熔断/加权轮询 | `modules/provider.md` · 本文 §五 |
+| 根级 | 4 | 2,064 | `lib.rs`(831) `init.rs`(869) `debug.rs`(360) `main.rs`(4) | 本文 §十 |
+| `api/` | 1 | 1,051 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
+| `gateway/` | 2 | 917 | 守护进程 + 配置向导 | `modules/gateway.md` · 本文 §三 |
+| `plugin/` | 4 | 777 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
+| `judge/` | 3 | 728 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
+| `scheduler/` | 1 | 237 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
+| **合计** | **83** | **38,732** | | |
 
 > 📂 **模块级文档**见 `docs/modules/`：`scheduler.md` · `plugin.md` · `mcp.md` · `provider.md` · `judge.md` · `gateway.md` · `channel.md`。
 
@@ -99,7 +98,7 @@ async fn send_typing(...)      // 默认空实现
 | Telegram | ✅ | `getUpdates` 长轮询 + MarkdownV2 + `sendChatAction` typing | **仅 gateway 模式注册** |
 | QQ | ⚠️ | app_id/secret → WSS Gateway + op10/11/0 协议；群 + C2C | 见下「已知缺口」 |
 
-**QQ 已知缺口**：① `state_connected()` 恒 `false` → `status()` 永远报未连接；② setup 向导 / `channel list` / 配置模板均不含 QQ；③ 每次 Hello 都 spawn 无退出条件的心跳任务；④ 仅 gateway 模式。
+**QQ 已知缺口**：① setup 向导与 `gateway channel list` 不含 QQ（配置模板已含 `[channels.qq]` 节，凭证走 `.env`）；② 仅 gateway 模式注册，TUI 下无法启用。早期版本 `state_connected()` 恒 `false`、心跳任务重复累积的问题已修复（现基于 ChannelState 如实反映，心跳 ticker 按世代退出）。
 
 
 > **模式差异**：TUI 模式只注册 `tui` + `wechat` + `wecom`（`lib.rs:841-857`）；
@@ -201,8 +200,8 @@ Gateway 模式下从 `config.scheduler.tasks` 读 cron 表达式，`cron::Schedu
 
 ### 5.1 池与熔断（`provider/pool.rs`）
 
-- **调度策略：主 provider 优先**（`providers[0]` 健康就一直用）；仅当它熔断时才在备选之间轮转。
-- ⚠️ `ProviderEntry.weight` 字段存在但**从不被读取** —— 不存在加权轮询，`factory` 设的 10:1 权重无效。
+- **调度策略：多 Provider 加权轮询（nginx 平滑 WRR）**——weight 越大分到的请求越多；`weight = 0` 的 provider 排除在轮询之外；全部熔断时返回 `None`。
+- `ProviderEntry.weight` **已生效**：`factory.rs` 读 `[providers.<name>].weight`（主 provider 缺省/0 回落 10，fallback 缺省 1）。
 - **熔断器**三态 Closed / HalfOpen / Open：连续失败 **3** 次断开，冷却 **30s** 后半开，成功复位。
 - 重试：指数退避 `500 × 2^(n-1)` ms，最多 **3** 次（`max_retries()` 硬编码，未关联 `config.request.max_retries`）；4xx 不重试。
 
@@ -378,7 +377,7 @@ AgentSession.handle_message()
     ├── select_tools() 动态筛工具 + infer_reasoning_effort()
     ├── Context.build_request_body()（三段式）
     ↓
-ProviderPool.chat_stream()（主 provider 优先 → 熔断则备选 → 指数退避）
+ProviderPool.chat_stream()（加权轮询选健康 provider → 熔断降级 → 指数退避）
     ↓
 SSE 流式解析 → EventSink（TUI / Channel）
     ├── StreamChunk → 逐字渲染
@@ -410,7 +409,7 @@ SSE 流式解析 → EventSink（TUI / Channel）
 | PDF | pdf-extract |
 | MCP | JSON-RPC：stdio / SSE / Direct |
 | WASM | extism（沙盒 + host functions 权限网关） |
-| P2P | iroh + iroh-gossip + iroh-blobs + postcard |
+| P2P | ~~iroh + iroh-gossip + iroh-blobs + postcard~~（v0.8.0 随教育版移除） |
 | 二维码 | qrcodegen（输出 BMP） |
 | CLI | clap（derive） |
 | 配置 | TOML + serde + dotenvy |
@@ -462,8 +461,9 @@ rhermes                       # TUI
 | `ApiEvent::Thinking` / `ProviderMeta` | `provider/transport.rs` | ⚠️ 有消费者无生产者（读到的值进了空块） |
 | `DeepSeekClient` | `api/mod.rs:494` | ⚠️ 死代码，与 `provider::DeepSeekTransport` 重复 |
 | `OutboundMessage` | `channel/types.rs:38` | ⚠️ 定义后零引用 |
-| `ProviderEntry.weight` | `provider/pool.rs` | ⚠️ 从不被读取（无加权轮询） |
-| ~~Web 通道~~ | — | ✅ **v0.8.2 已整体删除**（半成品、无调用方；如需浏览器端可基于 gateway 重建） |`n| QQ 通道状态 | `channel/qq/mod.rs:297` | ⚠️ `state_connected()` 恒 `false` |
+| ~~`ProviderEntry.weight`~~ | `provider/pool.rs` | ✅ 已生效：平滑加权轮询读取该权重（`[providers.<name>].weight` 可配，缺省主 10 / 备 1） |
+| ~~Web 通道~~ | — | ✅ **v0.8.2 已整体删除**（半成品、无调用方；如需浏览器端可基于 gateway 重建） |
+| QQ 通道状态 | `channel/qq/mod.rs:542` | ✅ 已修：`state_connected()` 基于 ChannelState 如实反映（配单测） |
 | MCP 工具热刷新 | `mcp/adapter.rs` | ⚠️ 只更新内部快照，Registry 条目需重启 |
 | MCP resources / sampling | `mcp/` | ⚠️ resources 已实现未包装为 Tool；sampling 无实现 |
 | `Curator` umbrella 合并 | `agent/curator.rs` | ⚠️ 仅 `UmbrellaAction` 枚举占位 |

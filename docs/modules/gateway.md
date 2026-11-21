@@ -1,6 +1,6 @@
 # Gateway 守护进程（`src/gateway/`）
 
-> 2 个文件 · 816 行。**无 TUI 的后台运行模式**：把 Channel 系统（微信/企微/TG/QQ）与 Agent Loop 接起来，长期挂机。
+> 2 个文件 · 917 行。**无 TUI 的后台运行模式**：把 Channel 系统（微信/企微/TG/QQ）与 Agent Loop 接起来，长期挂机。
 > 代码：`gateway/mod.rs`（`handle_command` + start/stop/status/channel）· `gateway/setup.rs`（交互式配置）
 > 命令：`rhermes gateway <setup|start|stop|status|channel <list|enable|disable>>`
 
@@ -31,7 +31,7 @@
    随后**轮询等待**（最多 30 秒，每秒一次）直到「每个通道已连接 / 有 last_error / 有 detail」。
 6. **打印通道启动状态表**（控制台 + 日志）。
 7. **定时任务调度器**（在 `SessionRouter` **之前**初始化，避免所有权问题）：`[scheduler]` 启用且有任务时 `Scheduler::with_shared(..).start()`。
-8. **构建 `SessionRouter`**：`full_registry(&config.mcp)`（含 MCP 远程工具）→ `ToolDispatcher` → `SessionRouter`（带 `config_path`、`system_prompt`、`session_config`、`session_debug`）；`router.set_edu_role(&config.edu.role)`。
+8. **构建 `SessionRouter`**：`full_registry(&config.mcp)`（含 MCP 远程工具）→ `ToolDispatcher` → `SessionRouter`（带 `config_path`、`system_prompt`、`session_config`、`session_debug`）。
 9. **后台状态写盘**：每 **30s** 把通道状态写到 `home/channel_status.json`。
 10. **主循环**：`while let Some(inbound) = inbound_rx.recv().await { router.dispatch(inbound) }`。
 

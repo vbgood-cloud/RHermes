@@ -1,4 +1,4 @@
-﻿# CLAUDE.md
+# CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -10,7 +10,7 @@ RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心�
 
 ```bash
 cargo build --release        # release 构建
-cargo test                   # 运行全部测试（410+ 个）
+cargo test                   # 运行全部测试（325 个：323 单测 + 2 集成）
 cargo test tool_name         # 运行单个测试（按名称过滤）
 cargo clippy                 # lint 检查
 cargo fmt                    # 格式化代码
@@ -42,7 +42,7 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 | `plugin/` | WASM 插件宿主（extism）+ skill.md 适配器；插件文件放仓库根 `plugins/` |
 | `tui/` | ratatui 终端 UI |
 | `channel/` | 多通道：TUI / 微信(wechat/) / 企微(wecom/) / Telegram(telegram/) / QQ(qq/) |
-| `mcp/` | MCP 客户端（JSON-RPC stdio/SSE） |
+| `mcp/` | MCP 客户端（JSON-RPC stdio/SSE/Direct 三传输） |
 | `gateway/` | 守护进程模式 |
 | `scheduler/` | Cron 定时任务调度器 |
 

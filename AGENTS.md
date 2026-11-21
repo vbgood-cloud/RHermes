@@ -12,7 +12,7 @@ DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行�
 |------|------|
 | `cargo build` | 编译 debug |
 | `cargo build --release` | 编译 release |
-| `cargo test` | 运行全部 410+ 个单元测试 |
+| `cargo test` | 运行全部 325 个测试（323 单测 + 2 集成） |
 
 ### 应用命令
 
@@ -47,6 +47,7 @@ src/
 │   ├── curator.rs    技能生命周期管理 (active→stale→archived)
 │   ├── repair.rs     Tool-Call 修复流水线 (flatten/scavenge/truncation/storm)
 │   ├── guardrails.rs 护栏（风暴抑制）
+│   ├── event_sink.rs EventSink 事件输出抽象 (TuiSink / ChannelSink)
 │   └── task.rs       子 Agent 系统
 ├── api/              DeepSeek API 客户端 (同步/流式, 自动重试)
 ├── provider/         Provider Pool + 熔断器 + 加权轮询
@@ -56,15 +57,20 @@ src/
 │   ├── dispatcher.rs 并行调度器 (parallel-safe vs serial, 按 call_id 对齐)
 │   ├── office/       Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml)
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
-│   └── liteparse.rs  文档解析 / 截图 / 复杂度检查
+│   ├── liteparse.rs  文档解析 / 截图 / 复杂度检查
+│   ├── wasm_plugin.rs  Wasm 插件工具 (run_plugin)
+│   └── wasm_host_functions.rs  Extism host functions 权限网关
 ├── knowledge/        知识库学习系统 (SQLite store / 图谱 svg / bento 面板 / SM-2 间隔复习)
 ├── channel/          多通道: TUI / 微信 / 企微 / Telegram / QQ
-├── mcp/              MCP 客户端 (JSON-RPC stdio/SSE)
+├── mcp/              MCP 客户端 (JSON-RPC stdio/SSE/Direct)
 ├── plugin/           WASM 插件宿主 (extism) + skill.md 适配器；插件文件放仓库根 plugins/
 ├── scheduler/        Cron 定时任务调度器
 ├── gateway/          守护进程模式
 ├── judge/            Jev 判断层 (D18: 门面 + 客户端 + 类型；纯增益非硬依赖, 失败即回退)
-├── tui/mod.rs        ratatui 终端 UI (~2200 行)
+├── tui/             ratatui 终端 UI
+│   ├── mod.rs       主界面与事件循环 (~2400 行)
+│   ├── markdown.rs  Markdown 渲染 (pulldown-cmark)
+│   └── render_cache.rs  渲染缓存 (D21)
 ├── debug.rs          调试日志缓冲区
 └── init.rs           交互式初始化向导
 ```
@@ -89,6 +95,7 @@ src/
 - D17: 分层网络代理方案 — 详见 [`docs/decisions/D17-proxy.md`](docs/decisions/D17-proxy.md)
 - D18: Jev 决策模型集成方案（判断层） — 详见 [`docs/decisions/D18-jev-judge.md`](docs/decisions/D18-jev-judge.md)
 - D19: 企微机器人切换智能机器人长连接（stream 模式，免回调） — 详见 [`docs/decisions/D19-wecom-stream.md`](docs/decisions/D19-wecom-stream.md)
+- D20: edu 传输层可插拔（可行性验证） — 详见 [`docs/decisions/D20-edu-transport-split.md`](docs/decisions/D20-edu-transport-split.md)
 - D21: TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect + 渲染缓存） — 详见 [`docs/decisions/D21-tui-ratatui-030.md`](docs/decisions/D21-tui-ratatui-030.md)
 - D22: Portable 可移动性收口（运行时路径全部锚定 exe 目录 + package_portable.ps1） — 详见 [`docs/decisions/D22-portable-exe-anchoring.md`](docs/decisions/D22-portable-exe-anchoring.md)
 

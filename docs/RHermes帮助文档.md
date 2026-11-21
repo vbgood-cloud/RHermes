@@ -11,10 +11,10 @@
 > | 已修正的偏差明细 | `docs/doc-code-audit-report.md` |
 >
 > 已知与现版的主要出入举例：
-> - 规模：v0.3.0 的「54+ 文件」→ 现 **110 个 `.rs` / 47,878 行**（v0.7.40）
+> - 规模：v0.3.0 的「54+ 文件」→ 现 **83 个 `.rs` / 38,732 行**（v0.8.2，`wc -l` 口径，权威数字见 `docs/codegraph.md`）
 > - 工具：「内置工具仍为 17 个」→ 现 **33 个**（含 `kb_*` / Office / liteparse / `run_plugin`）
-> - Provider：「**加权轮询**」→ 实为 **主 provider 优先 + 熔断降级轮询**（`weight` 字段从不被读取）
-> - 本文未涵盖：`/learn` 知识库学习、edu 教育版 P2P、Jev 判断层（D18）、Gateway 通道扩展
+> - Provider：v0.3.0 写「加权轮询」一度实为主 provider 优先；现版为 **多 Provider 平滑加权轮询 + 熔断**（`weight` 经 `[providers.<name>].weight` 可配）
+> - 本文未涵盖：`/learn` 知识库学习、Jev 判断层（D18）、Gateway 通道扩展
 
 > **版本**: v0.3.0（历史） | **语言**: Rust 2024 Edition | **协议**: MIT | **源文件**: 54+ (.rs)
 
