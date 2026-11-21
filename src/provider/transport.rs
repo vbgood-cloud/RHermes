@@ -431,7 +431,7 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// SSE chunk 解析失败日志的限流策略：前 5 条逐条记录，之后每 100 条汇总记录 1 次
-fn sse_parse_failure_should_warn(count: u32) -> bool {
+pub(crate) fn sse_parse_failure_should_warn(count: u32) -> bool {
     count <= 5 || count % 100 == 0
 }
 

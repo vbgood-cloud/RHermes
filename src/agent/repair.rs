@@ -2,14 +2,14 @@
 //!
 //! 四道工序修复 DeepSeek 模型在 tool-call 上的常见问题：
 //!
-//! 1. **Flatten** — 参数嵌套过深时转 dot-notation，dispatch 时还原
+//! 1. **Flatten** — 模型自行压平的 dot-notation 参数，dispatch 前还原为嵌套
 //! 2. **Scavenge** — 从 reasoning_content 捞取模型忘记发出的 tool-call
 //! 3. **Truncation** — 检测并补全截断的 JSON
 //! 4. **Storm** — 抑制相同 (tool, args) 的重复调用
 
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::api::ResponseToolCall;
 
@@ -39,49 +39,22 @@ pub struct RepairedToolCall {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepairAction {
-    Flattened,
     RestoredNested,
     Scavenged(String),
     TruncationFixed,
-    StormSuppressed(String),
 }
 
 // ---------------------------------------------------------------------------
 // 1. Flatten — 参数压平/还原
 // ---------------------------------------------------------------------------
 
-/// 参数压平器
+/// dot-notation 参数还原器（Flatten 工序）
 ///
-/// 模型在处理深层嵌套参数时容易丢字段。
-/// 发送给模型时压平：`{"a.b": 1}`，收到后还原：`{"a": {"b": 1}}`
+/// 模型处理深层嵌套参数时容易自行压平成 `{"a.b": 1}`；
+/// dispatch 前统一还原为 `{"a": {"b": 1}}`，工具端按嵌套 schema 正常取参。
 pub struct FlattenRepair;
 
 impl FlattenRepair {
-    /// 压平嵌套参数（发送给模型前使用）
-    pub fn flatten(args: &Value) -> Value {
-        let mut flat = serde_json::Map::new();
-        Self::flatten_recursive(args, "", &mut flat);
-        Value::Object(flat)
-    }
-
-    fn flatten_recursive(value: &Value, prefix: &str, result: &mut serde_json::Map<String, Value>) {
-        match value {
-            Value::Object(map) => {
-                for (key, val) in map {
-                    let new_key = if prefix.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{prefix}.{key}")
-                    };
-                    Self::flatten_recursive(val, &new_key, result);
-                }
-            }
-            _ => {
-                result.insert(prefix.to_string(), value.clone());
-            }
-        }
-    }
-
     /// 还原压平的参数（收到模型响应后使用）
     pub fn unflatten(flat: &Value) -> Value {
         match flat {
@@ -411,8 +384,6 @@ pub struct StormSuppression {
     window_secs: u64,
     /// 最大重复次数
     max_repeats: u32,
-    /// 被抑制的总次数
-    suppressed_count: u64,
 }
 
 impl Default for StormSuppression {
@@ -421,7 +392,6 @@ impl Default for StormSuppression {
             history: Vec::new(),
             window_secs: 5,
             max_repeats: 1,
-            suppressed_count: 0,
         }
     }
 }
@@ -432,7 +402,6 @@ impl StormSuppression {
             history: Vec::new(),
             window_secs,
             max_repeats,
-            suppressed_count: 0,
         }
     }
 
@@ -458,7 +427,6 @@ impl StormSuppression {
 
             if repeat_count >= self.max_repeats {
                 // 抑制
-                self.suppressed_count += 1;
                 suppressed = true;
             } else {
                 // 记录并放行
@@ -468,11 +436,6 @@ impl StormSuppression {
         }
 
         (allowed, suppressed)
-    }
-
-    /// 被抑制的总次数
-    pub fn suppressed_count(&self) -> u64 {
-        self.suppressed_count
     }
 
     fn args_signature(args: &Value) -> String {
@@ -506,11 +469,6 @@ impl RepairPipeline {
         Self {
             storm: StormSuppression::new(window_secs, max_repeats),
         }
-    }
-
-    /// 执行完整的修复流程（原有接口，不传 api_tool_calls）
-    pub fn repair(&mut self, content: &str) -> RepairedResponse {
-        self.repair_with_api(content, None)
     }
 
     /// 执行完整的修复流程（扩展接口，支持 API 返回的原始 tool_calls）
@@ -603,6 +561,7 @@ impl RepairPipeline {
 mod tests {
     use super::*;
     use crate::api::{ResponseToolCall, ResponseToolFunction};
+    use serde_json::json;
 
     /// 工序 1b（生产接线验证）：API 返回的 tool_calls 若带 dot-notation 参数，
     /// repair_with_api 应还原为嵌套结构并记录 RestoredNested 动作。
@@ -646,27 +605,7 @@ mod tests {
         );
     }
 
-    // ---- Flatten ----
-
-    #[test]
-    fn test_flatten_simple() {
-        let args = serde_json::json!({"path": "src/main.rs"});
-        let flat = FlattenRepair::flatten(&args);
-        assert_eq!(flat, args); // 无嵌套时不变
-    }
-
-    #[test]
-    fn test_flatten_nested() {
-        let args = serde_json::json!({
-            "file": {
-                "path": "src/main.rs",
-                "range": "10-20"
-            }
-        });
-        let flat = FlattenRepair::flatten(&args);
-        assert_eq!(flat["file.path"], "src/main.rs");
-        assert_eq!(flat["file.range"], "10-20");
-    }
+    // ---- unflatten（工序 1b 的核心原语）----
 
     #[test]
     fn test_unflatten() {
@@ -677,20 +616,6 @@ mod tests {
         let unflat = FlattenRepair::unflatten(&flat);
         assert_eq!(unflat["file"]["path"], "src/main.rs");
         assert_eq!(unflat["file"]["range"], "10-20");
-    }
-
-    #[test]
-    fn test_flatten_roundtrip() {
-        let original = serde_json::json!({
-            "level1": {
-                "level2": {
-                    "value": 42
-                }
-            }
-        });
-        let flat = FlattenRepair::flatten(&original);
-        let unflat = FlattenRepair::unflatten(&flat);
-        assert_eq!(unflat, original);
     }
 
     // ---- Scavenge ----
@@ -822,20 +747,6 @@ mod tests {
         assert!(!suppressed);
     }
 
-    #[test]
-    fn test_storm_suppressed_count() {
-        let mut storm = StormSuppression::new(60, 1);
-        let call = RepairedToolCall {
-            id: "call_1".into(),
-            name: "test".into(),
-            arguments: serde_json::json!({"x": 1}),
-        };
-
-        storm.filter(vec![call.clone()]);
-        storm.filter(vec![call]);
-        assert_eq!(storm.suppressed_count(), 1);
-    }
-
     // ---- Pipeline 集成 ----
 
     #[test]
@@ -844,7 +755,7 @@ mod tests {
         let text =
             r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
 
-        let result = pipeline.repair(text);
+        let result = pipeline.repair_with_api(text, None);
         assert_eq!(result.tool_calls.len(), 1);
         assert_eq!(result.tool_calls[0].name, "read_file");
     }
@@ -855,10 +766,10 @@ mod tests {
         let text =
             r#"<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>"#;
 
-        let r1 = pipeline.repair(text);
+        let r1 = pipeline.repair_with_api(text, None);
         assert_eq!(r1.tool_calls.len(), 1);
 
-        let r2 = pipeline.repair(text);
+        let r2 = pipeline.repair_with_api(text, None);
         assert_eq!(r2.tool_calls.len(), 0); // 被抑制
         assert!(r2.injected_reflection);
     }
@@ -868,7 +779,7 @@ mod tests {
         let mut pipeline = RepairPipeline::new(5, 1);
         // 模拟截断的 JSON
         let text = "一些思考内容 {\"name\": \"read_file\"";
-        let result = pipeline.repair(text);
+        let result = pipeline.repair_with_api(text, None);
         assert!(result.actions.contains(&RepairAction::TruncationFixed));
     }
 }

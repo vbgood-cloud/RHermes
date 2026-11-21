@@ -21,6 +21,8 @@ api_type = "openai"
 # base_url = "https://api.deepseek.com"
 # 可选：覆盖 api.model
 # model = "deepseek-v4-flash"
+# 加权轮询权重（缺省 1；主 provider 建议更高如 10，0 = 不参与分流）
+# weight = 1
 
 # 本地 LLM Provider (10.126.126.220:20128)
 [providers.local_llm]
@@ -114,6 +116,17 @@ allowed_chats = []
 # Long Polling 超时（秒）
 poll_timeout_secs = 30
 # Bot Token 请在 .env 中设置 TELEGRAM_BOT_TOKEN
+
+[channels.qq]
+# 是否启用 QQ 官方 Bot（群聊 + C2C 私聊）
+enabled = false
+# AppID/AppSecret 放同目录 .env：QQ_BOT_APP_ID / QQ_BOT_APP_SECRET
+# 允许的群 openid 白名单（空=全部允许）
+allowed_groups = []
+# 是否允许 C2C 私聊
+allow_private_chat = true
+# 沙箱环境（调试用）
+# sandbox = false
 
 # ── 网络代理 ──
 [proxy]

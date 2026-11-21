@@ -36,3 +36,11 @@ wechat = false            # 微信通道
 wecom = false             # 企业微信
 telegram = true           # Telegram 通道（国内不可达）
 command = false           # 子进程 HTTP_PROXY 注入
+
+# ── QQ 官方 Bot 通道 ──
+[channels.qq]
+enabled = false
+# AppID/AppSecret 放同目录 .env：QQ_BOT_APP_ID / QQ_BOT_APP_SECRET
+allowed_groups = []       # 群 openid 白名单（空=全部允许）
+allow_private_chat = true # 允许 C2C 私聊
+# sandbox = false         # 沙箱环境（调试用）

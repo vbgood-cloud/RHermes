@@ -592,6 +592,25 @@ fn channel_list(config_path: &Path) -> Result<(), String> {
         println!("    bot_token: {}", token_display);
     }
     println!();
+    println!("  qq     — QQ 官方 Bot（群聊 + C2C 私聊）");
+    println!(
+        "    启用: {}",
+        if config.channels.qq.enabled {
+            "✅"
+        } else {
+            "⏹"
+        }
+    );
+    if config.channels.qq.enabled {
+        let app_id_display = if config.channels.qq.app_id.is_empty() {
+            "未配置（.env 设置 QQ_BOT_APP_ID）".to_string()
+        } else {
+            config.channels.qq.app_id.clone()
+        };
+        println!("    app_id: {app_id_display}");
+        println!("    sandbox: {}", config.channels.qq.sandbox);
+    }
+    println!();
     Ok(())
 }
 

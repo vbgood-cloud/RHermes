@@ -1,4 +1,4 @@
-﻿//! Channel 抽象层 — 消息收发接口
+//! Channel 抽象层 — 消息收发接口
 //!
 //! 定义统一的 Channel trait，支持多种消息来源：
 //! - TUI (ratatui 终端界面)
@@ -71,6 +71,11 @@ impl ChannelState {
         self.connected.store(v, Ordering::Relaxed);
     }
 
+    /// 读取连接状态（供通道实现 status() 时判断 detail 文案）
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
     /// 增加消息计数
     pub fn inc_msg(&self) {
         self.msg_count.fetch_add(1, Ordering::Relaxed);
@@ -94,7 +99,7 @@ impl ChannelState {
     pub fn snapshot(&self, name: &str, detail: Option<String>) -> ChannelStatus {
         ChannelStatus {
             name: name.to_string(),
-            connected: self.connected.load(Ordering::Relaxed),
+            connected: self.is_connected(),
             detail,
             msg_count: self.msg_count.load(Ordering::Relaxed),
             last_error: self.last_error.lock().ok().and_then(|b| b.clone()),

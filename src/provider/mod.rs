@@ -11,3 +11,4 @@ pub use factory::create_main_transport;
 pub use pool::ProviderPool;
 pub use transport::DeepSeekTransport;
 pub use transport::Transport;
+pub(crate) use transport::sse_parse_failure_should_warn;

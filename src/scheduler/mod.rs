@@ -216,3 +216,22 @@ impl EventSink for CaptureSink {
         tracing::warn!("[Scheduler] Agent 错误: {error}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    /// cron 0.13 是 6-7 段式：5 段 Linux crontab 写法必须解析失败（防止照抄旧示例静默跳过）
+    #[test]
+    fn test_cron_six_field_parses_five_field_fails() {
+        // 6 段（秒 分 时 日 月 周）：每工作日 09:00:00
+        let ok = "0 0 9 * * 1-5".parse::<cron::Schedule>();
+        assert!(ok.is_ok(), "6 段式应解析成功: {ok:?}");
+
+        // 5 段（历史上的错误示例）：必须被拒绝
+        let bad = "0 9 * * 1-5".parse::<cron::Schedule>();
+        assert!(bad.is_err(), "5 段式必须解析失败（cron 0.13 需 6-7 段）");
+    }
+}

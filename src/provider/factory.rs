@@ -177,7 +177,13 @@ pub fn create_transport(
     };
 
     // P2a: 多 Provider 构建 — 收集所有已配置的 provider
-    let mut transports: Vec<(Arc<dyn Transport>, u32)> = vec![(transport, 10)]; // 主 provider 高权重
+    // 主 provider 权重：读 [providers.<name>] 的 weight（缺省/非法 0 回落 10，保持
+    // 历史高权重语义；防止误配 0 把唯一 provider 从轮询中排除）
+    let main_weight = provider_cfg
+        .map(|p| p.weight)
+        .filter(|w| *w > 0)
+        .unwrap_or(10);
+    let mut transports: Vec<(Arc<dyn Transport>, u32)> = vec![(transport, main_weight)];
 
     // 遍历 config.providers，为主 provider 之外的其他 provider 创建 transport
     for (name, pcfg) in &config.providers {
@@ -204,9 +210,11 @@ pub fn create_transport(
         tc.api.model = p_model;
         tc.api_key = p_key;
         let t = Arc::new(DeepSeekTransport::new(&tc));
-        tracing::info!("添加 fallback provider: {} (model={})", name, tc.api.model);
-        // fallback provider 权重较低
-        transports.push((t, 1));
+        // fallback 权重：读各自 [providers.<name>] 的 weight（serde 缺省 1；
+        // 配 0 回落 1——想禁用 fallback 应不配 base_url，而非配 0 静默失效）
+        let weight = if pcfg.weight > 0 { pcfg.weight } else { 1 };
+        tracing::info!("添加 fallback provider: {} (model={}, weight={})", name, tc.api.model, weight);
+        transports.push((t, weight));
     }
 
     let pool = if transports.len() == 1 {

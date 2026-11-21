@@ -204,11 +204,16 @@ impl QqApi {
     }
 
     /// 发送群聊消息
+    ///
+    /// - `msg_id`: 被动回复引用的入站消息 id（5 分钟窗口内有效）；
+    ///   None 表示主动消息
+    /// - `msg_seq`: 同一 msg_id 的多条被动回复需携带递增序号（1..=5）
     pub async fn send_group_message(
         &self,
         group_openid: &str,
         content: &str,
         msg_id: Option<&str>,
+        msg_seq: Option<u32>,
     ) -> Result<(), QqError> {
         let token = self.get_token().await?;
         let url = format!("{}/v2/groups/{}/messages", self.base_url, group_openid);
@@ -219,6 +224,9 @@ impl QqApi {
         });
         if let Some(id) = msg_id {
             payload["msg_id"] = json!(id);
+            if let Some(seq) = msg_seq {
+                payload["msg_seq"] = json!(seq);
+            }
         }
 
         let resp = self
@@ -238,11 +246,14 @@ impl QqApi {
     }
 
     /// 发送 C2C 私聊消息
+    ///
+    /// 参数语义同 [`send_group_message`]（被动回复 msg_id + msg_seq）
     pub async fn send_c2c_message(
         &self,
         user_openid: &str,
         content: &str,
         msg_id: Option<&str>,
+        msg_seq: Option<u32>,
     ) -> Result<(), QqError> {
         let token = self.get_token().await?;
         let url = format!("{}/v2/users/{}/messages", self.base_url, user_openid);
@@ -253,6 +264,9 @@ impl QqApi {
         });
         if let Some(id) = msg_id {
             payload["msg_id"] = json!(id);
+            if let Some(seq) = msg_seq {
+                payload["msg_seq"] = json!(seq);
+            }
         }
 
         let resp = self

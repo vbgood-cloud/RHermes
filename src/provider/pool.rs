@@ -4,6 +4,7 @@
 //! 支持加权轮询调度和熔断恢复。
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -146,7 +147,8 @@ impl ProviderEntry {
 /// 连续失败 N 次后自动熔断，冷却后试探恢复。
 pub struct ProviderPool {
     providers: Vec<ProviderEntry>,
-    index: AtomicU32,
+    /// 平滑加权轮询的当前权重（下标与 providers 一一对应，nginx smooth WRR 状态）
+    current_weights: Mutex<Vec<i64>>,
 }
 
 impl ProviderPool {
@@ -158,7 +160,7 @@ impl ProviderPool {
                 breaker: CircuitBreaker::new(threshold, cooldown_secs),
                 weight: 1,
             }],
-            index: AtomicU32::new(0),
+            current_weights: Mutex::new(vec![0]),
         }
     }
 
@@ -168,7 +170,7 @@ impl ProviderPool {
         threshold: u32,
         cooldown_secs: u64,
     ) -> Self {
-        let providers = transports
+        let providers: Vec<ProviderEntry> = transports
             .into_iter()
             .map(|(t, w)| ProviderEntry {
                 transport: t,
@@ -176,9 +178,10 @@ impl ProviderPool {
                 weight: w,
             })
             .collect();
+        let n = providers.len();
         Self {
             providers,
-            index: AtomicU32::new(0),
+            current_weights: Mutex::new(vec![0; n]),
         }
     }
 
@@ -189,31 +192,51 @@ impl ProviderPool {
 
     // ---- 私有辅助 ----
 
-    /// 选择下一个健康的 Provider（主 provider 优先 + 熔断降级）
+    /// 选择下一个健康的 Provider（健康节点间平滑加权轮询 + 熔断降级）
+    ///
+    /// nginx smooth weighted round-robin：每轮对全部候选执行
+    /// `current_weight += weight`，选 current_weight 最大者，选中者
+    /// `current_weight -= total_weight`。流量严格按 weight 比例分配，且
+    /// 高权重节点均匀散布（无突发）；weight=0 的节点不参与。
+    /// 全部节点熔断（或全部 weight=0）时返回 None，上层降级行为不变。
     fn next_healthy(&self) -> Option<&ProviderEntry> {
         let len = self.providers.len();
         if len == 0 {
             return None;
         }
 
-        // 主 provider（index 0）优先：健康时直接使用
-        if self.providers[0].is_healthy() {
-            return Some(&self.providers[0]);
+        // 候选 = 健康（Closed / 冷却后半开试探）且 weight > 0 的节点
+        let candidates: Vec<usize> = (0..len)
+            .filter(|&i| self.providers[i].weight > 0 && self.providers[i].is_healthy())
+            .collect();
+        if candidates.is_empty() {
+            return None; // 全部不可用
         }
 
-        // 主 provider 不健康，轮询 fallback
-        let start = self.index.fetch_add(1, Ordering::AcqRel) as usize % (len - 1).max(1) + 1;
+        // 单候选无需轮询状态（single 场景零开销）
+        if candidates.len() == 1 {
+            return self.providers.get(candidates[0]);
+        }
 
-        for i in 0..len {
-            let idx = (start + i) % len;
-            if idx == 0 {
-                continue;
-            } // 跳过主 provider（已检查过）
-            if self.providers[idx].is_healthy() {
-                return Some(&self.providers[idx]);
+        let total_weight: i64 = candidates
+            .iter()
+            .map(|&i| self.providers[i].weight as i64)
+            .sum();
+
+        // 平滑加权轮询（临界区为纯计算、无 await，std::Mutex 即可）
+        let mut cw = self
+            .current_weights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut best = candidates[0];
+        for &i in &candidates {
+            cw[i] += self.providers[i].weight as i64;
+            if cw[i] > cw[best] {
+                best = i;
             }
         }
-        None // 全部不可用
+        cw[best] -= total_weight;
+        self.providers.get(best)
     }
 
     /// 执行聊天请求（带熔断 + 退避重试）
@@ -309,5 +332,105 @@ impl Transport for ProviderPool {
         for p in &self.providers {
             p.transport.set_model(model);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试用 Transport 桩：只关心身份标识（model_name），网络方法不被调用
+    struct StubTransport {
+        name: &'static str,
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for StubTransport {
+        async fn chat(&self, _request: ChatRequest) -> Result<ChatResponse, ApiError> {
+            Err(ApiError::RetryExhausted)
+        }
+
+        async fn chat_stream(
+            &self,
+            _request: ChatRequest,
+            _tx: UnboundedSender<ApiEvent>,
+        ) -> Result<(), ApiError> {
+            Err(ApiError::RetryExhausted)
+        }
+
+        async fn get_balance(&self) -> Result<f64, ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            self.name.to_string()
+        }
+
+        fn set_model(&self, _model: &str) {}
+    }
+
+    fn stub(name: &'static str) -> Arc<dyn Transport> {
+        Arc::new(StubTransport { name })
+    }
+
+    /// 记录一次选择命中的节点标识
+    fn pick_once(pool: &ProviderPool) -> Option<String> {
+        pool.next_healthy().map(|e| e.transport.model_name())
+    }
+
+    /// 权重比例：w=[5,1] 两节点，平滑 WRR 每 total_weight=6 次为完整周期，
+    /// 60 次 = 10 个周期，应严格命中 A 50 次 / B 10 次（确定性断言，无容差）
+    #[test]
+    fn test_weighted_ratio_smooth_wrr() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let mut count_a = 0usize;
+        let mut count_b = 0usize;
+        for _ in 0..60 {
+            match pick_once(&pool) {
+                Some(name) if name == "a" => count_a += 1,
+                Some(_) => count_b += 1,
+                None => panic!("存在健康节点时不应返回 None"),
+            }
+        }
+        assert_eq!(count_a, 50, "权重 5 应得 5/6 流量");
+        assert_eq!(count_b, 10, "权重 1 应得 1/6 流量");
+    }
+
+    /// 单节点池：无论调多少次始终返回该节点（single 场景走零开销快路径）
+    #[test]
+    fn test_single_provider_always_selected() {
+        let pool = ProviderPool::single(stub("only"), 3, 30);
+        for _ in 0..10 {
+            assert_eq!(pick_once(&pool).as_deref(), Some("only"));
+        }
+    }
+
+    /// 全部节点熔断时降级为 None（上层返回 RetryExhausted，降级行为不变）
+    #[test]
+    fn test_all_broken_returns_none() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        // 冷却 30s，测试期内不会半开试探
+        for entry in &pool.providers {
+            for _ in 0..3 {
+                entry.breaker.record_failure();
+            }
+        }
+        assert!(pool.next_healthy().is_none());
+    }
+
+    /// weight=0 的节点不参与分流：流量全落有权重节点；全 0 权重池返回 None
+    #[test]
+    fn test_zero_weight_excluded() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 3), (stub("zero"), 0)], 3, 30);
+        for _ in 0..20 {
+            assert_eq!(pick_once(&pool).as_deref(), Some("a"));
+        }
+
+        let all_zero = ProviderPool::with_providers(vec![(stub("a"), 0), (stub("b"), 0)], 3, 30);
+        assert!(all_zero.next_healthy().is_none());
     }
 }

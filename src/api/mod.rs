@@ -589,6 +589,8 @@ impl DeepSeekClient {
         let mut stream = response.bytes_stream();
         // 工具调用累计器（跨 chunk 合并）
         let mut tool_acc: HashMap<i32, ToolCallData> = HashMap::new();
+        // SSE chunk 解析失败计数：配合 sse_parse_failure_should_warn 限流，防止日志洪水
+        let mut sse_parse_failures: u32 = 0;
 
         while let Some(chunk_result) = stream.next().await {
             let chunk = chunk_result.map_err(ApiError::Request)?;
@@ -667,8 +669,18 @@ impl DeepSeekClient {
                                     }
                                 }
                             }
-                            Err(_) => {
-                                // 忽略无法解析的行
+                            Err(e) => {
+                                // 解析失败不静默吞掉：限流 warn（前 5 条逐条、之后每 100 条
+                                // 汇总 1 次），跳过该行继续流式处理
+                                sse_parse_failures += 1;
+                                if crate::provider::sse_parse_failure_should_warn(
+                                    sse_parse_failures,
+                                ) {
+                                    let preview: String = data.chars().take(120).collect();
+                                    tracing::warn!(
+                                        "[SSE] 第 {sse_parse_failures} 条 chunk 解析失败: {e}，原始内容: {preview}"
+                                    );
+                                }
                             }
                         }
                     }

@@ -492,7 +492,7 @@ impl Default for SchedulerConfig {
 pub struct ScheduledTaskConfig {
     /// 任务名称（用于日志标识）
     pub name: String,
-    /// cron 表达式 "分 时 日 月 周"
+    /// cron 表达式（6 段式：秒 分 时 日 月 周，cron 0.13 crate；第 7 段"年"可选）
     pub cron: String,
     /// 发给 Agent 的提示词
     pub prompt: String,
@@ -708,6 +708,10 @@ pub struct ProviderConfig {
     /// API 协议类型：openai（默认）、anthropic、gemini、ollama
     #[serde(default = "default_api_type")]
     pub api_type: String,
+    /// 加权轮询权重：Provider Pool 在健康节点间按 weight 比例分流；
+    /// 0 = 不参与分流，缺省 1。主 provider 建议配更高权重（如 10）。
+    #[serde(default = "default_provider_weight")]
+    pub weight: u32,
 }
 
 impl Default for ProviderConfig {
@@ -717,12 +721,17 @@ impl Default for ProviderConfig {
             base_url: None,
             model: None,
             api_type: default_api_type(),
+            weight: default_provider_weight(),
         }
     }
 }
 
 fn default_api_type() -> String {
     "openai".into()
+}
+
+fn default_provider_weight() -> u32 {
+    1
 }
 
 /// API 相关配置
@@ -1233,7 +1242,9 @@ impl Config {
         ));
         s.push_str("# 可选覆盖 base_url 和 model:\n");
         s.push_str("# base_url = \"https://api.deepseek.com\"\n");
-        s.push_str("# model = \"deepseek-v4-flash\"\n\n");
+        s.push_str("# model = \"deepseek-v4-flash\"\n");
+        s.push_str("# 加权轮询权重（缺省 1；主 provider 建议更高如 10，0 = 不参与分流）\n");
+        s.push_str("# weight = 1\n\n");
 
         s.push_str("# 示例：更多 Provider 配置（取消注释启用）\n");
         s.push_str("# [providers.zhipu]\n");
@@ -1407,6 +1418,17 @@ impl Config {
             d.channels.telegram.poll_timeout_secs
         ));
 
+        // qq（官方 Bot API：WSS 收 + REST 发，凭证放 .env）
+        s.push_str("# QQ 官方 Bot 通道（群聊 + C2C 私聊）\n[channels.qq]\n");
+        s.push_str(&format!("enabled = {}\n", d.channels.qq.enabled));
+        s.push_str("# AppID/AppSecret 放同目录 .env: QQ_BOT_APP_ID / QQ_BOT_APP_SECRET\n");
+        s.push_str("# 允许的群 openid 白名单（空=全部允许）\n# allowed_groups = []\n");
+        s.push_str(&format!(
+            "allow_private_chat = {}\n",
+            d.channels.qq.allow_private_chat
+        ));
+        s.push_str("# 沙箱环境（调试用）\n# sandbox = false\n\n");
+
         // ── 代理 ──
         s.push_str("# ── 网络代理 ──\n[proxy]\n");
         s.push_str(
@@ -1492,7 +1514,7 @@ impl Config {
             s.push_str("\n# 定时任务示例：\n");
             s.push_str("# [[scheduler.tasks]]\n");
             s.push_str("# name = \"morning_standup\"\n");
-            s.push_str("# cron = \"0 9 * * 1-5\"\n");
+            s.push_str("# cron = \"0 0 9 * * 1-5\"  # 6 段式：秒 分 时 日 月 周（cron 0.13，5 段会解析失败）\n");
             s.push_str("# prompt = \"梳理昨天的工作，列出今天的待办\"\n");
             s.push_str("# target = \"\"  # 可选 \"channel:chat_id\"\n");
             s.push_str("# enabled = true\n\n");
@@ -1968,6 +1990,7 @@ mod tests {
             "[channels.wecom]",
             "[channels.wechat]",
             "[channels.telegram]",
+            "[channels.qq]",
             "[proxy]",
             "[proxy.rules]",
             "[gateway]",
@@ -1990,6 +2013,19 @@ mod tests {
             comment_count >= 30,
             "模板应有至少 30 个注释行，实际有 {comment_count}"
         );
+    }
+
+    // QQ 通道节：字段与 QqConfig 结构体一一对应
+    #[test]
+    fn test_generate_annotated_template_contains_qq_section() {
+        let template = Config::generate_annotated_template();
+        assert!(template.contains("[channels.qq]"));
+        assert!(template.contains("allow_private_chat ="));
+        // 敏感凭证只提示 .env，不出现在模板中
+        assert!(template.contains("QQ_BOT_APP_ID"));
+        // 可选字段以注释形式展示
+        assert!(template.contains("# allowed_groups = []"));
+        assert!(template.contains("# sandbox = false"));
     }
 
     #[test]
