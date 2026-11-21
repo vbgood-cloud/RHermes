@@ -215,6 +215,8 @@ impl AgentSession {
                         let role_label = match m.role.as_str() {
                             "user" => "用户",
                             "assistant" => "AI",
+                            // 工具结果消息（role=tool）
+                            "tool" => "工具",
                             _ => "系统",
                         };
                         let preview: String = m.content.chars().take(500).collect();
@@ -229,10 +231,14 @@ impl AgentSession {
                         ApiMessage {
                             role: "system".into(),
                             content: sys_prompt.into(),
+                            tool_calls: None,
+                            tool_call_id: None,
                         },
                         ApiMessage {
                             role: "user".into(),
                             content: history_text,
+                            tool_calls: None,
+                            tool_call_id: None,
                         },
                     ],
                     stream: false,
@@ -532,6 +538,22 @@ impl AgentSession {
                     .collect();
 
                 if let Some(ref dispatcher) = self.dispatcher {
+                    // 工具轮 assistant 消息（含 tool_calls）进 context —— OpenAI 标准：
+                    // 模型需要看到自己上一轮发出的 tool_calls 才能与 role=tool 结果的
+                    // tool_call_id 对齐（否则多轮工具链失忆）。
+                    // 放在 dispatcher 存在分支内：保证 push 之后必有 tool 结果配对，
+                    // dispatcher=None 时保持原行为（工具轮消息不进 log，无悬挂风险）。
+                    self.context.push_to_log(Message::assistant_with_tool_calls(
+                        final_text.clone(),
+                        tool_calls
+                            .iter()
+                            .map(|tc| crate::core::ContextToolCall {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                arguments: tc.arguments.clone(),
+                            })
+                            .collect(),
+                    ));
                     let results = dispatcher.dispatch(calls_to_dispatch).await;
                     tracing::info!("工具执行完成: {} 个结果", results.len());
                     tool_call_counter += results.len() as u32;
@@ -580,39 +602,29 @@ impl AgentSession {
                             if !final_text.is_empty() {
                                 self.sink.on_chunk(&final_text).await;
                             }
+                            // 结果同样以 role=tool 进 context（含截断保护）：
+                            // 该轮 assistant 已带 tool_calls，若不补配对结果，
+                            // 下一轮请求会携带悬挂 tool_call_id 被 API 拒绝
+                            let max_chars = max_output_for_tool(&r.name, tool_result_max_chars);
+                            let output = truncate_tool_output(&r.output, max_chars);
+                            self.context.push_to_log(Message::tool_result(
+                                &r.call_id,
+                                &format!("工具「{}」执行完成:\n{}", r.name, output),
+                            ));
                             continue;
                         }
                         if r.name == "skill_patch" || r.name == "skill_create" {
                             self.sink.on_chunk(&format!("\n🧬 {}\n", r.output)).await;
                             self.sink.on_done().await;
+                            // 技能变更结果以标准 tool 结果消息进 context（原为 System 模拟）
                             self.context
-                                .push_to_log(Message::new(crate::tui::Role::System, &r.output));
+                                .push_to_log(Message::tool_result(&r.call_id, &r.output));
                             continue;
                         }
                         let mut output = r.output.clone();
                         // P3a: 分级截断 + P3b: 头尾保留
                         let max_chars = max_output_for_tool(&r.name, tool_result_max_chars);
-                        if output.len() > max_chars {
-                            let lines_before = output.lines().count();
-                            let head_chars = max_chars * 3 / 4;
-                            let tail_chars = max_chars / 4;
-                            let head: String = output.chars().take(head_chars).collect();
-                            let tail: String = output
-                                .chars()
-                                .rev()
-                                .take(tail_chars)
-                                .collect::<String>()
-                                .chars()
-                                .rev()
-                                .collect();
-                            output = format!(
-                                "{}\n\n... [省略 {} 字, 共 {} 行] ...\n\n{}",
-                                head,
-                                output.len() - max_chars,
-                                lines_before,
-                                tail
-                            );
-                        }
+                        output = truncate_tool_output(&output, max_chars);
                         let result_msg = if r.success {
                             format!(
                                 "工具「{}」执行成功 ({}ms):\n{}",
@@ -621,8 +633,10 @@ impl AgentSession {
                         } else {
                             format!("工具「{}」执行失败:\n{}", r.name, output)
                         };
+                        // 工具结果以 OpenAI 标准 role=tool + tool_call_id 进 context
+                        // （原为 User 角色模拟文本，模型看不到自己对齐 id 的调用记录）
                         self.context
-                            .push_to_log(Message::new(crate::tui::Role::User, &result_msg));
+                            .push_to_log(Message::tool_result(&r.call_id, &result_msg));
                         self.sink
                             .on_tool_result(&r.name, &r.output, r.duration_ms, r.success)
                             .await;
@@ -933,6 +947,34 @@ fn max_output_for_tool(name: &str, default_max: usize) -> usize {
         "search_content" | "glob" => 5000.min(default_max),
         _ => 5000.min(default_max),
     }
+}
+
+/// P3b: 工具输出头尾保留截断 —— 头 3/4 + 尾 1/4，中间以省略标记替代
+///
+/// 从 agent loop 内联逻辑提取为函数，delegate_task 结果路径同样需要截断保护
+fn truncate_tool_output(output: &str, max_chars: usize) -> String {
+    if output.len() <= max_chars {
+        return output.to_string();
+    }
+    let lines_before = output.lines().count();
+    let head_chars = max_chars * 3 / 4;
+    let tail_chars = max_chars / 4;
+    let head: String = output.chars().take(head_chars).collect();
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(tail_chars)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    format!(
+        "{}\n\n... [省略 {} 字, 共 {} 行] ...\n\n{}",
+        head,
+        output.len() - max_chars,
+        lines_before,
+        tail
+    )
 }
 
 /// P0: 格式化思考流为 markdown 引用块

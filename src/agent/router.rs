@@ -1,4 +1,4 @@
-﻿//! SessionRouter — 多会话路由
+//! SessionRouter — 多会话路由
 //!
 //! 管理多个 AgentSession，按 `channel:chat_id` 分配会话。
 //! 每个外部消息来源自动获得或复用对应的会话实例。
@@ -84,6 +84,13 @@ fn sanitize_filename(name: &str) -> String {
             }
         })
         .collect()
+}
+
+/// 斜杠命令前缀匹配（带边界校验）：消息（先 trim）完整等于命令本身，
+/// 或命令后紧跟空白分隔的参数 —— 避免 `/model` 被 `/models`、`/modelxxx` 误触发
+fn matches_command(msg: &str, cmd: &str) -> bool {
+    let msg = msg.trim();
+    msg == cmd || msg.starts_with(&format!("{cmd} "))
 }
 
 /// 建库校验：返回指定知识库当前的节点总数（库不存在返回 0）
@@ -259,8 +266,8 @@ impl SessionRouter {
     pub async fn dispatch(&mut self, inbound: InboundMessage) {
         let key = format!("{}:{}", inbound.channel, inbound.chat_id);
 
-        // 拦截斜杠命令（Gateway 模式）
-        if inbound.content.starts_with("/model") {
+        // 拦截斜杠命令（Gateway 模式）——边界匹配：/model 完整命中或后跟空白参数
+        if matches_command(&inbound.content, "/model") {
             let reply = self.handle_model_command(&inbound.content);
             if !reply.is_empty() {
                 self.reply_to_channel(&inbound.channel, &inbound.chat_id, &reply)
@@ -273,12 +280,9 @@ impl SessionRouter {
         // /learn 进入/续学/文件建库；/stop 退出并总结。会话级 kb_mode 由 AgentSession 持有。
         {
             let content = inbound.content.trim();
-            let is_learn = content == "/learn" || content.starts_with("/learn ");
-            let is_stop = content == "/stop" || content.starts_with("/stop ");
-            let is_summary = content == "/summary"
-                || content == "/总结"
-                || content.starts_with("/summary ")
-                || content.starts_with("/总结 ");
+            let is_learn = matches_command(content, "/learn");
+            let is_stop = matches_command(content, "/stop");
+            let is_summary = matches_command(content, "/summary") || matches_command(content, "/总结");
             if is_learn || is_stop || is_summary {
                 let cmd = if is_learn {
                     KbCommand::Learn
@@ -942,7 +946,8 @@ impl SessionRouter {
     }
 
     fn handle_model_command(&self, input: &str) -> String {
-        let rest = input.trim_start_matches("/model").trim();
+        // 先 trim（matches_command 允许带首尾空白的消息路由进来），再剥掉 /model 前缀
+        let rest = input.trim().strip_prefix("/model").unwrap_or("").trim();
         if rest.is_empty() {
             format!(
                 "当前模型: {}\n切换: /model set <模型名称>\n列表: /model list",
@@ -1037,5 +1042,94 @@ impl SessionRouter {
     /// 热切换模型（所有 session 共享同一个 transport，切换后立即生效）
     pub fn set_model(&self, model: &str) {
         self.transport.set_model(model);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 测试
+// ----------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::matches_command;
+
+    // ---- /model 前缀 ----
+
+    #[test]
+    fn model_exact_match() {
+        assert!(matches_command("/model", "/model"));
+    }
+
+    #[test]
+    fn model_trailing_space_only() {
+        // 仅尾随空白：trim 后即完整命令，应命中
+        assert!(matches_command("/model ", "/model"));
+        assert!(matches_command("  /model\t", "/model"));
+    }
+
+    #[test]
+    fn model_with_arg() {
+        assert!(matches_command("/model gpt", "/model"));
+        assert!(matches_command("/model set deepseek-chat", "/model"));
+    }
+
+    #[test]
+    fn models_longer_word_not_matched() {
+        // /models 是更长的单词，不应被 /model 误触发
+        assert!(!matches_command("/models", "/model"));
+    }
+
+    #[test]
+    fn modelxxx_not_matched() {
+        assert!(!matches_command("/modelxxx", "/model"));
+        assert!(!matches_command("/modeling", "/model"));
+    }
+
+    #[test]
+    fn model_leading_whitespace_trimmed() {
+        // 消息先 trim：带首部空白的 /model 也应命中
+        assert!(matches_command("  /model", "/model"));
+        assert!(matches_command("  /model gpt", "/model"));
+    }
+
+    // ---- 中文命令 /总结 ----
+
+    #[test]
+    fn zongjie_exact_match() {
+        assert!(matches_command("/总结", "/总结"));
+    }
+
+    #[test]
+    fn zongjie_with_space_arg() {
+        assert!(matches_command("/总结 一下", "/总结"));
+    }
+
+    #[test]
+    fn zongjie_yixia_no_space_not_matched() {
+        // 无空白分隔的粘连词不应触发路由
+        assert!(!matches_command("/总结一下", "/总结"));
+    }
+
+    // ---- 其余活前缀 /learn /stop /summary ----
+
+    #[test]
+    fn learn_stop_summary_prefixes() {
+        assert!(matches_command("/learn", "/learn"));
+        assert!(matches_command("/learn list", "/learn"));
+        assert!(!matches_command("/learned", "/learn"));
+        assert!(matches_command("/stop", "/stop"));
+        assert!(matches_command("/stop now", "/stop"));
+        assert!(!matches_command("/stopped", "/stop"));
+        assert!(matches_command("/summary", "/summary"));
+        assert!(!matches_command("/summaryx", "/summary"));
+    }
+
+    // ---- 普通消息 ----
+
+    #[test]
+    fn plain_message_not_matched() {
+        assert!(!matches_command("今天天气不错", "/model"));
+        assert!(!matches_command("hello world", "/learn"));
+        assert!(!matches_command("总结一下今天的内容", "/总结"));
     }
 }

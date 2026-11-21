@@ -51,6 +51,8 @@ pub async fn run_sub_agent(
         messages: vec![crate::api::ApiMessage {
             role: "system".into(),
             content: system_prompt,
+            tool_calls: None,
+            tool_call_id: None,
         }],
         stream: false,
         max_tokens: Some(2048),
@@ -115,6 +117,8 @@ pub async fn auto_refine_skill(
     let mut messages = vec![crate::api::ApiMessage {
         role: "system".into(),
         content: system_prompt,
+        tool_calls: None,
+        tool_call_id: None,
     }];
 
     for _round in 0..max_iterations {
@@ -148,6 +152,8 @@ pub async fn auto_refine_skill(
                                             messages.push(crate::api::ApiMessage {
                                                 role: "assistant".into(),
                                                 content: "技能引擎未初始化".into(),
+                                                tool_calls: None,
+                                                tool_call_id: None,
                                             });
                                             continue;
                                         }
@@ -171,6 +177,8 @@ pub async fn auto_refine_skill(
                                         messages.push(crate::api::ApiMessage {
                                             role: "assistant".into(),
                                             content: format!("已更新技能「{name}」"),
+                                            tool_calls: None,
+                                            tool_call_id: None,
                                         });
                                     } else {
                                         let skill_body = format!(
@@ -186,6 +194,8 @@ pub async fn auto_refine_skill(
                                         messages.push(crate::api::ApiMessage {
                                             role: "assistant".into(),
                                             content: format!("已创建技能「{name}」"),
+                                            tool_calls: None,
+                                            tool_call_id: None,
                                         });
                                     }
                                 }
@@ -195,6 +205,8 @@ pub async fn auto_refine_skill(
                                     content: format!(
                                         "工具「{tool_name}」执行失败（自动提炼仅支持 skill_manage）"
                                     ),
+                                    tool_calls: None,
+                                    tool_call_id: None,
                                 });
                             }
                         }
@@ -259,6 +271,8 @@ pub async fn auto_refine_memory(
         messages: vec![crate::api::ApiMessage {
             role: "system".into(),
             content: system_prompt,
+            tool_calls: None,
+            tool_call_id: None,
         }],
         stream: false,
         max_tokens: Some(2048),

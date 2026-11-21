@@ -309,12 +309,42 @@ impl TruncationRepair {
         result
     }
 
-    /// 检测是否被截断
+    /// 检测是否被截断（字符串感知版）
+    ///
+    /// 旧实现对全文做全局括号计数：arguments 字符串值里合法的孤立 `{`
+    /// （如参数本身是一段代码/JSON 片段）会被误判为截断并触发补全。
+    /// 现改为逐字符扫描：进入 `"..."` 字符串字面量后跳过其内容
+    /// （正确处理 `\"` 转义），只对字符串外的 `{}`/`[]` 计数。
+    /// 真截断（JSON 在字符串/结构中间戛然而止）的外层括号依然失衡，不会漏检。
     fn is_truncated(text: &str) -> bool {
-        let opens_braces = text.matches('{').count();
-        let closes_braces = text.matches('}').count();
-        let opens_brackets = text.matches('[').count();
-        let closes_brackets = text.matches(']').count();
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut opens_braces = 0usize;
+        let mut closes_braces = 0usize;
+        let mut opens_brackets = 0usize;
+        let mut closes_brackets = 0usize;
+
+        for ch in text.chars() {
+            if in_string {
+                if escaped {
+                    // 转义字符（如 \"）整体消费，不参与任何判定
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '{' => opens_braces += 1,
+                '}' => closes_braces += 1,
+                '[' => opens_brackets += 1,
+                ']' => closes_brackets += 1,
+                _ => {}
+            }
+        }
 
         opens_braces != closes_braces || opens_brackets != closes_brackets
     }
@@ -693,6 +723,31 @@ mod tests {
         assert!(TruncationRepair::is_truncated("{[}"));
         assert!(!TruncationRepair::is_truncated("{}"));
         assert!(!TruncationRepair::is_truncated("normal text"));
+    }
+
+    /// 孤立 `{` 出现在字符串值里（参数本身是代码片段）不应判截断。
+    #[test]
+    fn test_truncation_lone_brace_in_string_value() {
+        let text = r#"{"code":"fn f() { ... }"}"#;
+        assert!(!TruncationRepair::is_truncated(text));
+        // repair 应原样返回，不追加补全括号
+        assert_eq!(TruncationRepair::repair(text), text);
+    }
+
+    /// 真截断：字符串/结构中间戛然而止，必须判截断（不能放跑）。
+    #[test]
+    fn test_truncation_real_cut_mid_string_or_structure() {
+        // 字符串中间被 max_tokens 截断
+        assert!(TruncationRepair::is_truncated(r#"{"a":"unclosed string"#));
+        // 对象结构中间截断（字符串都已闭合）
+        assert!(TruncationRepair::is_truncated(r#"{"name": "f", "args": {"x": 1"#));
+    }
+
+    /// 嵌套平衡 + 转义 `\"` 内含括号：字符串感知计数不受干扰。
+    #[test]
+    fn test_truncation_nested_balanced_with_escapes() {
+        let text = r#"{"a":{"b":"x \"}]{[\" y"},"c":[1,[2]]}"#;
+        assert!(!TruncationRepair::is_truncated(text));
     }
 
     // ---- Storm Suppression ----

@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::core::Config;
 // Re-export ApiMessage from core (single definition)
 pub use crate::core::ApiMessage;
+// 工具轮序列化辅助类型（OpenAI 兼容 tool_calls 格式）随 ApiMessage 一并导出
+pub use crate::core::{ApiToolCall, ApiToolCallFunction};
 use crate::provider::Transport;
 
 // ---------------------------------------------------------------------------
@@ -967,6 +969,8 @@ mod tests {
             messages: vec![ApiMessage {
                 role: "user".into(),
                 content: "hello".into(),
+                tool_calls: None,
+                tool_call_id: None,
             }],
             stream: true,
             max_tokens: Some(4096),
@@ -980,6 +984,59 @@ mod tests {
         assert!(json.contains("\"stream\":true"));
         assert!(json.contains("\"max_tokens\":4096"));
         assert!(!json.contains("\"temperature\"")); // None 不序列化
+        assert!(!json.contains("\"tool_calls\"")); // None 不序列化
+        assert!(!json.contains("\"tool_call_id\"")); // None 不序列化
+    }
+
+    #[test]
+    fn test_chat_request_tool_round_serialization() {
+        // 含工具轮的请求序列化：assistant(tool_calls) + role=tool 消息对
+        let req = ChatRequest {
+            model: "deepseek-v4-flash".into(),
+            messages: vec![
+                ApiMessage {
+                    role: "user".into(),
+                    content: "帮我查天气".into(),
+                    tool_calls: None,
+                    tool_call_id: None,
+                },
+                ApiMessage {
+                    role: "assistant".into(),
+                    content: String::new(),
+                    tool_calls: Some(vec![ApiToolCall {
+                        id: "call_abc123".into(),
+                        call_type: "function".into(),
+                        function: ApiToolCallFunction {
+                            name: "get_weather".into(),
+                            arguments: "{\"city\":\"北京\"}".into(),
+                        },
+                    }]),
+                    tool_call_id: None,
+                },
+                ApiMessage {
+                    role: "tool".into(),
+                    content: "晴，25°C".into(),
+                    tool_calls: None,
+                    tool_call_id: Some("call_abc123".into()),
+                },
+            ],
+            stream: false,
+            max_tokens: None,
+            temperature: None,
+            tools: None,
+            reasoning_effort: None,
+        };
+
+        let json = serde_json::to_string(&req).unwrap();
+        // tool_calls 数组按 OpenAI 标准序列化（含 type=function 与嵌套 function 对象）
+        assert!(json.contains("\"tool_calls\":[{"));
+        assert!(json.contains("\"id\":\"call_abc123\""));
+        assert!(json.contains("\"type\":\"function\""));
+        assert!(json.contains("\"name\":\"get_weather\""));
+        assert!(json.contains("\"arguments\":\"{\\\"city\\\":\\\"北京\\\"}\""));
+        // role=tool 消息携带对齐的 tool_call_id
+        assert!(json.contains("\"role\":\"tool\""));
+        assert!(json.contains("\"tool_call_id\":\"call_abc123\""));
     }
 
     #[test]
