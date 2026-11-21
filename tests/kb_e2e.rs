@@ -1,20 +1,34 @@
 //! kb_* 工具端到端集成测试（建库 → 学习 → 测验 → 图谱 → 统计 → 列表）
 //! 用独立临时 data_root 避免污染真实数据。
 
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 static INIT: Once = Once::new();
 
+/// kb_* 工具组共用同一个 kb.db（单文件多 topic），本文件两个测试并行写库
+/// 会触发 SQLite "database is locked"。数据根已由 RHERMES_DATA_ROOT 隔离到
+/// 本进程专属目录（防跨进程踩踏）；进程内则用这把互斥锁把两个测试串行化。
+static KB_DB_LOCK: Mutex<()> = Mutex::new(());
+
 fn setup() {
     INIT.call_once(|| {
-        // PathManager::detect 依赖环境/当前目录——测试里用 RHERMES_DATA_ROOT 隔离
-        // 若不支持环境变量，退化为默认（测试环境无真实数据写入风险低，kb.db 是新文件）
+        // PathManager::detect 依赖环境/当前目录——测试里用 RHERMES_DATA_ROOT 隔离。
+        // 指向本进程专属临时目录，避免集成测试读写 exe 旁共享的 home/
+        //（多个测试二进制并行时都锚定 target/debug/deps/<exe>/home 会互相踩）。
+        // 集成测试是独立进程且 Once 保证只设一次；本进程内无其他线程读环境变量。
+        let isolated = std::env::temp_dir().join(format!("kb-e2e-data-{}", std::process::id()));
+        std::fs::create_dir_all(&isolated).expect("创建 kb_e2e 隔离数据根失败");
+        // SAFETY: 仅在进程启动阶段的单线程上下文调用一次（Once），
+        // 进程内无 C 库并发 getenv，std 的 env 访问在 Windows 上内部有锁。
+        unsafe { std::env::set_var("RHERMES_DATA_ROOT", &isolated) };
     });
 }
 
 #[tokio::test]
 async fn kb_full_workflow() {
     setup();
+    // 串行化：见 KB_DB_LOCK 注释（两测试共用同一 kb.db，并行写会 database is locked）
+    let _kb_guard = KB_DB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     use rhermes::knowledge::store::REVIEW_FLOOR_DEFAULT;
     use rhermes::tools::{KbCreate, KbGraph, KbLearn, KbList, KbQuiz, KbStatsTool, Tool};
     use serde_json::json;
@@ -83,6 +97,9 @@ async fn kb_full_workflow() {
 
 #[tokio::test]
 async fn kb_quiz_draw_empty_bank() {
+    setup();
+    // 串行化：见 KB_DB_LOCK 注释（原先缺 setup() 且与另一测试并行写同一 kb.db）
+    let _kb_guard = KB_DB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     use rhermes::tools::{KbCreate, KbQuiz, Tool};
     use serde_json::json;
     let topic = format!("e2e题库{}", std::process::id());

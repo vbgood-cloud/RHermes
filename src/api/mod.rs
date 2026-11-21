@@ -533,7 +533,7 @@ impl DeepSeekClient {
         let response = self
             .http
             .post(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .json(&req)
             .send()
             .await
@@ -569,7 +569,7 @@ impl DeepSeekClient {
         let response = self
             .http
             .post(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .json(&req)
             .send()
             .await
@@ -720,7 +720,7 @@ impl DeepSeekClient {
         let resp = self
             .http
             .get(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .send()
             .await
             .map_err(ApiError::Request)?;
@@ -749,15 +749,20 @@ impl DeepSeekClient {
 
     // ---- 辅助方法 ----
 
-    fn build_headers(&self) -> HeaderMap {
+    /// 构建请求头；API Key 含 trim 后仍非法的字符时返回错误而非 panic
+    fn build_headers(&self) -> Result<HeaderMap, ApiError> {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", self.config.api_key))
-                .expect("无效的 API Key"),
-        );
+        // 先 trim：容忍 .env 带入的尾随换行/空白等常见脏数据
+        let key = self.config.api_key.trim();
+        let auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+            ApiError::InvalidApiKey(
+                "无法构造 Authorization 请求头，请检查 .env / config（可能混入换行或引号）"
+                    .to_string(),
+            )
+        })?;
+        headers.insert(AUTHORIZATION, auth);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers
+        Ok(headers)
     }
 }
 
@@ -865,6 +870,8 @@ pub enum ApiError {
     Parse(reqwest::Error),
     /// 重试耗尽
     RetryExhausted,
+    /// API Key 含非法字符，无法构造认证请求头
+    InvalidApiKey(String),
 }
 
 impl ApiError {
@@ -877,6 +884,8 @@ impl ApiError {
             Self::HttpStatus(status, _) => *status >= 500,
             // 解析错误不可重试
             Self::Parse(_) => false,
+            // 非法 API Key 重试也无济于事
+            Self::InvalidApiKey(_) => false,
             Self::RetryExhausted => false,
         }
     }
@@ -894,6 +903,7 @@ impl std::fmt::Display for ApiError {
                 }
             }
             Self::Parse(e) => write!(f, "响应解析失败: {e}"),
+            Self::InvalidApiKey(msg) => write!(f, "API Key 含非法字符: {msg}"),
             Self::RetryExhausted => write!(f, "重试次数耗尽"),
         }
     }
@@ -993,6 +1003,37 @@ mod tests {
         assert_eq!(
             chunk.choices[0].finish_reason.as_deref(),
             Some("tool_calls")
+        );
+    }
+
+    #[test]
+    fn test_build_headers_trims_api_key() {
+        // .env 尾随换行/空白应被 trim 掉，构造成功
+        let client = DeepSeekClient::with_params(
+            "sk-abcd1234efgh\r\n".to_string(),
+            "https://api.example.com".to_string(),
+            "test-model".to_string(),
+        );
+        let headers = client.build_headers().expect("trim 后应构造成功");
+        assert_eq!(
+            headers.get(AUTHORIZATION).unwrap().as_bytes(),
+            b"Bearer sk-abcd1234efgh"
+        );
+    }
+
+    #[test]
+    fn test_build_headers_rejects_invalid_api_key() {
+        // trim 无法去除的控制字符（BEL）→ 返回错误而非 panic
+        let client = DeepSeekClient::with_params(
+            "sk-bad\u{0007}key".to_string(),
+            "https://api.example.com".to_string(),
+            "test-model".to_string(),
+        );
+        let err = client.build_headers().expect_err("含控制字符应报错");
+        assert!(!err.is_retryable(), "非法 API Key 不应重试");
+        assert!(
+            err.to_string().contains("非法字符"),
+            "错误信息应提示非法字符: {err}"
         );
     }
 }

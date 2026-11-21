@@ -205,16 +205,24 @@ impl WeChatChannel {
     }
 
     /// 构建通用请求头（每次调用生成新的 UIN，避免 API 侧缓存失效）
-    fn build_headers(&self, bot_token: &str) -> reqwest::header::HeaderMap {
+    ///
+    /// bot_token 含 trim 后仍非法的字符时返回错误而非 panic
+    fn build_headers(&self, bot_token: &str) -> Result<reqwest::header::HeaderMap, String> {
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", bot_token).parse().unwrap(),
-        );
+        // 先 trim：容忍 token 文件读写带入的尾随换行/空白
+        let token = bot_token.trim();
+        let auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).map_err(
+            |_| {
+                "bot_token 含非法字符，无法构造请求头（可能混入换行或引号），请重新扫码登录"
+                    .to_string()
+            },
+        )?;
+        headers.insert(reqwest::header::AUTHORIZATION, auth);
+        // 以下均为常量/base64 字符集，构造上不可能失败
         headers.insert("AuthorizationType", "ilink_bot_token".parse().unwrap());
         headers.insert("X-WECHAT-UIN", generate_uin().parse().unwrap());
         headers.insert("iLink-App-ClientVersion", "1".parse().unwrap());
-        headers
+        Ok(headers)
     }
 
     /// 获取登录二维码
@@ -337,7 +345,7 @@ impl WeChatChannel {
         let resp = self
             .client
             .post(&url)
-            .headers(self.build_headers(bot_token))
+            .headers(self.build_headers(bot_token)?)
             .json(&body)
             .timeout(Duration::from_secs(35))
             .send()
@@ -391,7 +399,7 @@ impl WeChatChannel {
         let resp = self
             .client
             .post(&url)
-            .headers(self.build_headers(bot_token))
+            .headers(self.build_headers(bot_token)?)
             .json(&body)
             .timeout(Duration::from_secs(15))
             .send()
@@ -436,7 +444,7 @@ impl WeChatChannel {
         let resp = self
             .client
             .post(&url)
-            .headers(self.build_headers(bot_token))
+            .headers(self.build_headers(bot_token)?)
             .json(&body)
             .timeout(Duration::from_secs(10))
             .send()
@@ -481,7 +489,7 @@ impl WeChatChannel {
         let resp = self
             .client
             .post(&url)
-            .headers(self.build_headers(bot_token))
+            .headers(self.build_headers(bot_token)?)
             .json(&body)
             .timeout(Duration::from_secs(5))
             .send()
@@ -1060,5 +1068,31 @@ mod tests {
     fn test_split_message() {
         let chunks = split_message("hello world", 4000);
         assert_eq!(chunks.len(), 1);
+    }
+
+    #[test]
+    fn test_build_headers_trims_bot_token() {
+        // token 文件带入的尾随换行/空白应被 trim 掉，构造成功
+        let channel = WeChatChannel::new(&Config::default());
+        let headers = channel
+            .build_headers("token_abc123XYZ\r\n")
+            .expect("trim 后应构造成功");
+        assert_eq!(
+            headers
+                .get(reqwest::header::AUTHORIZATION)
+                .unwrap()
+                .as_bytes(),
+            b"Bearer token_abc123XYZ"
+        );
+    }
+
+    #[test]
+    fn test_build_headers_rejects_invalid_bot_token() {
+        // trim 无法去除的控制字符（BEL）→ 返回错误而非 panic
+        let channel = WeChatChannel::new(&Config::default());
+        let err = channel
+            .build_headers("bad\u{0007}token")
+            .expect_err("含控制字符应报错");
+        assert!(err.contains("非法字符"), "错误信息应提示非法字符: {err}");
     }
 }

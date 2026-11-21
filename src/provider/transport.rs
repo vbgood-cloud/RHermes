@@ -66,31 +66,39 @@ impl DeepSeekTransport {
         }
     }
 
-    fn build_headers(&self) -> HeaderMap {
+    /// 构建请求头；API Key 含 trim 后仍非法的字符时返回错误而非 panic
+    fn build_headers(&self) -> Result<HeaderMap, ApiError> {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", self.config.api_key))
-                .expect("无效的 API Key"),
-        );
+        // 先 trim：容忍 .env 带入的尾随换行/空白等常见脏数据
+        let key = self.config.api_key.trim();
+        let auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+            ApiError::InvalidApiKey(
+                "无法构造 Authorization 请求头，请检查 .env / config（可能混入换行或引号）"
+                    .to_string(),
+            )
+        })?;
+        headers.insert(AUTHORIZATION, auth);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers
+        Ok(headers)
     }
 
     fn base_url(&self) -> &str {
         let url = self.config.api.base_url.trim_end_matches('/');
-        tracing::debug!(
-            "[transport] base_url={url}, model={}, api_key={}",
-            self.config.api.model,
-            if self.config.api_key.len() > 8 {
-                format!(
-                    "{}...{}",
-                    &self.config.api_key[..4],
-                    &self.config.api_key[self.config.api_key.len() - 4..]
-                )
+        // 凭证预览按字符截取：API Key 可能混入多字节字符，按字节切片会在非边界处 panic
+        let key_preview = {
+            let chars: Vec<char> = self.config.api_key.chars().collect();
+            if chars.len() > 8 {
+                let head: String = chars[..4].iter().collect();
+                let tail: String = chars[chars.len() - 4..].iter().collect();
+                format!("{head}...{tail}")
             } else {
                 "(empty)".to_string()
             }
+        };
+        tracing::debug!(
+            "[transport] base_url={url}, model={}, api_key={}",
+            self.config.api.model,
+            key_preview
         );
         url
     }
@@ -107,7 +115,7 @@ impl Transport for DeepSeekTransport {
         let response = self
             .http
             .post(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .json(&req)
             .send()
             .await
@@ -136,7 +144,7 @@ impl Transport for DeepSeekTransport {
         let response = self
             .http
             .post(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .json(&req)
             .send()
             .await
@@ -163,6 +171,8 @@ impl Transport for DeepSeekTransport {
         let mut acc_tool_calls: std::collections::BTreeMap<i32, (String, String, String)> =
             std::collections::BTreeMap::new();
         let mut stream = response.bytes_stream();
+        // SSE chunk 解析失败计数：配合 sse_parse_failure_should_warn 限流，防止日志洪水
+        let mut sse_parse_failures: u32 = 0;
 
         while let Some(chunk_result) = stream.next().await {
             let chunk = chunk_result.map_err(ApiError::Request)?;
@@ -246,7 +256,18 @@ impl Transport for DeepSeekTransport {
                                     }
                                 }
                             }
-                            Err(_) => {}
+                            Err(e) => {
+                                // 解析失败只记录不中断流，按限流策略 warn 避免
+                                // 流式高频场景下日志洪水
+                                sse_parse_failures += 1;
+                                if sse_parse_failure_should_warn(sse_parse_failures) {
+                                    // 截断原始 chunk 内容（≤120 字符）便于排查
+                                    let preview: String = data.chars().take(120).collect();
+                                    tracing::warn!(
+                                        "[SSE] 第 {sse_parse_failures} 条 chunk 解析失败: {e}，原始内容: {preview}"
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -301,7 +322,7 @@ impl Transport for DeepSeekTransport {
         let resp = self
             .http
             .get(&url)
-            .headers(self.build_headers())
+            .headers(self.build_headers()?)
             .send()
             .await
             .map_err(ApiError::Request)?;
@@ -407,4 +428,64 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
     }
 
     if calls.is_empty() { None } else { Some(calls) }
+}
+
+/// SSE chunk 解析失败日志的限流策略：前 5 条逐条记录，之后每 100 条汇总记录 1 次
+fn sse_parse_failure_should_warn(count: u32) -> bool {
+    count <= 5 || count % 100 == 0
+}
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 构造带指定 API Key 的 Transport（不发起网络请求）
+    fn make_transport(api_key: &str) -> DeepSeekTransport {
+        let config = Config {
+            api_key: api_key.to_string(),
+            ..Default::default()
+        };
+        DeepSeekTransport::new(&config)
+    }
+
+    #[test]
+    fn test_build_headers_trims_api_key() {
+        // .env 尾随换行/空白应被 trim 掉，构造成功
+        let t = make_transport("sk-abcd1234efgh\r\n ");
+        let headers = t.build_headers().expect("trim 后应构造成功");
+        let auth = headers.get(AUTHORIZATION).unwrap();
+        assert_eq!(auth.as_bytes(), b"Bearer sk-abcd1234efgh");
+    }
+
+    #[test]
+    fn test_build_headers_rejects_invalid_api_key() {
+        // trim 无法去除的控制字符（BEL）→ 返回错误而非 panic
+        let t = make_transport("sk-bad\u{0007}key");
+        let err = t.build_headers().expect_err("含控制字符应报错");
+        assert!(!err.is_retryable(), "非法 API Key 不应重试");
+        assert!(
+            err.to_string().contains("非法字符"),
+            "错误信息应提示非法字符: {err}"
+        );
+    }
+
+    #[test]
+    fn test_sse_parse_failure_warn_policy() {
+        // 前 5 条逐条记录
+        for n in 1..=5u32 {
+            assert!(sse_parse_failure_should_warn(n), "第 {n} 条应记录");
+        }
+        // 6..=99 静默
+        for n in 6..100u32 {
+            assert!(!sse_parse_failure_should_warn(n), "第 {n} 条不应记录");
+        }
+        // 每 100 条汇总记录 1 条
+        assert!(sse_parse_failure_should_warn(100));
+        assert!(!sse_parse_failure_should_warn(101));
+        assert!(sse_parse_failure_should_warn(200));
+    }
 }

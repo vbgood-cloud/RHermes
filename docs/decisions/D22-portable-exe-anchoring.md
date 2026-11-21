@@ -84,3 +84,6 @@ here-string 一律用单引号（`@'...'@`）避开扩展与转义。
 - 未做（有意保留）：TUI 读 CWD 的 AGENTS.md（有意读用户项目上下文，best-effort）；`debug export` /
   `config init -o` 的输出路径默认 CWD（用户显式命令）；mcp/import 与各 temp_dir 用法（约定允许）。
 - CI release.yml 仍打裸 exe（CI 无 vendor 二进制），本地打包用脚本补齐 vendor。
+- 补充（P0 修复批）：`detect()` 新增 `RHERMES_DATA_ROOT` 环境变量覆盖数据根（非空时生效，
+  `exe_dir` 仍锚定 exe）——用于测试/集成隔离（兑现 tests/kb_e2e.rs 的既有隔离意图）。
+  **部署注意**：生产环境不应设置该变量，否则数据根会切到该值而非 `exe_dir/home/`。

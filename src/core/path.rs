@@ -12,6 +12,14 @@ use std::path::{Path, PathBuf};
 // PathManager
 // ---------------------------------------------------------------------------
 
+/// 数据根目录覆盖环境变量（测试/集成隔离用）
+///
+/// 语义：设为非空路径时，`detect()` 用它作为 `data_root`，不再锚定 `exe_dir/home/`；
+/// `exe_dir`（config.toml / .env / rhermes.log 位置）不受影响，仍锚定可执行文件。
+/// 典型用法：`tests/kb_e2e.rs` 等集成测试把它指向独立临时目录，避免多个测试
+/// 进程并发读写同一个 exe 旁的 `home/`（target/debug/deps/rhermes-xxx/home）。
+const ENV_DATA_ROOT: &str = "RHERMES_DATA_ROOT";
+
 /// 路径管理器 —— 所有文件系统操作的唯一路径来源
 ///
 /// # 不变式
@@ -31,20 +39,34 @@ impl PathManager {
     /// ## 检测流程
     /// 1. 获取当前可执行文件的路径 (`std::env::current_exe()`)
     /// 2. 取其父目录作为 `exe_dir`
-    /// 3. 取 `exe_dir/home/` 作为数据根目录
+    /// 3. 数据根 = `RHERMES_DATA_ROOT` 环境变量（非空时）或 `exe_dir/home/`
     pub fn detect() -> Self {
         let exe_path = std::env::current_exe().expect("无法获取可执行文件路径");
         let exe_dir = exe_path
             .parent()
             .expect("无法获取可执行文件所在目录")
             .to_path_buf();
-        let home_dir = exe_dir.join("home");
+        let home_dir = Self::resolve_data_root(
+            &exe_dir,
+            std::env::var(ENV_DATA_ROOT).ok().as_deref(),
+        );
 
         tracing::info!("可移动模式 · 数据目录: {}", home_dir.display());
 
         Self {
             data_root: home_dir,
             exe_dir,
+        }
+    }
+
+    /// 纯函数：解析数据根目录（抽出为独立函数便于单元测试，测试不必改进程环境变量）
+    ///
+    /// - `env_override` 非空（trim 后）→ 原样用作数据根（测试隔离通道）
+    /// - `None` 或空白 → 可移动模式默认 `exe_dir/home/`
+    fn resolve_data_root(exe_dir: &Path, env_override: Option<&str>) -> PathBuf {
+        match env_override.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(root) => PathBuf::from(root),
+            None => exe_dir.join("home"),
         }
     }
 
@@ -170,6 +192,27 @@ mod tests {
 
         let pm = PathManager::with_root(exe_dir.clone());
         assert_eq!(pm.data_root(), home_dir);
+    }
+
+    #[test]
+    fn test_data_root_env_override_takes_precedence() {
+        // RHERMES_DATA_ROOT 非空时优先生效，不再拼 exe_dir/home
+        let root = PathManager::resolve_data_root(
+            Path::new("E:/app/bin"),
+            Some("D:/isolated/home"),
+        );
+        assert_eq!(root, PathBuf::from("D:/isolated/home"));
+    }
+
+    #[test]
+    fn test_data_root_env_blank_falls_back_to_portable() {
+        // 环境变量为空白串（视为未设置）→ 回落可移动模式 exe_dir/home
+        let blank = PathManager::resolve_data_root(Path::new("E:/app/bin"), Some("   "));
+        assert_eq!(blank, PathBuf::from("E:/app/bin/home"));
+
+        // 环境变量未设置（None）→ 同样回落
+        let unset = PathManager::resolve_data_root(Path::new("E:/app/bin"), None);
+        assert_eq!(unset, PathBuf::from("E:/app/bin/home"));
     }
 
     #[test]

@@ -99,7 +99,11 @@ pub struct SearchCache {
 impl SearchCache {
     pub fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
-            entries: Mutex::new(lru::LruCache::new(NonZeroUsize::new(capacity).unwrap())),
+            // 防御点：config.toml 写 cache_size=0（或负值回绕）时 NonZeroUsize::new 返回 None，
+            // unwrap 会在首次搜索时 panic；此处兜底为 1，保证缓存始终可用
+            entries: Mutex::new(lru::LruCache::new(
+                NonZeroUsize::new(capacity.max(1)).unwrap(),
+            )),
             ttl,
         }
     }
@@ -323,4 +327,27 @@ fn format_results(query: &str, results: &[SearchResult]) -> String {
         }
     }
     format!("<untrusted>\n{}\n</untrusted>", lines.join("\n"))
+}
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_cache_capacity_zero_no_panic() {
+        // config.toml 写 cache_size=0 时构造 SearchCache 不应 panic（兜底为 1）
+        let cache = SearchCache::new(0, Duration::from_secs(60));
+
+        // 兜底容量下读写仍正常（key 走归一化：大小写/连续空白折叠）
+        cache.put("rust lru test", "结果".into()).await;
+        assert_eq!(cache.get("Rust   LRU Test").await.as_deref(), Some("结果"));
+
+        // 容量 1 时新条目淘汰旧条目，不 panic
+        cache.put("second", "第二条".into()).await;
+        assert!(cache.get("second").await.is_some());
+    }
 }

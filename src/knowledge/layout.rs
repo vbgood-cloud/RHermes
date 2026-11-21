@@ -41,15 +41,23 @@ pub fn compute_layers(snapshot: &GraphSnapshot) -> HashMap<String, i64> {
         let cur_layer = layers[&cur];
         if let Some(nexts) = adj.get(cur) {
             for &next in nexts {
-                let d = indegree.get_mut(next).unwrap();
-                *d -= 1;
-                let new_layer = cur_layer + 1;
-                let e = layers.entry(next).or_insert(0);
-                if new_layer > *e {
-                    *e = new_layer;
-                }
-                if *d == 0 {
-                    queue.push_back(next);
+                // 边指向已删节点，跳过悬空边（入度表按现存节点构建，目标缺失时不 panic）
+                if let Some(d) = indegree.get_mut(next) {
+                    *d -= 1;
+                    let new_layer = cur_layer + 1;
+                    let e = layers.entry(next).or_insert(0);
+                    if new_layer > *e {
+                        *e = new_layer;
+                    }
+                    if *d == 0 {
+                        queue.push_back(next);
+                    }
+                } else {
+                    tracing::warn!(
+                        "KB 图谱分层跳过悬空边: {} -> {}（目标节点已删除）",
+                        cur,
+                        next
+                    );
                 }
             }
         }
@@ -188,6 +196,21 @@ mod tests {
         let l = compute_layers(&s); // 不 panic 即通过
         assert!(l.contains_key("a"));
         assert!(l.contains_key("b"));
+    }
+
+    #[test]
+    fn test_dangling_edge_skipped_no_panic() {
+        // 边行指向已删除（不存在）的节点：分层不 panic，且悬空边被跳过
+        let s = snap(
+            &[("a", 0), ("b", 0)],
+            &[("a", "b"), ("a", "ghost"), ("ghost", "b")],
+        );
+        let l = compute_layers(&s); // 不 panic 即通过
+        // 有效边 a->b 仍生效；悬空边（a->ghost / ghost->b）不参与分层
+        assert_eq!(l["a"], 0);
+        assert_eq!(l["b"], 1);
+        // 不存在的节点不应出现在分层结果里
+        assert!(!l.contains_key("ghost"));
     }
 
     #[test]
