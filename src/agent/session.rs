@@ -409,6 +409,33 @@ impl AgentSession {
                     tracing::debug!("护栏修复: {:?}", action);
                 }
 
+                // 接线：截断修复文本 — 修复管线真的改写了文本（闭合了截断 JSON）时，
+                // 用修复后的版本替换 final_text。后续进入对话流的是补全后的文本而非截断残文
+                // （风暴全抑制/校验全拦截后 tool_calls 清空、跌落到最终回复路径时生效；
+                // 正常工具轮 final_text 不进 log，替换无副作用）。文本未变则不动，
+                // delegate_task 的占位文本在 dispatch 阶段才写入，不受此处影响。
+                if let Some(fixed) = apply_repaired_content(&final_text, repaired.content.as_deref())
+                {
+                    tracing::info!(
+                        "护栏：截断文本已修复（{} → {} 字符）",
+                        final_text.len(),
+                        fixed.len()
+                    );
+                    final_text = fixed;
+                }
+
+                // 接线：风暴抑制标志 — 原设计（9cb5d48"自动注入反思"）拟由上层注入
+                // 反思轮次，但反思提示词从未落地；按纪律只做记录（日志 + debug 缓冲），
+                // 不发明新的注入行为。
+                if repaired.injected_reflection {
+                    tracing::warn!("护栏：风暴抑制生效，本轮有参数完全相同的重复工具调用被拦截");
+                    if let Some(ref d) = self.session_debug {
+                        if let Ok(mut dbg) = d.lock() {
+                            note_storm_suppressed(&mut dbg);
+                        }
+                    }
+                }
+
                 // D18 P3a: 修复过的 tool_calls 做语义可信度判断
                 // 仅在明确不可信（p ≤ 0.25）时注入纠正重试；模糊/失败 → 走后续 validation（回退）
                 if !repaired.actions.is_empty() && !repaired.tool_calls.is_empty() {
@@ -975,6 +1002,28 @@ fn strip_kb_block(prompt: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// 护栏接线辅助（纯函数，便于单测）
+// ---------------------------------------------------------------------------
+
+/// 决定是否采用修复管线改写后的文本作为最终回复文本
+///
+/// 仅当 content 非空且与原文不同（截断 JSON 真的被闭合补全）时返回 `Some(修复文本)`；
+/// 其余情况返回 `None`（保持原文，避免覆盖纯文本回复/工具占位文本）。
+fn apply_repaired_content(original: &str, repaired: Option<&str>) -> Option<String> {
+    repaired
+        .filter(|c| !c.is_empty() && *c != original)
+        .map(str::to_string)
+}
+
+/// 风暴抑制事件的 debug 缓冲记录（仅记录，不注入任何对话行为）
+fn note_storm_suppressed(dbg: &mut crate::debug::SessionDebug) {
+    dbg.record_error(
+        "guardrails",
+        "风暴抑制：参数完全相同的重复工具调用被拦截（injected_reflection）",
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 测试：知识库学习模式 prompt 注入/剥离（纯函数级，不依赖 transport）
 // ---------------------------------------------------------------------------
 
@@ -1017,5 +1066,43 @@ mod kb_mode_tests {
         let twice = strip_kb_block(&twice);
         assert_eq!(once, twice);
         assert_eq!(once, "BASE");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 测试：护栏接线（修复文本替换 / 风暴抑制记录）
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod guardrail_wiring_tests {
+    use super::*;
+
+    /// 截断文本真的被修复改写 → 采用修复文本（替换分支）
+    #[test]
+    fn test_apply_repaired_content_replaces_truncated() {
+        let original = "一些思考内容 {\"name\": \"read_file\"";
+        let repaired = "一些思考内容 {\"name\": \"read_file\"}";
+        assert_eq!(
+            apply_repaired_content(original, Some(repaired)).as_deref(),
+            Some(repaired)
+        );
+    }
+
+    /// 修复文本与原文相同 / content 缺失 / 空 content → 保持原文（不替换分支）
+    #[test]
+    fn test_apply_repaired_content_keeps_original() {
+        let same = "正常文本，无需修复";
+        assert_eq!(apply_repaired_content(same, Some(same)), None);
+        assert_eq!(apply_repaired_content(same, None), None);
+        assert_eq!(apply_repaired_content(same, Some("")), None);
+    }
+
+    /// 风暴抑制标志的记录路径：写入 debug 缓冲一条 error 条目
+    #[test]
+    fn test_note_storm_suppressed_records_debug_entry() {
+        let mut dbg = crate::debug::SessionDebug::new();
+        let before = dbg.stats.total_errors;
+        note_storm_suppressed(&mut dbg);
+        assert_eq!(dbg.stats.total_errors, before + 1);
     }
 }

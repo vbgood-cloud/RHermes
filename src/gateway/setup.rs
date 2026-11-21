@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 
 use crate::core::Config;
 use crate::core::WeChatConfig;
@@ -41,24 +41,10 @@ pub fn run_gateway_setup(config_path: &Path) -> Result<(), String> {
     }
 
     // ── 步骤 1: 选择要启用的通道 ──
-    println!("【步骤 1/3】选择要启用的消息通道（可多选，空格选中后回车确认）");
+    println!("【步骤 1/3】选择要启用的消息通道（逐项确认）");
     println!();
 
-    let channel_options = &[
-        "wechat  — 微信个号（扫码登录，推荐）",
-        "wecom   — 企业微信 Bot",
-    ];
-    let selections = Select::with_theme(&ColorfulTheme::default())
-        .with_prompt("选择通道（上下键选择，回车确认；之后可用 gateway channel 命令修改）")
-        .items(channel_options)
-        .default(0)
-        .interact()
-        .map_err(|e| e.to_string())?;
-
-    let _enable_wechat = selections == 0;
-    let _enable_wecom = selections == 1;
-
-    // 支持多选：由于 dialoguer Select 是单选，这里简化成每个通道单独确认
+    // dialoguer Select 为单选、不支持多选，故逐通道单独确认
     let enable_wechat = Confirm::with_theme(&ColorfulTheme::default())
         .with_prompt("启用 微信个号（扫码登录）?")
         .default(true)

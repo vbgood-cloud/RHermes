@@ -157,6 +157,8 @@ wechat = false
 wecom = false
 # Telegram 通道（国内不可达）
 telegram = true
+# QQ 通道（api.sgroup.qq.com 国内可直连）
+qq = false
 # 子进程 HTTP_PROXY 注入
 command = false
 

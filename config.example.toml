@@ -35,6 +35,7 @@ web_fetch = true          # 网页抓取（国内域名由 no_proxy 排除）
 wechat = false            # 微信通道
 wecom = false             # 企业微信
 telegram = true           # Telegram 通道（国内不可达）
+qq = false                # QQ 通道（api.sgroup.qq.com 国内可直连）
 command = false           # 子进程 HTTP_PROXY 注入
 
 # ── QQ 官方 Bot 通道 ──

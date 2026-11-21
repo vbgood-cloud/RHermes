@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use crate::channel::{Channel, ChannelStatus, InboundMessage};
 use crate::core::Config;
 
-use api::{GroupMessage, QqApi, QqError};
+use api::{C2cMessage, GroupMessage, QqApi, QqError};
 
 /// 被动回复窗口（秒）：QQ 官方限制携带 msg_id 的被动回复约 5 分钟内有效，
 /// 超时后回落为不带 msg_id 的主动消息（受主动消息频控约束）
@@ -147,6 +147,16 @@ impl QqChannel {
                     t.next_seq += 1;
                     return (Some(t.msg_id.clone()), Some(seq));
                 }
+                // 被动回复窗口过期或 msg_seq 配额（5 条）用尽：
+                // 该会话后续回复将按主动消息发送（计费、受频率限制），提示运营侧
+                tracing::warn!(
+                    "QQ 被动回复窗口已关闭（chat_id={chat_id}，原因：{}），后续回复转主动消息（计费）",
+                    if t.at.elapsed().as_secs() >= REPLY_WINDOW_SECS {
+                        "窗口过期"
+                    } else {
+                        "msg_seq 配额用尽"
+                    }
+                );
             }
         }
         (None, None)
@@ -420,33 +430,35 @@ impl Channel for QqChannel {
                                     }
                                 }
                                 "C2C_MESSAGE_CREATE" => {
+                                    // 与 GROUP_AT_MESSAGE_CREATE 对称：用类型化结构体解析 d
                                     if let Some(d) = event.get("d") {
-                                        let content =
-                                            d.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                                        let user_openid = d
-                                            .get("author")
-                                            .and_then(|a| a.get("user_openid"))
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("unknown")
-                                            .to_string();
-                                        let msg_id = d
-                                            .get("id")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or_default()
-                                            .to_string();
-
-                                        if self.allow_private {
-                                            self.state.inc_msg();
-                                            // 记录 msg_id 供被动回复
-                                            self.record_reply_target(&user_openid, &msg_id);
-                                            let mut inbound =
-                                                InboundMessage::new("qq", &user_openid, content);
-                                            inbound
-                                                .metadata
-                                                .insert("msg_id".to_string(), msg_id);
-                                            if inbound_tx.send(inbound).is_err() {
-                                                tracing::warn!("QQ inbound_tx 已关闭");
-                                                break;
+                                        match serde_json::from_value::<C2cMessage>(d.clone()) {
+                                            Ok(msg) => {
+                                                let user_openid = msg
+                                                    .author
+                                                    .and_then(|a| a.user_openid)
+                                                    .unwrap_or_else(|| "unknown".to_string());
+                                                if self.allow_private {
+                                                    self.state.inc_msg();
+                                                    // 记录 msg_id 供被动回复
+                                                    self.record_reply_target(&user_openid, &msg.id);
+                                                    let mut inbound = InboundMessage::new(
+                                                        "qq",
+                                                        &user_openid,
+                                                        msg.content,
+                                                    );
+                                                    inbound
+                                                        .metadata
+                                                        .insert("msg_id".to_string(), msg.id);
+                                                    if inbound_tx.send(inbound).is_err() {
+                                                        tracing::warn!("QQ inbound_tx 已关闭");
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            Err(e) => {
+                                                // 异常帧（缺 id/content 等必填字段）丢弃并留痕
+                                                tracing::warn!("QQ C2C 消息解析失败: {e} (d={d})");
                                             }
                                         }
                                     }

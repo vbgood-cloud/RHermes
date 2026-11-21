@@ -20,11 +20,13 @@ use crate::api::ResponseToolCall;
 /// 经过 Repair Pipeline 处理后的结果
 #[derive(Debug, Clone)]
 pub struct RepairedResponse {
-    /// 修复后的内容文本
+    /// 截断补全后的内容文本（未被改写时与原文相同）
     pub content: Option<String>,
     /// 从中提取的 tool_calls
     pub tool_calls: Vec<RepairedToolCall>,
-    /// 是否注入了反思指令
+    /// 风暴抑制生效标志：本轮有参数完全相同的重复调用被拦截。
+    /// 原设计（9cb5d48）拟由 session 层注入反思轮次，提示词从未落地；
+    /// 现由 session 侧记录日志 + debug 缓冲，不注入对话行为。
     pub injected_reflection: bool,
     /// 各阶段的修复动作
     pub actions: Vec<RepairAction>,

@@ -69,19 +69,6 @@ struct GatewayResponse {
 // 事件类型
 // ---------------------------------------------------------------------------
 
-/// 从 WebSocket 收到的原始事件 JSON
-#[derive(Debug, Clone, Deserialize)]
-pub struct QqEvent {
-    #[serde(rename = "t")]
-    pub event_type: Option<String>,
-    #[serde(rename = "s")]
-    pub seq: Option<u64>,
-    #[serde(rename = "d")]
-    pub data: Option<serde_json::Value>,
-    #[serde(rename = "op")]
-    pub op_code: Option<u32>,
-}
-
 /// 群聊 @bot 消息
 #[derive(Debug, Clone, Deserialize)]
 pub struct GroupMessage {
@@ -304,17 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn test_qq_event_parse() {
-        let json_str = r#"{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","s":1,"d":{"id":"msg1","group_openid":"group1","content":"你好"}}"#;
-        let event: QqEvent = serde_json::from_str(json_str).unwrap();
-        assert_eq!(
-            event.event_type,
-            Some("GROUP_AT_MESSAGE_CREATE".to_string())
-        );
-        assert!(event.data.is_some());
-    }
-
-    #[test]
     fn test_group_message_parse() {
         let json_str = r#"{"id":"msg1","group_openid":"group1","content":"你好","author":{"member_openid":"user1"}}"#;
         let msg: GroupMessage = serde_json::from_str(json_str).unwrap();
@@ -327,5 +303,19 @@ mod tests {
         let json_str = r#"{"id":"msg2","content":"私聊","author":{"user_openid":"user2"}}"#;
         let msg: C2cMessage = serde_json::from_str(json_str).unwrap();
         assert_eq!(msg.content, "私聊");
+        // author.user_openid 是 C2C 入站定位发送方的唯一标识
+        assert_eq!(
+            msg.author.and_then(|a| a.user_openid),
+            Some("user2".to_string())
+        );
+    }
+
+    // author 整体缺失时仍应可解析（通道层回落 "unknown" 用户）
+    #[test]
+    fn test_c2c_message_missing_author() {
+        let json_str = r#"{"id":"msg3","content":"匿名"}"#;
+        let msg: C2cMessage = serde_json::from_str(json_str).unwrap();
+        assert_eq!(msg.content, "匿名");
+        assert!(msg.author.is_none());
     }
 }

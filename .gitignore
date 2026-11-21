@@ -57,8 +57,5 @@ target-guicheck/
 # äºŒè¿›åˆ¶äº§ç‰©
 *.exe
 
-# ±ãĞ¯°ü²úÎï£¨package_portable.ps1 Êä³ö£©
-/dist/
-
-# ±ãĞ¯°ü²úÎï£¨package_portable.ps1 Êä³ö£©
+# ä¾¿æºåŒ…äº§ç‰©ï¼ˆpackage_portable.ps1 è¾“å‡ºï¼‰
 /dist/

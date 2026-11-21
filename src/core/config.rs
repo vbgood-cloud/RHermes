@@ -1461,9 +1461,10 @@ impl Config {
             "wechat",
             "wecom",
             "telegram",
+            "qq",
             "command",
         ];
-        let default_values = [true, true, true, false, false, true, false];
+        let default_values = [true, true, true, false, false, true, false, false];
         let rule_comments = [
             "# AI API 请求（DeepSeek/GLM 由 no_proxy 排除）",
             "# 搜索工具（DDG/Serper，国内不可达）",
@@ -1471,6 +1472,7 @@ impl Config {
             "# 微信通道",
             "# 企业微信",
             "# Telegram 通道（国内不可达）",
+            "# QQ 通道（api.sgroup.qq.com 国内可直连）",
             "# 子进程 HTTP_PROXY 环境变量注入",
         ];
         for (i, name) in default_rules.iter().enumerate() {

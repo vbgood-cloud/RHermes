@@ -39,6 +39,7 @@ use std::sync::Mutex;
 use crate::api::{ApiEvent, Usage};
 
 /// 这些命令在 router 模式下转发给 SessionRouter（与 Telegram 等外部通道行为一致）
+/// 仅保留 router::dispatch 实际拦截的命令：/model · /learn · /stop · /summary · /总结
 fn is_router_routed_command(input: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "/learn",
@@ -46,24 +47,6 @@ fn is_router_routed_command(input: &str) -> bool {
         "/summary",
         "/总结",
         "/model",
-        "/sw",
-        "/course",
-        "/class",
-        "/lesson",
-        "/student",
-        "/roster",
-        "/courses",
-        "/profile",
-        "/report",
-        "/mode ",
-        "/auth",
-        "/assignment",
-        "/assignments",
-        "/submit",
-        "/feedback",
-        "/import",
-        "/set ",
-        "/setup",
     ];
     PREFIXES.iter().any(|p| input.starts_with(p))
 }
@@ -345,9 +328,6 @@ const ALL_COMMANDS: &[(&str, &str)] = &[
     ),
     ("/model", "查看当前模型（/model set <名称> 切换模型）"),
     ("/thinking", "切换思考流展示（默认开启）"),
-    ("/learn", "进入/继续知识库学习模式"),
-    ("/learn list", "列出所有知识库"),
-    ("/stop", "退出学习模式（自动总结）"),
     ("/learn", "进入/继续知识库学习模式"),
     ("/learn list", "列出所有知识库"),
     ("/stop", "退出学习模式（自动总结）"),
