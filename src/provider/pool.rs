@@ -126,6 +126,8 @@ fn now_epoch_secs() -> u64 {
 // ---------------------------------------------------------------------------
 
 struct ProviderEntry {
+    /// provider 名（config.providers 的 key，如 magpie/deepseek；主 provider 用其名）
+    name: String,
     transport: Arc<dyn Transport>,
     breaker: CircuitBreaker,
     weight: u32,
@@ -166,9 +168,15 @@ const NO_STICKY: usize = usize::MAX;
 
 impl ProviderPool {
     /// 从单个 Transport 创建 Pool（最常用）
-    pub fn single(transport: Arc<dyn Transport>, threshold: u32, cooldown_secs: u64) -> Self {
+    pub fn single(
+        name: &str,
+        transport: Arc<dyn Transport>,
+        threshold: u32,
+        cooldown_secs: u64,
+    ) -> Self {
         Self {
             providers: vec![ProviderEntry {
+                name: name.to_string(),
                 transport,
                 breaker: CircuitBreaker::new(threshold, cooldown_secs),
                 weight: 1,
@@ -178,15 +186,16 @@ impl ProviderPool {
         }
     }
 
-    /// 添加多个 Transport（用于多 Provider 场景）
+    /// 添加多个 Transport（用于多 Provider 场景）；元组 = (名字, transport, 权重)
     pub fn with_providers(
-        transports: Vec<(Arc<dyn Transport>, u32)>,
+        transports: Vec<(String, Arc<dyn Transport>, u32)>,
         threshold: u32,
         cooldown_secs: u64,
     ) -> Self {
         let providers: Vec<ProviderEntry> = transports
             .into_iter()
-            .map(|(t, w)| ProviderEntry {
+            .map(|(name, t, w)| ProviderEntry {
+                name,
                 transport: t,
                 breaker: CircuitBreaker::new(threshold, cooldown_secs),
                 weight: w,
@@ -203,6 +212,39 @@ impl ProviderPool {
     /// 重试次数（来自配置）
     pub fn max_retries(&self) -> u32 {
         3 // 可配置化
+    }
+
+    // ---- provider 查询/切换（/model 交互）----
+
+    /// 池内全部 provider 名（按配置顺序）
+    pub fn provider_names(&self) -> Vec<String> {
+        self.providers.iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// 当前粘性（上次成功/显式切换）的 provider 名；无粘性时 None
+    pub fn current_provider(&self) -> Option<String> {
+        let idx = self.sticky.load(Ordering::SeqCst);
+        if idx == NO_STICKY || idx >= self.providers.len() {
+            return None;
+        }
+        Some(self.providers[idx].name.clone())
+    }
+
+    /// 显式切换主 provider：重置其熔断状态并建立粘性。
+    ///
+    /// 切换语义与"主备"一致：新 provider 被粘住承接后续请求（含工具轮），
+    /// 若其失败则照常走 WRR failover 到其余节点。返回 false = 名字不存在。
+    pub fn set_provider(&self, name: &str) -> bool {
+        for (idx, e) in self.providers.iter().enumerate() {
+            if e.name == name {
+                // 重置熔断：显式切换是用户意图，给目标节点干净起点
+                e.breaker.record_success();
+                self.sticky.store(idx, Ordering::SeqCst);
+                tracing::info!("[pool] 显式切换 provider → {name}（粘性）");
+                return true;
+            }
+        }
+        false
     }
 
     // ---- 私有辅助 ----
@@ -397,6 +439,21 @@ impl Transport for ProviderPool {
             p.transport.set_model(model);
         }
     }
+
+    /// /model use 支持：按名切换粘性 provider
+    fn set_provider(&self, name: &str) -> bool {
+        ProviderPool::set_provider(self, name)
+    }
+
+    /// /model list 支持：池内 provider 名单
+    fn provider_names(&self) -> Vec<String> {
+        ProviderPool::provider_names(self)
+    }
+
+    /// 当前生效（粘性）的 provider 名
+    fn current_provider(&self) -> Option<String> {
+        ProviderPool::current_provider(self)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -518,7 +575,7 @@ mod tests {
     /// 纯 WRR 比例需在"每次选择都是冷启动"的前提下验证。
     #[test]
     fn test_weighted_ratio_smooth_wrr() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)], 3, 30);
         let mut count_a = 0usize;
         let mut count_b = 0usize;
         for _ in 0..60 {
@@ -535,7 +592,7 @@ mod tests {
     /// 单节点池：无论调多少次始终返回该节点（single 场景走零开销快路径）
     #[test]
     fn test_single_provider_always_selected() {
-        let pool = ProviderPool::single(stub("only"), 3, 30);
+        let pool = ProviderPool::single("only", stub("only"), 3, 30);
         for _ in 0..10 {
             assert_eq!(pick_once(&pool).as_deref(), Some("only"));
         }
@@ -544,7 +601,7 @@ mod tests {
     /// 全部节点熔断时降级为 None（上层返回 RetryExhausted，降级行为不变）
     #[test]
     fn test_all_broken_returns_none() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)], 3, 30);
         // 冷却 30s，测试期内不会半开试探
         for entry in &pool.providers {
             for _ in 0..3 {
@@ -557,19 +614,19 @@ mod tests {
     /// weight=0 的节点不参与分流：流量全落有权重节点；全 0 权重池返回 None
     #[test]
     fn test_zero_weight_excluded() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 3), (stub("zero"), 0)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 3), ("zero".into(), stub("zero"), 0)], 3, 30);
         for _ in 0..20 {
             assert_eq!(pick_once(&pool).as_deref(), Some("a"));
         }
 
-        let all_zero = ProviderPool::with_providers(vec![(stub("a"), 0), (stub("b"), 0)], 3, 30);
+        let all_zero = ProviderPool::with_providers(vec![("a".into(), stub("a"), 0), ("b".into(), stub("b"), 0)], 3, 30);
         assert!(all_zero.next_healthy().is_none());
     }
 
     /// 粘性：首次选中后持续复用同一节点（Agent Loop 工具轮不中途换 provider）
     #[test]
     fn test_sticky_keeps_last_selection() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)], 3, 30);
         let first = pick_sticky(&pool).expect("应有健康节点");
         // 5:1 的 WRR 在 60 次冷启动选择中 b 会命中 10 次；粘性下后续全钉 first
         for _ in 0..60 {
@@ -584,7 +641,7 @@ mod tests {
     /// 粘性 + 熔断切换：粘性节点熔断后换到剩余节点并建立新粘性
     #[test]
     fn test_sticky_failover_on_breaker_open() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)], 3, 30);
         // 5:1 WRR 首选必是 a
         assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
         // a 连续失败 3 次（阈值）→ 熔断
@@ -600,7 +657,7 @@ mod tests {
     /// 迟到的失败清理不得清掉后来者建立的新粘性
     #[test]
     fn test_late_failure_keeps_new_sticky() {
-        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let pool = ProviderPool::with_providers(vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)], 3, 30);
         assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
         // a 熔断 → 粘性切到 b
         for _ in 0..3 {
@@ -620,7 +677,10 @@ mod tests {
         let a = flaky("a", true); // 恒 503（可重试）
         let b = flaky("b", false); // 恒成功
         let pool = ProviderPool::with_providers(
-            vec![(a.clone() as Arc<dyn Transport>, 5), (b.clone() as Arc<dyn Transport>, 1)],
+            vec![
+                ("a".into(), a.clone() as Arc<dyn Transport>, 5),
+                ("b".into(), b.clone() as Arc<dyn Transport>, 1),
+            ],
             3,
             30,
         );
@@ -644,7 +704,7 @@ mod tests {
     #[tokio::test]
     async fn test_chat_stream_retry_exhausted_after_breaker() {
         let bad = flaky("bad", true); // 恒 503（可重试）
-        let pool = ProviderPool::single(bad.clone() as Arc<dyn Transport>, 3, 30);
+        let pool = ProviderPool::single("bad", bad.clone() as Arc<dyn Transport>, 3, 30);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let result = pool.chat_stream(tiny_request(), tx).await;
         assert!(result.is_err(), "全部尝试失败应返回错误");
@@ -653,5 +713,61 @@ mod tests {
             3,
             "失败达熔断阈值（3）后候选清空，不再继续空转重试"
         );
+    }
+
+    // ---- /model use 显式切换 ----
+
+    /// set_provider 按名切换并建立粘性；未知名返回 false 不影响现状态
+    #[test]
+    fn test_set_provider_switches_sticky() {
+        let pool = ProviderPool::with_providers(
+            vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)],
+            3,
+            30,
+        );
+        // 初始 WRR 5:1 → 首选 a
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
+        // 显式切到 b
+        assert!(pool.set_provider("b"));
+        assert_eq!(pool.current_provider().as_deref(), Some("b"));
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+        // 未知名：返回 false，粘性不变
+        assert!(!pool.set_provider("nope"));
+        assert_eq!(pool.current_provider().as_deref(), Some("b"));
+    }
+
+    /// set_provider 重置目标节点熔断状态：熔断的节点被显式切换后立即恢复可用
+    #[test]
+    fn test_set_provider_resets_breaker() {
+        let pool = ProviderPool::with_providers(
+            vec![("a".into(), stub("a"), 5), ("b".into(), stub("b"), 1)],
+            3,
+            30,
+        );
+        // a 熔断（阈值 3）→ 候选只剩 b
+        for _ in 0..3 {
+            pool.providers[0].breaker.record_failure();
+        }
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+        // 显式切回 a → 熔断被重置，a 立即恢复并粘住
+        assert!(pool.set_provider("a"));
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
+        assert_eq!(pool.current_provider().as_deref(), Some("a"));
+    }
+
+    /// provider_names 返回配置顺序的名单；current_provider 反映显式切换
+    #[test]
+    fn test_provider_names_and_current() {
+        let pool = ProviderPool::with_providers(
+            vec![("x".into(), stub("x"), 1), ("y".into(), stub("y"), 1)],
+            3,
+            30,
+        );
+        assert_eq!(
+            pool.provider_names(),
+            vec!["x".to_string(), "y".to_string()]
+        );
+        assert!(pool.set_provider("y"));
+        assert_eq!(pool.current_provider().as_deref(), Some("y"));
     }
 }

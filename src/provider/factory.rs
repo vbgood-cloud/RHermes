@@ -181,7 +181,8 @@ pub fn create_transport(
     // 主 provider 权重：None（未配置）/0 回落 10（主备语义：主承接全部流量，
     // fallback 仅在主失败时顶上）；显式配置则以配置为准
     let main_weight = resolve_main_weight(provider_cfg.as_deref());
-    let mut transports: Vec<(Arc<dyn Transport>, u32)> = vec![(transport, main_weight)];
+    let mut transports: Vec<(String, Arc<dyn Transport>, u32)> =
+        vec![(provider_name.clone(), transport, main_weight)];
 
     // 遍历 config.providers，为主 provider 之外的其他 provider 创建 transport
     for (name, pcfg) in &config.providers {
@@ -212,12 +213,13 @@ pub fn create_transport(
         // 应不配 base_url，而非配 0 静默失效
         let weight = resolve_fallback_weight(pcfg.weight);
         tracing::info!("添加 fallback provider: {} (model={}, weight={})", name, tc.api.model, weight);
-        transports.push((t, weight));
+        transports.push((name.clone(), t, weight));
     }
 
     let pool = if transports.len() == 1 {
         ProviderPool::single(
-            transports[0].0.clone(),
+            &transports[0].0,
+            transports[0].1.clone(),
             circuit_breaker_threshold,
             circuit_breaker_cooldown_secs,
         )

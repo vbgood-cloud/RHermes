@@ -2343,6 +2343,7 @@ impl App {
             let mut got = false;
             while let Ok(text) = rx.try_recv() {
                 if !text.is_empty() {
+                    tracing::debug!("[tui] 出站消息上屏: {:.60}", text);
                     self.messages.push(Message::assistant(&text));
                     self.scroll_offset = 0;
                     got = true;

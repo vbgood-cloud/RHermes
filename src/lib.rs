@@ -729,6 +729,7 @@ async fn run_code(resume: bool) {
                 // fallback: 直接创建 DeepSeekTransport
                 let transport: Arc<dyn crate::provider::Transport> =
                     Arc::new(crate::provider::ProviderPool::single(
+                        "deepseek",
                         Arc::new(crate::provider::DeepSeekTransport::new(&config)),
                         config.provider_pool.circuit_breaker_threshold,
                         config.provider_pool.circuit_breaker_cooldown_secs,

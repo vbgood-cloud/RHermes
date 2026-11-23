@@ -40,6 +40,21 @@ pub trait Transport: Send + Sync {
 
     /// 热切换模型（默认空实现，向后兼容）
     fn set_model(&self, _model: &str) {}
+
+    /// 按名切换 provider（多 provider 池实现；单 transport 返回 false）
+    fn set_provider(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// 可选 provider 名单（多 provider 池实现）
+    fn provider_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// 当前生效的 provider 名（池实现粘性语义；单 transport 返回 None）
+    fn current_provider(&self) -> Option<String> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------

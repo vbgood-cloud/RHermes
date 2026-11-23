@@ -83,6 +83,8 @@ impl Channel for TuiChannel {
             Some(tx) => {
                 if tx.send(text.to_string()).is_err() {
                     tracing::warn!("TUI outbound 队列已关闭");
+                } else {
+                    tracing::debug!("[tui-channel] 出站消息已入队: {:.60}", text);
                 }
             }
             None => tracing::warn!("TUI_OUTBOUND 未初始化（lib.rs 启动时应挂接）"),

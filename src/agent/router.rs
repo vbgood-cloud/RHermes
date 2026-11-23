@@ -268,6 +268,7 @@ impl SessionRouter {
 
         // 拦截斜杠命令（Gateway 模式）——边界匹配：/model 完整命中或后跟空白参数
         if matches_command(&inbound.content, "/model") {
+            tracing::info!("[router] /model 命令命中拦截臂: {:.40}", inbound.content);
             let reply = self.handle_model_command(&inbound.content);
             if !reply.is_empty() {
                 self.reply_to_channel(&inbound.channel, &inbound.chat_id, &reply)
@@ -945,29 +946,70 @@ impl SessionRouter {
         }
     }
 
+    /// `/model` 命令族 —— 提供商与模型的选择/查看
+    ///
+    /// 用法：
+    /// - `/model`                   当前 provider + 模型
+    /// - `/model list`              列出全部 provider 及其模型（★ 标记当前）
+    /// - `/model use <provider>`    切换 provider（粘性，立即生效）
+    /// - `/model set <model>`       切换当前 provider 的模型（立即生效）
     fn handle_model_command(&self, input: &str) -> String {
         // 先 trim（matches_command 允许带首尾空白的消息路由进来），再剥掉 /model 前缀
         let rest = input.trim().strip_prefix("/model").unwrap_or("").trim();
+        let current_provider = self.transport.current_provider();
+        let current_model = self.transport.model_name();
+
         if rest.is_empty() {
+            // 概览：当前 provider + 模型 + 快捷提示
             format!(
-                "当前模型: {}\n切换: /model set <模型名称>\n列表: /model list",
-                self.transport.model_name()
+                "当前提供商: {}\n当前模型:   {}\n\n\
+                 切换提供商: /model use <名称>\n\
+                 切换模型:   /model set <模型名>\n\
+                 查看全部:   /model list",
+                current_provider.as_deref().unwrap_or("(未确定)"),
+                current_model
             )
+        } else if let Some(target) = rest.strip_prefix("use ") {
+            let target = target.trim();
+            if target.is_empty() {
+                return "用法: /model use <提供商名称>（先 /model list 查看）".into();
+            }
+            if self.transport.set_provider(target) {
+                // 持久化：把 default_provider 写入 config.toml，重启后仍生效
+                if let Ok(mut cfg) = crate::core::Config::load(&self.config_path) {
+                    cfg.agent.default_provider = target.to_string();
+                    let _ = cfg.save(&self.config_path);
+                }
+                format!(
+                    "✅ 提供商已切换为: {target}（模型: {}，已立即生效）",
+                    self.transport.model_name()
+                )
+            } else {
+                let names = self.transport.provider_names();
+                if names.is_empty() {
+                    "当前为单提供商模式，无可切换目标。".into()
+                } else {
+                    format!(
+                        "❌ 未找到提供商 `{target}`\n可用: {}",
+                        names.join(" / ")
+                    )
+                }
+            }
         } else if let Some(new_model) = rest.strip_prefix("set ") {
             let new_model = new_model.trim();
             if new_model.is_empty() {
                 "用法: /model set <模型名称>".into()
             } else {
-                // 热切换 + 持久化到 config.toml
+                // 热切换 + 持久化到 config.toml（写入当前 provider 的 model 字段）
                 self.transport.set_model(new_model);
                 if let Ok(mut cfg) = crate::core::Config::load(&self.config_path) {
                     cfg.api.model = new_model.to_string();
                     let provider_name = if cfg.agent.default_provider.is_empty() {
-                        "deepseek"
+                        "deepseek".to_string()
                     } else {
-                        &cfg.agent.default_provider
+                        cfg.agent.default_provider.clone()
                     };
-                    if let Some(p) = cfg.providers.get_mut(provider_name) {
+                    if let Some(p) = cfg.providers.get_mut(&provider_name) {
                         p.model = Some(new_model.to_string());
                     }
                     let _ = cfg.save(&self.config_path);
@@ -975,35 +1017,75 @@ impl SessionRouter {
                 format!("✅ 模型已切换为: {new_model}（已立即生效）")
             }
         } else if rest == "list" {
-            // 从 config.toml 列出已配置的 providers 和模型
-            let cfg = crate::core::Config::load(&self.config_path).unwrap_or_default();
-            let mut lines = Vec::new();
-            for (name, p) in &cfg.providers {
-                if p.api_key.is_empty() && !matches!(name.as_str(), "ollama" | "lmstudio") {
-                    continue;
-                }
-                let model = p.model.clone().unwrap_or_default();
-                if model.is_empty() {
-                    lines.push(format!("  · {name}: (使用默认模型)"));
-                } else {
-                    lines.push(format!("  · {name}: {model}"));
-                }
-            }
-            let body = if lines.is_empty() {
-                "(无已配置的 provider)".into()
-            } else {
-                lines.join("\n")
-            };
-            format!("可用模型列表:\n{body}\n切换: /model set <模型名称>")
+            self.render_model_list()
         } else {
-            "用法:\n  /model            — 查看当前模型\n  /model set <名称> — 切换模型（立即生效）\n  /model list       — 列出可用模型".into()
+            "用法:\n  /model                  — 当前提供商与模型\n  /model list             — 列出全部提供商与模型\n  /model use <提供商>      — 切换提供商（立即生效）\n  /model set <模型名>      — 切换模型（立即生效）".into()
         }
+    }
+
+    /// `/model list` 渲染：合并「池内实际可用 provider」与「config.toml 中已配置项」，
+    /// 用 ★ 标出当前生效者，并显示每个 provider 的模型名与 base_url 摘要。
+    fn render_model_list(&self) -> String {
+        let cfg = crate::core::Config::load(&self.config_path).unwrap_or_default();
+        let pool_names = self.transport.provider_names();
+        let current_provider = self.transport.current_provider();
+
+        // 池内 provider 优先（真正可切换的目标），再补 config 中其余有 key 的项
+        let mut ordered: Vec<String> = pool_names.clone();
+        for (name, p) in &cfg.providers {
+            if ordered.contains(name) {
+                continue;
+            }
+            if p.api_key.is_empty() && !matches!(name.as_str(), "ollama" | "lmstudio") {
+                continue;
+            }
+            ordered.push(name.clone());
+        }
+
+        let mut lines = Vec::new();
+        for name in &ordered {
+            let p = cfg.providers.get(name);
+            let in_pool = pool_names.contains(name);
+            let is_current = current_provider.as_deref() == Some(name.as_str());
+            let mark = if is_current { "★" } else { "·" };
+            let model = if is_current {
+                // 当前节点以运行时模型为准（可能被 /model set 热改过）
+                self.transport.model_name()
+            } else {
+                p.and_then(|p| p.model.clone())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| "(默认模型)".into())
+            };
+            let base = p
+                .and_then(|p| p.base_url.clone())
+                .unwrap_or_else(|| {
+                    crate::provider::default_provider_base_url(name).to_string()
+                });
+            let weight = p.and_then(|p| p.weight).map(|w| w.to_string());
+            let weight_str = weight
+                .map(|w| format!(" w={w}"))
+                .unwrap_or_default();
+            let tag = if in_pool { "" } else { " [未启用]" };
+            lines.push(format!("{mark} {name}{tag}\n    模型: {model}\n    地址: {base}{weight_str}"));
+        }
+
+        if lines.is_empty() {
+            return "未发现可用的提供商配置（请在 config.toml 的 [providers.*] 中配置）".into();
+        }
+
+        format!(
+            "提供商与模型（★ = 当前生效）:\n\n{}\n\n切换: /model use <提供商>  |  /model set <模型名>",
+            lines.join("\n")
+        )
     }
 
     /// 直接回复到外部通道（不经过 AgentSession）
     async fn reply_to_channel(&self, channel: &str, chat_id: &str, text: &str) {
         if let Some(ch) = self.channel_mgr.get(channel) {
             let _ = ch.send_message(chat_id, text).await;
+        } else {
+            // 静默丢弃曾掩盖 /model list 无反应问题（m02096）：通道未注册必须留痕
+            tracing::warn!("[router] 命令回复无处投递：channel={channel} 未注册");
         }
     }
 
@@ -1051,7 +1133,7 @@ impl SessionRouter {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_command;
+    use super::*;
 
     // ---- /model 前缀 ----
 
@@ -1131,5 +1213,88 @@ mod tests {
         assert!(!matches_command("今天天气不错", "/model"));
         assert!(!matches_command("hello world", "/learn"));
         assert!(!matches_command("总结一下今天的内容", "/总结"));
+    }
+
+    // ---- /model list 端到端链路（复现 m02096：TUI 输 /model list 无反应）----
+
+    /// 只关心身份的网络桩：命令拦截路径不应触网
+    struct NoopTransport;
+
+    #[async_trait::async_trait]
+    impl Transport for NoopTransport {
+        async fn chat(
+            &self,
+            _request: crate::api::ChatRequest,
+        ) -> Result<crate::api::ChatResponse, crate::api::ApiError> {
+            Err(crate::api::ApiError::RetryExhausted)
+        }
+
+        async fn chat_stream(
+            &self,
+            _request: crate::api::ChatRequest,
+            _tx: tokio::sync::mpsc::UnboundedSender<crate::api::ApiEvent>,
+        ) -> Result<(), crate::api::ApiError> {
+            Err(crate::api::ApiError::RetryExhausted)
+        }
+
+        async fn get_balance(&self) -> Result<f64, crate::api::ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            "stub-model".into()
+        }
+
+        fn set_model(&self, _model: &str) {}
+    }
+
+    #[tokio::test]
+    async fn model_list_command_replies_via_tui_outbound() {
+        // 完整链路：dispatch 拦截 → handle_model_command → reply_to_channel
+        // → TuiChannel::send_message → TUI_OUTBOUND 队列 →（生产环境 App 上屏）
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let _ = crate::tui::channel::TUI_OUTBOUND.set(tx);
+
+        let mut channel_mgr = ChannelManager::new();
+        channel_mgr.register(Arc::new(crate::tui::channel::TuiChannel));
+
+        let session_config = SessionConfig {
+            max_rounds: 1,
+            compress_ratio: 0.5,
+            creation_nudge_interval: 0,
+            memory_nudge_interval: 0,
+            tool_result_max_chars: 100,
+            guardrails_enabled: false,
+            guardrails_max_retries: 1,
+            guardrails_storm_window_secs: 60,
+            guardrails_storm_max_repeats: 3,
+        };
+
+        let mut router = SessionRouter::new(
+            None,
+            None,
+            None,
+            Arc::new(NoopTransport),
+            Arc::new(channel_mgr),
+            &session_config,
+            "test prompt".into(),
+            None,
+            // 指向不存在的配置：列表为空也应回复"(无已配置的 provider)"
+            std::path::PathBuf::from("Z:\\__rhermes_no_such_config__.toml"),
+        );
+
+        router
+            .dispatch(InboundMessage::new("tui", "local", "/model list"))
+            .await;
+
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await;
+        let reply = reply
+            .expect("2 秒内应收到 TUI 出站回复（m02096：/model list 无反应）")
+            .expect("TUI 出站通道不应关闭");
+        // 空配置下回复空列表提示；正常配置下回复「提供商与模型」清单
+        assert!(
+            reply.contains("提供商"),
+            "回复应包含提供商列表文本: {reply}"
+        );
     }
 }

@@ -8,6 +8,7 @@ mod pool;
 mod transport;
 
 pub use factory::create_main_transport;
+pub use factory::default_provider_base_url;
 pub use pool::ProviderPool;
 pub use transport::DeepSeekTransport;
 pub use transport::Transport;
