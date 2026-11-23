@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::core::Config;
+use crate::core::ProviderConfig;
 use crate::provider::{DeepSeekTransport, ProviderPool, Transport};
 
 /// 默认的 API base URL 映射
@@ -177,12 +178,9 @@ pub fn create_transport(
     };
 
     // P2a: 多 Provider 构建 — 收集所有已配置的 provider
-    // 主 provider 权重：读 [providers.<name>] 的 weight（缺省/非法 0 回落 10，保持
-    // 历史高权重语义；防止误配 0 把唯一 provider 从轮询中排除）
-    let main_weight = provider_cfg
-        .map(|p| p.weight)
-        .filter(|w| *w > 0)
-        .unwrap_or(10);
+    // 主 provider 权重：None（未配置）/0 回落 10（主备语义：主承接全部流量，
+    // fallback 仅在主失败时顶上）；显式配置则以配置为准
+    let main_weight = resolve_main_weight(provider_cfg.as_deref());
     let mut transports: Vec<(Arc<dyn Transport>, u32)> = vec![(transport, main_weight)];
 
     // 遍历 config.providers，为主 provider 之外的其他 provider 创建 transport
@@ -210,9 +208,9 @@ pub fn create_transport(
         tc.api.model = p_model;
         tc.api_key = p_key;
         let t = Arc::new(DeepSeekTransport::new(&tc));
-        // fallback 权重：读各自 [providers.<name>] 的 weight（serde 缺省 1；
-        // 配 0 回落 1——想禁用 fallback 应不配 base_url，而非配 0 静默失效）
-        let weight = if pcfg.weight > 0 { pcfg.weight } else { 1 };
+        // fallback 权重：None（未配置）缺省 1；配 0 回落 1——想禁用 fallback
+        // 应不配 base_url，而非配 0 静默失效
+        let weight = resolve_fallback_weight(pcfg.weight);
         tracing::info!("添加 fallback provider: {} (model={}, weight={})", name, tc.api.model, weight);
         transports.push((t, weight));
     }
@@ -234,6 +232,17 @@ pub fn create_transport(
     Ok(Arc::new(pool))
 }
 
+/// 主 provider 权重解析：None（未配置）或 0 回落 10，显式正值以配置为准。
+/// 提取为纯函数便于单测（曾因 serde 缺省值吞掉 None 导致主备退化为 1:1:1 轮转）。
+fn resolve_main_weight(cfg: Option<&ProviderConfig>) -> u32 {
+    cfg.and_then(|c| c.weight).filter(|w| *w > 0).unwrap_or(10)
+}
+
+/// fallback provider 权重解析：None（未配置）或 0 回落 1
+fn resolve_fallback_weight(w: Option<u32>) -> u32 {
+    w.filter(|w| *w > 0).unwrap_or(1)
+}
+
 /// 创建主对话用的 Transport（根据 config 自动选择）
 pub fn create_main_transport(
     config: &Config,
@@ -253,4 +262,43 @@ pub fn create_main_transport(
         circuit_breaker_threshold,
         circuit_breaker_cooldown_secs,
     )
+}
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 主 provider 权重：未配置（None）/配 0 → 缺省 10；显式正值以配置为准
+    #[test]
+    fn test_resolve_main_weight() {
+        // 无 provider 配置（主 provider 走 [api] 段）
+        assert_eq!(resolve_main_weight(None), 10);
+        // 有配置但未配 weight（旧格式 toml）
+        let unconfigured = ProviderConfig::default();
+        assert_eq!(resolve_main_weight(Some(&unconfigured)), 10);
+        // 显式 0（防误伤回落）
+        let zero = ProviderConfig {
+            weight: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(resolve_main_weight(Some(&zero)), 10);
+        // 显式正值
+        let five = ProviderConfig {
+            weight: Some(5),
+            ..Default::default()
+        };
+        assert_eq!(resolve_main_weight(Some(&five)), 5);
+    }
+
+    /// fallback 权重：未配置/配 0 → 缺省 1
+    #[test]
+    fn test_resolve_fallback_weight() {
+        assert_eq!(resolve_fallback_weight(None), 1);
+        assert_eq!(resolve_fallback_weight(Some(0)), 1);
+        assert_eq!(resolve_fallback_weight(Some(7)), 7);
+    }
 }

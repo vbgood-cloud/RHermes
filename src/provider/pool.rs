@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -149,7 +149,20 @@ pub struct ProviderPool {
     providers: Vec<ProviderEntry>,
     /// 平滑加权轮询的当前权重（下标与 providers 一一对应，nginx smooth WRR 状态）
     current_weights: Mutex<Vec<i64>>,
+    /// 粘性 provider 下标（usize::MAX = 无粘性）。
+    ///
+    /// 上次成功响应的 provider 会被粘住：同一会话/Agent Loop 的后续请求
+    /// （尤其是工具轮的多轮请求）继续打到同一 provider——中途换模型会导致
+    /// 上下文理解断裂（不同模型对 tool_calls 的支持与风格不同）。
+    /// 仅当粘性节点失败（record_failure 清除粘性）或熔断后才走 WRR 换人。
+    /// 取舍：多 provider 分摊限流的负载均衡语义退化为"主备"——对单用户
+    /// Agent 这是正确语义；需要分摊时给各节点配相近 weight，粘性只在
+    /// "上次成功者持续健康"期间生效，失败即轮换，不损失 failover。
+    sticky: AtomicUsize,
 }
+
+/// 无粘性哨兵值
+const NO_STICKY: usize = usize::MAX;
 
 impl ProviderPool {
     /// 从单个 Transport 创建 Pool（最常用）
@@ -161,6 +174,7 @@ impl ProviderPool {
                 weight: 1,
             }],
             current_weights: Mutex::new(vec![0]),
+            sticky: AtomicUsize::new(NO_STICKY),
         }
     }
 
@@ -182,6 +196,7 @@ impl ProviderPool {
         Self {
             providers,
             current_weights: Mutex::new(vec![0; n]),
+            sticky: AtomicUsize::new(NO_STICKY),
         }
     }
 
@@ -192,17 +207,42 @@ impl ProviderPool {
 
     // ---- 私有辅助 ----
 
-    /// 选择下一个健康的 Provider（健康节点间平滑加权轮询 + 熔断降级）
+    /// 清除粘性（仅当当前粘性仍指向 idx 时——旧请求的迟到失败
+    /// 不得清掉后来者建立的新粘性）
+    fn clear_sticky_if(&self, idx: usize) {
+        self.sticky.compare_exchange(
+            idx,
+            NO_STICKY,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ).ok();
+    }
+
+    /// 选择下一个健康的 Provider（粘性优先 + 平滑加权轮询 + 熔断降级）
     ///
-    /// nginx smooth weighted round-robin：每轮对全部候选执行
-    /// `current_weight += weight`，选 current_weight 最大者，选中者
-    /// `current_weight -= total_weight`。流量严格按 weight 比例分配，且
-    /// 高权重节点均匀散布（无突发）；weight=0 的节点不参与。
-    /// 全部节点熔断（或全部 weight=0）时返回 None，上层降级行为不变。
-    fn next_healthy(&self) -> Option<&ProviderEntry> {
+    /// 1. 粘性：上次成功的节点仍健康且 weight>0 → 直接复用（不消耗 WRR 状态）。
+    ///    保证 Agent Loop 的多轮请求（工具轮）不中途换 provider/模型。
+    /// 2. 否则 nginx smooth weighted round-robin：每轮对全部候选执行
+    ///    `current_weight += weight`，选 current_weight 最大者，选中者
+    ///    `current_weight -= total_weight`。流量严格按 weight 比例分配，且
+    ///    高权重节点均匀散布（无突发）；weight=0 的节点不参与。
+    ///    选中即设为新的粘性节点。
+    /// 3. 全部节点熔断（或全部 weight=0）时返回 None，上层降级行为不变。
+    fn next_healthy(&self) -> Option<(usize, &ProviderEntry)> {
         let len = self.providers.len();
         if len == 0 {
             return None;
+        }
+
+        // 粘性快路径：上次成功者仍健康且参与分流 → 复用
+        let sticky_idx = self.sticky.load(Ordering::SeqCst);
+        if sticky_idx != NO_STICKY && sticky_idx < len {
+            let e = &self.providers[sticky_idx];
+            if e.weight > 0 && e.is_healthy() {
+                return Some((sticky_idx, e));
+            }
+            // 粘性节点已熔断/被摘除 → 失效，走 WRR 重建
+            self.clear_sticky_if(sticky_idx);
         }
 
         // 候选 = 健康（Closed / 冷却后半开试探）且 weight > 0 的节点
@@ -215,7 +255,8 @@ impl ProviderPool {
 
         // 单候选无需轮询状态（single 场景零开销）
         if candidates.len() == 1 {
-            return self.providers.get(candidates[0]);
+            self.sticky.store(candidates[0], Ordering::SeqCst);
+            return self.providers.get(candidates[0]).map(|e| (candidates[0], e));
         }
 
         let total_weight: i64 = candidates
@@ -236,7 +277,9 @@ impl ProviderPool {
             }
         }
         cw[best] -= total_weight;
-        self.providers.get(best)
+        // WRR 换人即建立新粘性（旧粘性已失效才走到这里）
+        self.sticky.store(best, Ordering::SeqCst);
+        self.providers.get(best).map(|e| (best, e))
     }
 
     /// 执行聊天请求（带熔断 + 退避重试）
@@ -250,7 +293,7 @@ impl ProviderPool {
                 tokio::time::sleep(delay).await;
             }
 
-            let entry = match self.next_healthy() {
+            let (idx, entry) = match self.next_healthy() {
                 Some(e) => e,
                 None => return Err(ApiError::RetryExhausted),
             };
@@ -266,6 +309,8 @@ impl ProviderPool {
                         return Err(e);
                     }
                     entry.breaker.record_failure();
+                    // 失败清除粘性 → 下一次选择（含重试）走 WRR 换人
+                    self.clear_sticky_if(idx);
                     last_error = e;
                     tracing::debug!("API 调用失败（将重试）: {}", last_error);
                 }
@@ -288,26 +333,45 @@ impl Transport for ProviderPool {
         mut request: ChatRequest,
         tx: UnboundedSender<ApiEvent>,
     ) -> Result<(), ApiError> {
-        let entry = match self.next_healthy() {
-            Some(e) => e,
-            None => return Err(ApiError::RetryExhausted),
-        };
-        // 用选中 provider 的 model 替换（跨 provider 模型名不同）
-        request.model = entry.transport.model_name();
-        match entry.transport.chat_stream(request, tx).await {
-            Ok(r) => {
-                entry.breaker.record_success();
-                Ok(r)
+        // 与 execute_chat 同语义的重试循环（此前流式路径单发单选：
+        // 每个请求轮换 provider，Agent Loop 工具轮中途换模型导致上下文断裂）
+        let max_retries = self.max_retries();
+        let mut last_error = ApiError::RetryExhausted;
+
+        for attempt in 0..=max_retries {
+            if attempt > 0 {
+                let delay = Duration::from_millis(500 * 2u64.pow(attempt.saturating_sub(1)));
+                tokio::time::sleep(delay).await;
             }
-            Err(e) => {
-                entry.breaker.record_failure();
-                Err(e)
+
+            let (idx, entry) = match self.next_healthy() {
+                Some(e) => e,
+                None => return Err(ApiError::RetryExhausted),
+            };
+            // 用选中 provider 的 model 替换（跨 provider 模型名不同）
+            request.model = entry.transport.model_name();
+            match entry.transport.chat_stream(request.clone(), tx.clone()).await {
+                Ok(r) => {
+                    entry.breaker.record_success();
+                    return Ok(r);
+                }
+                Err(e) => {
+                    if !e.is_retryable() {
+                        return Err(e);
+                    }
+                    entry.breaker.record_failure();
+                    self.clear_sticky_if(idx);
+                    last_error = e;
+                    tracing::debug!("流式 API 调用失败（将重试）: {}", last_error);
+                }
             }
         }
+
+        Err(last_error)
     }
 
     async fn get_balance(&self) -> Result<f64, ApiError> {
-        let entry = match self.next_healthy() {
+        let (_idx, entry) = match self.next_healthy() {
             Some(e) => e,
             None => return Err(ApiError::RetryExhausted),
         };
@@ -342,6 +406,7 @@ impl Transport for ProviderPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     /// 测试用 Transport 桩：只关心身份标识（model_name），网络方法不被调用
     struct StubTransport {
@@ -377,13 +442,80 @@ mod tests {
         Arc::new(StubTransport { name })
     }
 
-    /// 记录一次选择命中的节点标识
+    /// 可编程 stub：chat_stream 按开关返回可重试失败（503）或成功
+    struct FlakyStub {
+        name: &'static str,
+        fail: AtomicBool,
+        stream_calls: AtomicU32,
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for FlakyStub {
+        async fn chat(&self, _request: ChatRequest) -> Result<ChatResponse, ApiError> {
+            Err(ApiError::RetryExhausted)
+        }
+
+        async fn chat_stream(
+            &self,
+            _request: ChatRequest,
+            _tx: UnboundedSender<ApiEvent>,
+        ) -> Result<(), ApiError> {
+            self.stream_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail.load(Ordering::SeqCst) {
+                Err(ApiError::HttpStatus(503, "stub down".into()))
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn get_balance(&self) -> Result<f64, ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            self.name.to_string()
+        }
+
+        fn set_model(&self, _model: &str) {}
+    }
+
+    fn flaky(name: &'static str, fail: bool) -> Arc<FlakyStub> {
+        Arc::new(FlakyStub {
+            name,
+            fail: AtomicBool::new(fail),
+            stream_calls: AtomicU32::new(0),
+        })
+    }
+
+    /// 最小 ChatRequest（字段公开，字面量构造）
+    fn tiny_request() -> ChatRequest {
+        ChatRequest {
+            model: "test".into(),
+            messages: vec![],
+            stream: true,
+            max_tokens: None,
+            temperature: None,
+            tools: None,
+            reasoning_effort: None,
+        }
+    }
+
+    /// 记录一次选择命中的节点标识（并清除粘性——用于验证纯 WRR 语义）
     fn pick_once(pool: &ProviderPool) -> Option<String> {
-        pool.next_healthy().map(|e| e.transport.model_name())
+        let name = pool.next_healthy().map(|(_, e)| e.transport.model_name());
+        pool.sticky.store(NO_STICKY, Ordering::SeqCst);
+        name
+    }
+
+    /// 粘性语义下的选择（不清粘性）
+    fn pick_sticky(pool: &ProviderPool) -> Option<String> {
+        pool.next_healthy().map(|(_, e)| e.transport.model_name())
     }
 
     /// 权重比例：w=[5,1] 两节点，平滑 WRR 每 total_weight=6 次为完整周期，
-    /// 60 次 = 10 个周期，应严格命中 A 50 次 / B 10 次（确定性断言，无容差）
+    /// 60 次 = 10 个周期，应严格命中 A 50 次 / B 10 次（确定性断言，无容差）。
+    /// 每次选择后清除粘性：粘性语义下流量会钉在上次成功者，
+    /// 纯 WRR 比例需在"每次选择都是冷启动"的前提下验证。
     #[test]
     fn test_weighted_ratio_smooth_wrr() {
         let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
@@ -432,5 +564,94 @@ mod tests {
 
         let all_zero = ProviderPool::with_providers(vec![(stub("a"), 0), (stub("b"), 0)], 3, 30);
         assert!(all_zero.next_healthy().is_none());
+    }
+
+    /// 粘性：首次选中后持续复用同一节点（Agent Loop 工具轮不中途换 provider）
+    #[test]
+    fn test_sticky_keeps_last_selection() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        let first = pick_sticky(&pool).expect("应有健康节点");
+        // 5:1 的 WRR 在 60 次冷启动选择中 b 会命中 10 次；粘性下后续全钉 first
+        for _ in 0..60 {
+            assert_eq!(
+                pick_sticky(&pool).as_deref(),
+                Some(first.as_str()),
+                "粘性期间应持续复用同一节点，不得按 WRR 比例轮换"
+            );
+        }
+    }
+
+    /// 粘性 + 熔断切换：粘性节点熔断后换到剩余节点并建立新粘性
+    #[test]
+    fn test_sticky_failover_on_breaker_open() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        // 5:1 WRR 首选必是 a
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
+        // a 连续失败 3 次（阈值）→ 熔断
+        for _ in 0..3 {
+            pool.providers[0].breaker.record_failure();
+        }
+        // 粘性节点熔断 → 换到 b 并钉住 b
+        for _ in 0..10 {
+            assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+        }
+    }
+
+    /// 迟到的失败清理不得清掉后来者建立的新粘性
+    #[test]
+    fn test_late_failure_keeps_new_sticky() {
+        let pool = ProviderPool::with_providers(vec![(stub("a"), 5), (stub("b"), 1)], 3, 30);
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("a"));
+        // a 熔断 → 粘性切到 b
+        for _ in 0..3 {
+            pool.providers[0].breaker.record_failure();
+        }
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+        // 旧请求（a 的 idx=0）的迟到失败清理：不应影响 b 的粘性
+        pool.clear_sticky_if(0);
+        for _ in 0..5 {
+            assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+        }
+    }
+
+    /// 流式路径重试：粘性节点可重试失败（503）→ 清粘性换到健康 fallback 成功
+    #[tokio::test]
+    async fn test_chat_stream_retries_over_to_fallback() {
+        let a = flaky("a", true); // 恒 503（可重试）
+        let b = flaky("b", false); // 恒成功
+        let pool = ProviderPool::with_providers(
+            vec![(a.clone() as Arc<dyn Transport>, 5), (b.clone() as Arc<dyn Transport>, 1)],
+            3,
+            30,
+        );
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let result = pool.chat_stream(tiny_request(), tx).await;
+        assert!(result.is_ok(), "应重试后经 fallback 成功: {:?}", result.err());
+        // WRR 5:1 前三次重试仍按权重选中 a，a 连续失败 3 次（熔断阈值）后
+        // attempt3 候选只剩 b → 成功
+        assert_eq!(
+            a.stream_calls.load(Ordering::SeqCst),
+            3,
+            "a 应被尝试到熔断阈值（3 次）"
+        );
+        assert_eq!(b.stream_calls.load(Ordering::SeqCst), 1, "b 应接住重试");
+        // b 成功后成为新粘性
+        assert_eq!(pick_sticky(&pool).as_deref(), Some("b"));
+    }
+
+    /// 流式路径重试耗尽：单节点恒可重试失败 → 失败次数达熔断阈值后
+    /// 候选清空，提前返回 RetryExhausted（不再空转剩余重试）
+    #[tokio::test]
+    async fn test_chat_stream_retry_exhausted_after_breaker() {
+        let bad = flaky("bad", true); // 恒 503（可重试）
+        let pool = ProviderPool::single(bad.clone() as Arc<dyn Transport>, 3, 30);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let result = pool.chat_stream(tiny_request(), tx).await;
+        assert!(result.is_err(), "全部尝试失败应返回错误");
+        assert_eq!(
+            bad.stream_calls.load(Ordering::SeqCst),
+            3,
+            "失败达熔断阈值（3）后候选清空，不再继续空转重试"
+        );
     }
 }

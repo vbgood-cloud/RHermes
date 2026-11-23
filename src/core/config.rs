@@ -709,9 +709,12 @@ pub struct ProviderConfig {
     #[serde(default = "default_api_type")]
     pub api_type: String,
     /// 加权轮询权重：Provider Pool 在健康节点间按 weight 比例分流；
-    /// 0 = 不参与分流，缺省 1。主 provider 建议配更高权重（如 10）。
-    #[serde(default = "default_provider_weight")]
-    pub weight: u32,
+    /// 0 = 不参与分流。None（缺省）由 factory 按角色定缺省值：
+    /// 主 provider 缺省 10（主备语义），fallback 缺省 1。
+    /// 用 Option 而非 serde(default=1)：显式配 1 与"没配"必须可区分，
+    /// 否则主 provider 的缺省 10 会被 serde 缺省值提前吞掉（曾出过此 bug）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u32>,
 }
 
 impl Default for ProviderConfig {
@@ -721,17 +724,13 @@ impl Default for ProviderConfig {
             base_url: None,
             model: None,
             api_type: default_api_type(),
-            weight: default_provider_weight(),
+            weight: None,
         }
     }
 }
 
 fn default_api_type() -> String {
     "openai".into()
-}
-
-fn default_provider_weight() -> u32 {
-    1
 }
 
 /// API 相关配置
@@ -1760,6 +1759,22 @@ impl std::error::Error for ConfigError {}
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn test_provider_weight_option_semantics() {
+        // 未配置 weight（旧格式 toml）→ None（由 factory 按角色定缺省：
+        // 主 10 / fallback 1——serde 缺省值曾把"未配置"变成 1，吞掉主 provider 的 10）
+        let none: ProviderConfig = toml::from_str("").unwrap();
+        assert_eq!(none.weight, None);
+        // 显式配置 → Some；显式 0 → Some(0)（factory 侧回落默认，但"配了 0"可感知）
+        let explicit: ProviderConfig = toml::from_str("weight = 3").unwrap();
+        assert_eq!(explicit.weight, Some(3));
+        let zero: ProviderConfig = toml::from_str("weight = 0").unwrap();
+        assert_eq!(zero.weight, Some(0));
+        // 序列化跳过 None（模板干净）；Some 正常写出
+        assert!(!toml::to_string(&none).unwrap().contains("weight"));
+        assert!(toml::to_string(&explicit).unwrap().contains("weight = 3"));
+    }
 
     #[test]
     fn test_config_default() {
