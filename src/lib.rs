@@ -75,8 +75,32 @@ pub fn log_file_path() -> std::path::PathBuf {
     PathManager::detect().exe_dir().join(LOG_FILE_NAME)
 }
 
+/// 日志输出目标模式
+///
+/// TUI 全屏模式（ratatui + raw mode）下 **绝不能写 stderr**：终端光标停在输入框内，
+/// stderr 输出会从光标处直接打印在画面上，盖住输入框/聊天区；且 ratatui 每帧只重绘
+/// 脏单元格，被日志破坏的区域不会自动修复。TUI 模式只写文件；CLI/向导/守护进程
+/// 模式保持 stderr+文件（命令行下实时可见日志有价值）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LogMode {
+    /// TUI 全屏模式：仅写文件
+    Tui,
+    /// CLI / 向导 / 守护进程模式：stderr + 文件
+    Cli,
+}
+
+/// 决定日志输出模式：进 TUI（无子命令且配置已就绪）→ 仅文件；其余 → stderr+文件
+fn log_mode_for(has_command: bool, needs_init: bool) -> LogMode {
+    match (has_command, needs_init) {
+        // 无子命令且配置就绪 → 直接进 TUI
+        (false, false) => LogMode::Tui,
+        // 子命令（gateway/config/debug/mcp…）或初始化向导：都是普通终端交互流程
+        _ => LogMode::Cli,
+    }
+}
+
 /// 初始化日志系统（所有应用入口共用）
-pub fn init_logging() {
+pub fn init_logging(mode: LogMode) {
     // 关键：日志路径必须在订阅者建立**之前**解析一次。
     // 若在 writer 闭包内调用 log_file_path()，detect() 里的 tracing::info!
     // 会与 writer 形成「事件→建writer→detect→新事件→建writer…」无限互递归，
@@ -88,11 +112,19 @@ pub fn init_logging() {
             .append(true)
             .open(&log_path)
         {
-            Box::new(MultiWriter {
-                writers: vec![Box::new(std::io::stderr()), Box::new(file)],
-            })
+            match mode {
+                LogMode::Tui => Box::new(file),
+                LogMode::Cli => Box::new(MultiWriter {
+                    writers: vec![Box::new(std::io::stderr()), Box::new(file)],
+                }),
+            }
         } else {
-            Box::new(std::io::stderr())
+            // 文件打不开时兜底：TUI 模式用空 writer（丢弃），避免 stderr 破坏画面；
+            // CLI 模式退回 stderr
+            match mode {
+                LogMode::Tui => Box::new(std::io::sink()),
+                LogMode::Cli => Box::new(std::io::stderr()),
+            }
         }
     };
     let _ = tracing_subscriber::fmt()
@@ -246,7 +278,14 @@ enum DebugCommand {
 // ---------------------------------------------------------------------------
 
 pub async fn run_default_app() {
-    init_logging();
+    // 先解析 CLI：日志模式取决于去向（TUI 仅文件，其余 stderr+文件）
+    let cli = Cli::parse();
+
+    // 检查配置是否存在，不存在则引导初始化
+    let config_path = PathManager::detect().config_path();
+    let needs_init = !config_path.exists();
+
+    init_logging(log_mode_for(cli.command.is_some(), needs_init));
 
     // 日志文件版本标记（与 init_logging 写入同一文件，绝对路径）
     let log_file = OpenOptions::new()
@@ -258,11 +297,6 @@ pub async fn run_default_app() {
         .as_ref()
         .map(|mut f| writeln!(f, "--- RHermes v{} ---", env!("CARGO_PKG_VERSION")));
 
-    // 检查配置是否存在，不存在则引导初始化
-    let config_path = PathManager::detect().config_path();
-    let needs_init = !config_path.exists();
-
-    let cli = Cli::parse();
     match cli.command {
         Some(common) => {
             handle_common_command(common, &config_path, needs_init, cli.resume).await;
@@ -828,5 +862,56 @@ async fn run_code(resume: bool) {
     if let Err(e) = run_result {
         eprintln!("[RHermes] TUI 错误: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    // ---- LogMode 决策（TUI 不得写 stderr 的根因守卫） ----
+
+    #[test]
+    fn test_log_mode_tui_only_when_no_command_and_config_ready() {
+        // 无子命令 + 配置就绪 → 进 TUI → 仅文件（stderr 会盖画面）
+        assert_eq!(log_mode_for(false, false), LogMode::Tui);
+    }
+
+    #[test]
+    fn test_log_mode_cli_for_subcommands_and_init_wizard() {
+        // 子命令（gateway/config/debug/mcp…）→ CLI 模式
+        assert_eq!(log_mode_for(true, false), LogMode::Cli);
+        // 初始化向导（交互式终端流程）→ CLI 模式
+        assert_eq!(log_mode_for(false, true), LogMode::Cli);
+        assert_eq!(log_mode_for(true, true), LogMode::Cli);
+    }
+
+    // ---- MultiWriter 传播（CLI 模式 stderr+文件一致性） ----
+
+    /// 测试用共享缓冲（满足 writer 的 Send + 'static 约束）
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_multi_writer_fans_out_to_all_targets() {
+        let a = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let b = Arc::new(Mutex::new(Vec::<u8>::new()));
+        // 借 MultiWriter 结构验证扇出语义（不依赖真实 stderr）
+        let mut w = MultiWriter {
+            writers: vec![Box::new(SharedBuf(a.clone())), Box::new(SharedBuf(b.clone()))],
+        };
+        w.write_all(b"log line\n").unwrap();
+        w.flush().unwrap();
+        assert_eq!(*a.lock().unwrap(), b"log line\n");
+        assert_eq!(*b.lock().unwrap(), b"log line\n");
     }
 }

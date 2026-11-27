@@ -754,6 +754,22 @@ impl App {
         let mut terminal = Terminal::new(backend)?;
         terminal.clear()?;
 
+        // panic 兜底：TUI 中 panic 时先恢复终端（raw mode / 主屏 / 光标），
+        // 再调用原始 hook 打印 panic 消息——否则消息打在 alternate screen 上，
+        // 进程退出后终端残留在坏状态。恢复序列幂等，退出后残留 hook 无害。
+        let original_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = disable_raw_mode();
+            let _ = execute!(
+                std::io::stdout(),
+                LeaveAlternateScreen,
+                event::DisableMouseCapture,
+                DisableBracketedPaste,
+                Show
+            );
+            original_hook(info);
+        }));
+
         while !self.should_quit {
             terminal.draw(|frame| self.render(frame))?;
 
