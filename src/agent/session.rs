@@ -21,6 +21,15 @@ use crate::tools::{ToolCall, ToolDispatcher};
 /// D18 P3a: 修复后 tool_calls 可信度问法
 const REPAIR_TRUST_QUESTION: &str = "以下工具调用是从模型损坏输出中修复还原的，其语义是否完整可信（工具选择合理、参数明确无缺失）？";
 
+/// D23 §2.6：硬兜底摘要子请求的单段最大字符数
+///
+/// 约 24k token（2 bytes/token 估算口径），为 1024 token 输出与 system 指令
+/// 留足余量；超长历史切多段各摘要后合并。
+const SUMMARIZE_SEGMENT_MAX_CHARS: usize = 48000;
+
+/// D23 §2.6：软 nudge 节流间隔 —— 每 3 轮最多注入一次
+const NUDGE_THROTTLE_ROUNDS: u64 = 3;
+
 /// Session 配置
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -33,13 +42,19 @@ pub struct SessionConfig {
     pub guardrails_max_retries: u32,
     pub guardrails_storm_window_secs: u64,
     pub guardrails_storm_max_repeats: u32,
+    /// D23 §2.6：上下文窗口大小（token 估算口径；原 CONTEXT_WINDOW=128000 硬编码移入 config）
+    pub window_tokens: usize,
+    /// D23 §2.6：软 nudge 阈值比例（超过注入折叠引导 system 消息）
+    pub nudge_ratio: f64,
+    /// D23 §2.6：硬兜底阈值比例（超过自动折叠最老可折叠范围）
+    pub hard_ratio: f64,
 }
 
 impl SessionConfig {
     pub fn from_config(config: &crate::core::Config) -> Self {
         Self {
             max_rounds: config.agent.max_rounds,
-            compress_ratio: config.agent.compression_ratio,
+            compress_ratio: config.context.compress_ratio,
             creation_nudge_interval: config.agent.creation_nudge_interval,
             memory_nudge_interval: config.agent.memory_nudge_interval,
             tool_result_max_chars: config.display.tool_result_max_chars,
@@ -47,6 +62,9 @@ impl SessionConfig {
             guardrails_max_retries: config.agent.guardrails_max_retries,
             guardrails_storm_window_secs: config.agent.guardrails_storm_window_secs,
             guardrails_storm_max_repeats: config.agent.guardrails_storm_max_repeats,
+            window_tokens: config.context.window_tokens,
+            nudge_ratio: config.context.nudge_ratio,
+            hard_ratio: config.context.hard_ratio,
         }
     }
 }
@@ -54,9 +72,16 @@ impl SessionConfig {
 /// Agent 会话
 ///
 /// 每个会话维护一个三段式 Context，独立处理消息。
+///
+/// D23 §2.2/2.5：`context` 为 `Arc<Mutex<Context>>` —— 会话启动时注入
+/// `core::context::set_global_context` 全局句柄，供 acp 四工具
+/// （compress/decompress/search_context/acp_status）在 dispatcher 内访问。
 pub struct AgentSession {
     session_id: String,
-    context: Context,
+    /// D23：Context 全局共享句柄（acp 四工具经全局单例访问同一份）
+    ///
+    /// 锁纪律（防死锁，见 `lock_context`）：绝不跨 await 持锁。
+    context: Arc<Mutex<Context>>,
     dispatcher: Option<ToolDispatcher>,
     memory: Option<Arc<Mutex<MemorySystem>>>,
     skill_engine: Option<Arc<Mutex<SkillEngine>>>,
@@ -70,6 +95,10 @@ pub struct AgentSession {
     guardrail_retry_count: u32,
     /// 知识库学习模式：当前激活的知识库名（/learn 进入，/stop 退出）
     kb_mode: Option<String>,
+    /// D23 §2.6：会话级单调轮次计数（跨 handle_message 累计，供软 nudge 节流）
+    round_counter: u64,
+    /// D23 §2.6：上次注入软 nudge 时的轮次（None=从未注入；每 3 轮最多一次）
+    last_nudge_round: Option<u64>,
 }
 
 impl AgentSession {
@@ -85,7 +114,23 @@ impl AgentSession {
         config: SessionConfig,
         debug: Option<Arc<Mutex<crate::debug::SessionDebug>>>,
     ) -> Self {
-        let context = Context::new(system_prompt);
+        // D23 §2.5：在冻结 Immutable Prefix 之前拼装 ACP 压缩哲学节
+        // （必须在 Context::new 冻结前追加，否则破坏前缀缓存——升级后首请求
+        // 一次性失效，之后整段稳定命中）。
+        let system_prompt = format!(
+            "{system_prompt}\n\n{}",
+            crate::tools::acp_prompt_section()
+        );
+        let mut context = Context::new(system_prompt);
+        // D23 §2.8：折叠块持久化（home/sessions/<id>/blocks.jsonl，D22 铁律：
+        // 路径由 PathManager 运行时解析；初始化失败仅告警，折叠走内存缓存）
+        context.set_fold_store(&session_id);
+        let context = Arc::new(Mutex::new(context));
+        // D23 §2.2：注入全局句柄，供 acp 四工具（compress/decompress/
+        // search_context/acp_status）经 with_global_context 访问。
+        // 注意：router 多会话并发时后建覆盖先建——当前单例指向最后创建的
+        // 会话，多会话指向问题由 lead 裁决（D23 2.2 契约遗留），联调时确认。
+        crate::core::set_global_context(Arc::clone(&context));
 
         // 初始化护栏管线
         let repair_pipeline = if config.guardrails_enabled {
@@ -110,14 +155,29 @@ impl AgentSession {
             repair_pipeline,
             guardrail_retry_count: 0,
             kb_mode: None,
+            round_counter: 0,
+            last_nudge_round: None,
         }
+    }
+
+    /// 锁 Context 并取 guard（D23：毒化恢复）
+    ///
+    /// Context 为纯数据结构（无内部锁/不变量），持锁 panic 不破坏数据一致性，
+    /// 直接从 PoisonError 取回 guard 继续，避免一次工具 panic 永久毒化会话。
+    ///
+    /// 纪律：**绝不跨 await 持锁** —— acp 四工具经全局句柄在 dispatcher 内
+    /// lock 同一把 Mutex；handle_message 若跨 await 持锁会与其互等死锁。
+    /// 需要异步操作时：先在锁内 clone 出所需数据（guard 作用域结束即释放），
+    /// 再 await。
+    fn lock_context(&self) -> std::sync::MutexGuard<'_, Context> {
+        self.context.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 追加 volatile 层（时间/画像/项目上下文）到 Immutable Prefix
     /// 必须在首条消息之前调用（router 创建会话后立即注入）
     pub fn append_volatile(&mut self, text: &str) {
         if !text.is_empty() {
-            self.context.extend_prefix(text.as_bytes());
+            self.lock_context().extend_prefix(text.as_bytes());
         }
     }
 
@@ -134,18 +194,19 @@ impl AgentSession {
     /// 进入知识库学习模式（/learn）。热更 system_prompt 追加教学规则。
     pub fn enter_kb_mode(&mut self, topic: &str) {
         self.kb_mode = Some(topic.to_string());
-        let base = self.context.system_prompt().to_string();
+        let base = self.lock_context().system_prompt().to_string();
         // 若已注入过学习块则先剥离，避免叠加
         let base = strip_kb_block(&base);
         let prompt = format!("{base}\n\n{KB_TUTOR_BLOCK}");
-        self.context.set_system_prompt(prompt);
+        self.lock_context().set_system_prompt(prompt);
     }
 
     /// 退出知识库学习模式（/stop）。剥离教学规则块。
     pub fn exit_kb_mode(&mut self) {
         if self.kb_mode.take().is_some() {
-            let base = strip_kb_block(self.context.system_prompt());
-            self.context.set_system_prompt(base);
+            let base = self.lock_context().system_prompt().to_string();
+            let base = strip_kb_block(&base);
+            self.lock_context().set_system_prompt(base);
         }
     }
 
@@ -153,12 +214,22 @@ impl AgentSession {
     ///
     /// 包含多轮工具调用、上下文压缩、记忆召回/写入、技能提炼等全部能力。
     pub async fn handle_message(&mut self, user_msg: &str) {
+        // D23 §2.2：回合开始刷新全局句柄（多会话单例覆盖的缓解措施）——
+        // router/gateway 多会话并发时每回合把单例指回本会话，把 acp 工具
+        // 误操作他人 Context 的窗口收窄到「并发回合同时执行」的场景；
+        // 彻底方案（按 session_id 路由句柄）为 D23 后续项。
+        crate::core::set_global_context(Arc::clone(&self.context));
+
         // 1. 用户消息 → Context
-        self.context
+        self.lock_context()
             .push_to_log(Message::new(crate::tui::Role::User, user_msg));
 
         let max_rounds = self.config.max_rounds;
         let compress_ratio = self.config.compress_ratio;
+        // D23 §2.6：上下文窗口与软/硬触发阈值（[context] 配置，取代硬编码窗口）
+        let window_tokens = self.config.window_tokens;
+        let nudge_ratio = self.config.nudge_ratio;
+        let hard_ratio = self.config.hard_ratio;
         let creation_nudge_interval = self.config.creation_nudge_interval;
         let memory_nudge_interval = self.config.memory_nudge_interval;
         let tool_result_max_chars = self.config.tool_result_max_chars;
@@ -172,6 +243,8 @@ impl AgentSession {
         let mut empty_response_retries: u32 = 0;
         loop {
             round += 1;
+            // D23 §2.6：会话级单调轮次计数（跨 handle_message 累计，软 nudge 节流用）
+            self.round_counter += 1;
             if round > max_rounds {
                 tracing::warn!("Agent Loop 超过 {} 轮，强制终止", max_rounds);
                 self.sink
@@ -194,91 +267,123 @@ impl AgentSession {
                         let suggestions = engine.suggest_optimizations();
                         if suggestions.len() > 1 || !suggestions[0].starts_with("✅") {
                             let msg = format!("📊 进化建议:\n{}", suggestions.join("\n"));
-                            self.context
+                            self.lock_context()
                                 .push_to_log(Message::new(crate::tui::Role::System, &msg));
                         }
                     }
                 }
             }
 
-            // 2b. 上下文压缩检查
-            const CONTEXT_WINDOW: usize = 128000;
-            if self.context.needs_compress(CONTEXT_WINDOW, compress_ratio) {
-                tracing::info!("Context 达到 80% 阈值，触发压缩");
-                self.sink.on_chunk("⏳ 压缩历史记录...").await;
-                let history_text: String = self
-                    .context
-                    .get_messages()
-                    .iter()
-                    .skip(1)
-                    .map(|m| {
-                        let role_label = match m.role.as_str() {
-                            "user" => "用户",
-                            "assistant" => "AI",
-                            // 工具结果消息（role=tool）
-                            "tool" => "工具",
-                            _ => "系统",
-                        };
-                        let preview: String = m.content.chars().take(500).collect();
-                        format!("{}: {}", role_label, preview)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n---\n");
-                let sys_prompt = "你是一个对话摘要助手。请将以下历史对话按 6 段结构总结，每段 1-2 行，用中文。如果某段无内容就写\"无\"。6 段为: Goal, Decisions & rationale, Files & code, Commands & outcomes, Errors & fixes, Pending & next step。只输出摘要，不要额外说明。";
-                let sub_request = ChatRequest {
-                    model: self.transport.model_name().to_string(),
-                    messages: vec![
-                        ApiMessage {
-                            role: "system".into(),
-                            content: sys_prompt.into(),
-                            tool_calls: None,
-                            tool_call_id: None,
-                        },
-                        ApiMessage {
-                            role: "user".into(),
-                            content: history_text,
-                            tool_calls: None,
-                            tool_call_id: None,
-                        },
-                    ],
-                    stream: false,
-                    max_tokens: Some(1024),
-                    temperature: None,
-                    tools: None,
-                    reasoning_effort: None,
-                };
-                let summary = match self.transport.chat(sub_request).await {
-                    Ok(resp) => resp
-                        .choices
-                        .first()
-                        .and_then(|c| c.message.content.as_ref())
-                        .cloned()
-                        .unwrap_or_else(|| "压缩失败".into()),
-                    Err(e) => format!("压缩失败: {e}"),
-                };
-                let msg_count = self.context.scratch_count();
-                let ctx_len = self.context.prefix_len() + self.context.log_len();
-                let summary_for_archive = summary.clone();
-                let session_id = self
-                    .session_debug
-                    .as_ref()
-                    .and_then(|d| d.lock().ok())
-                    .map(|d| d.session_id.clone())
-                    .unwrap_or_else(|| "unknown".into());
-                self.context
-                    .compress(CONTEXT_WINDOW, compress_ratio, |_| summary);
-                // 归档到 data_root/compressions/（可移动），不再写到 CWD
-                let archive_root =
-                    crate::core::PathManager::detect().data_root().to_path_buf();
-                crate::core::archive_compression(
-                    &archive_root,
-                    &session_id,
-                    round,
-                    msg_count,
-                    ctx_len / 2,
-                    &summary_for_archive,
-                );
-                self.sink.on_chunk("✅ 压缩完成\n").await;
+            // 2b. 上下文折叠触发检查（D23 §2.6）
+            //
+            // 软 nudge（> nudge_ratio·窗口，默认 60%）：注入 system 消息列出可折叠
+            // 范围，引导模型调 compress 工具自主折叠（每 3 轮最多一次，节流）。
+            // 硬兜底（> hard_ratio·窗口，默认 90%）：自动折叠最老可折叠范围，
+            // 复用现有子请求摘要路径（完整历史喂摘要器，超长分段多请求）。
+            // 窗口与阈值来自 [context] 配置（原 CONTEXT_WINDOW=128000 硬编码已移除）。
+            {
+                // 锁内快照（短临界区，不跨 await）：估算 token 与可折叠范围
+                let est_tokens;
+                let ranges: Vec<(u64, u64, usize)>;
+                {
+                    let ctx = self.lock_context();
+                    est_tokens = ctx.estimated_tokens();
+                    // D23 §2.2 契约：可折叠范围（seq 区间 + 估算 token，
+                    // 不含保护尾部、不与已有块重叠）
+                    ranges = ctx.compressible_ranges();
+                }
+
+                // 硬兜底优先：超过 hard_ratio 且 needs_compress 判定可折叠
+                // （D23 §2.6：现有 needs_compress/compress 保留为硬兜底实现）
+                // 注意：needs_compress 结果先取出再进 if —— if 条件里的临时
+                // MutexGuard 会活到整个 if 块结束（跨块内 await → future !Send
+                // 且持锁跨 await 违反锁纪律）
+                let hard_over = self.lock_context().needs_compress(window_tokens, hard_ratio);
+                if hard_over {
+                    tracing::info!(
+                        "Context 达到 {}% 硬兜底阈值（估算 {} / {} tokens），自动折叠",
+                        (hard_ratio * 100.0) as u32,
+                        est_tokens,
+                        window_tokens
+                    );
+                    self.sink
+                        .on_chunk(&format!(
+                            "⏳ 上下文接近窗口上限（{}/{} tokens，{}%），自动折叠历史…\n",
+                            est_tokens,
+                            window_tokens,
+                            (hard_ratio * 100.0) as u32
+                        ))
+                        .await;
+
+                    // 锁内取全量历史文本（D23 修复：去掉原 500 字符截断，
+                    // 完整内容喂摘要器），guard 随语句结束释放，再走子请求
+                    let history_items: Vec<String> = self
+                        .lock_context()
+                        .get_messages()
+                        .iter()
+                        .skip(1) // 首条为冻结的 system 前缀消息
+                        .map(|m| {
+                            let role_label = match m.role.as_str() {
+                                "user" => "用户",
+                                "assistant" => "AI",
+                                // 工具结果消息（role=tool）
+                                "tool" => "工具",
+                                _ => "系统",
+                            };
+                            format!("{role_label}: {}", m.content)
+                        })
+                        .collect();
+
+                    // 分段摘要：超长历史切 N 段各摘要后合并（await，此时不持锁）
+                    let summary = self.summarize_history_segments(&history_items).await;
+
+                    // 折叠执行（联调点，见方法注释）
+                    self.execute_hard_fold(
+                        window_tokens,
+                        hard_ratio,
+                        compress_ratio,
+                        &ranges,
+                        summary.clone(),
+                    )
+                    .await;
+
+                    // 归档到 data_root/compressions/（可移动），不写到 CWD
+                    let (msg_count, ctx_len) = {
+                        let ctx = self.lock_context();
+                        (ctx.scratch_count(), ctx.prefix_len() + ctx.log_len())
+                    };
+                    let session_id = self
+                        .session_debug
+                        .as_ref()
+                        .and_then(|d| d.lock().ok())
+                        .map(|d| d.session_id.clone())
+                        .unwrap_or_else(|| "unknown".into());
+                    let archive_root =
+                        crate::core::PathManager::detect().data_root().to_path_buf();
+                    crate::core::archive_compression(
+                        &archive_root,
+                        &session_id,
+                        round,
+                        msg_count,
+                        ctx_len / 2,
+                        &summary,
+                    );
+                } else if est_tokens > fold_threshold(window_tokens, nudge_ratio)
+                    && nudge_due(self.last_nudge_round, self.round_counter)
+                    && !ranges.is_empty()
+                {
+                    // 软 nudge：仅注入引导消息（模型自主决定是否调 compress 工具）
+                    let nudge = build_nudge_message(est_tokens, window_tokens, &ranges);
+                    tracing::info!(
+                        "Context 达到 {}% 软 nudge 阈值（估算 {}/{} tokens），注入折叠引导",
+                        (nudge_ratio * 100.0) as u32,
+                        est_tokens,
+                        window_tokens
+                    );
+                    self.lock_context()
+                        .push_to_log(Message::new(crate::tui::Role::System, &nudge));
+                    self.last_nudge_round = Some(self.round_counter);
+                }
             }
 
             // 2c. 记忆召回
@@ -292,7 +397,7 @@ impl AgentSession {
                                 .collect::<Vec<_>>()
                                 .join("\n");
                             tracing::debug!("召回 {} 条记忆", results.len());
-                            self.context.push_to_log(Message::new(
+                            self.lock_context().push_to_log(Message::new(
                                 crate::tui::Role::System,
                                 &format!("【相关记忆】\n{}", recall),
                             ));
@@ -301,7 +406,7 @@ impl AgentSession {
                 }
             }
 
-            let messages: Vec<ApiMessage> = self.context.get_messages();
+            let messages: Vec<ApiMessage> = self.lock_context().get_messages();
 
             // 3. 调用 API（先发送 typing 状态）
             self.sink.on_typing().await;
@@ -366,6 +471,14 @@ impl AgentSession {
                         }
                     }
                     Ok(Some(crate::api::ApiEvent::Usage(usage))) => {
+                        // D23 §2.7：usage 回填（锁内快速纯内存操作：滚动窗口记账
+                        // 最近 20 条 + bytes→token 比率 EMA 校准，不阻塞流循环）
+                        self.lock_context().record_usage(
+                            usage.prompt_tokens as u64,
+                            usage.prompt_cache_hit_tokens as u64,
+                            usage.prompt_cache_miss_tokens as u64,
+                            usage.completion_tokens as u64,
+                        );
                         self.sink.on_usage(&usage).await;
                     }
                     Ok(Some(crate::api::ApiEvent::ProviderMeta(_))) => {}
@@ -402,7 +515,7 @@ impl AgentSession {
                 Some(raw_response_calls)
             };
 
-            tracing::debug!("Context 消息数: {}", self.context.scratch_count());
+            tracing::debug!("Context 消息数: {}", self.lock_context().scratch_count());
 
             // 4.5 护栏管线 — 修复 + 校验 tool_calls
             if !tool_calls.is_empty() && self.repair_pipeline.is_some() {
@@ -462,7 +575,7 @@ impl AgentSession {
                         && self.guardrail_retry_count < self.config.guardrails_max_retries
                     {
                         tracing::warn!("D18 P3a: 修复后的 tool_calls 语义不可信，注入纠正重试");
-                        self.context.push_to_log(Message::new(
+                        self.lock_context().push_to_log(Message::new(
                             crate::tui::Role::System,
                             "上一轮工具调用经修复后语义仍不完整或不可信，请重新输出完整、参数明确的标准 tool_calls。",
                         ));
@@ -487,7 +600,7 @@ impl AgentSession {
                             dispatcher.registry(),
                         );
                         tracing::warn!("护栏校验失败，注入纠正消息:\n{nudge}");
-                        self.context
+                        self.lock_context()
                             .push_to_log(Message::new(crate::tui::Role::System, &nudge));
                         self.guardrail_retry_count += 1;
                         continue; // 重新调用 API
@@ -543,7 +656,9 @@ impl AgentSession {
                     // tool_call_id 对齐（否则多轮工具链失忆）。
                     // 放在 dispatcher 存在分支内：保证 push 之后必有 tool 结果配对，
                     // dispatcher=None 时保持原行为（工具轮消息不进 log，无悬挂风险）。
-                    self.context.push_to_log(Message::assistant_with_tool_calls(
+                    // （D23：Arc<Mutex> 后经 lock_context 短临界区写入，
+                    // dispatch await 前锁已释放——工具内经全局句柄 lock 不会死锁）
+                    self.lock_context().push_to_log(Message::assistant_with_tool_calls(
                         final_text.clone(),
                         tool_calls
                             .iter()
@@ -607,7 +722,7 @@ impl AgentSession {
                             // 下一轮请求会携带悬挂 tool_call_id 被 API 拒绝
                             let max_chars = max_output_for_tool(&r.name, tool_result_max_chars);
                             let output = truncate_tool_output(&r.output, max_chars);
-                            self.context.push_to_log(Message::tool_result(
+                            self.lock_context().push_to_log(Message::tool_result(
                                 &r.call_id,
                                 &format!("工具「{}」执行完成:\n{}", r.name, output),
                             ));
@@ -617,7 +732,7 @@ impl AgentSession {
                             self.sink.on_chunk(&format!("\n🧬 {}\n", r.output)).await;
                             self.sink.on_done().await;
                             // 技能变更结果以标准 tool 结果消息进 context（原为 System 模拟）
-                            self.context
+                            self.lock_context()
                                 .push_to_log(Message::tool_result(&r.call_id, &r.output));
                             continue;
                         }
@@ -635,7 +750,7 @@ impl AgentSession {
                         };
                         // 工具结果以 OpenAI 标准 role=tool + tool_call_id 进 context
                         // （原为 User 角色模拟文本，模型看不到自己对齐 id 的调用记录）
-                        self.context
+                        self.lock_context()
                             .push_to_log(Message::tool_result(&r.call_id, &result_msg));
                         self.sink
                             .on_tool_result(&r.name, &r.output, r.duration_ms, r.success)
@@ -670,7 +785,7 @@ impl AgentSession {
                 } else if empty_response_retries < 2 {
                     empty_response_retries += 1;
                     tracing::warn!("空响应（第 {empty_response_retries} 次），注入 nudge 重试");
-                    self.context.push_to_log(Message::new(
+                    self.lock_context().push_to_log(Message::new(
                         crate::tui::Role::System,
                         "你上一轮没有输出任何文字内容给用户。请直接用中文文字回复用户，不要只调用工具或留空。",
                     ));
@@ -687,7 +802,7 @@ impl AgentSession {
             }
 
             if !final_text.is_empty() {
-                self.context
+                self.lock_context()
                     .push_to_log(Message::new(crate::tui::Role::Assistant, &final_text));
             }
             // 6a. 记忆写入
@@ -763,6 +878,228 @@ impl AgentSession {
             break;
         }
     }
+
+    // ------------------------------------------------------------------
+    // D23 §2.6：硬兜底 — 分段摘要与折叠执行（联调点集中区）
+    // ------------------------------------------------------------------
+
+    /// 硬兜底摘要：完整历史（无截断）→ 分段 → 各段子请求摘要 → 合并
+    ///
+    /// 原 500 字符截断已去除（保真铁律）；超长历史按消息边界切段
+    /// （单段 ≤ SUMMARIZE_SEGMENT_MAX_CHARS，单条超限消息整段保留不截断），
+    /// 各段独立子请求摘要后，再发一次合并子请求产出单一 6 段结构文档
+    /// （多段直接拼接会被 compress() 的 extract_section 只保留每段首节，丢信息）。
+    ///
+    /// 失败语义：单段失败以占位文本继续（其余段不受影响）；合并请求失败时
+    /// 退化为分段摘要的直接拼接（有内容总比占位文本强）。全程不持 Context 锁。
+    async fn summarize_history_segments(&self, history_items: &[String]) -> String {
+        const SYS_PROMPT_SUMMARIZE: &str = "你是一个对话摘要助手。请将以下历史对话按 6 段结构总结，每段 1-2 行，用中文。如果某段无内容就写\"无\"。6 段为: Goal, Decisions & rationale, Files & code, Commands & outcomes, Errors & fixes, Pending & next step。只输出摘要，不要额外说明。";
+        const SYS_PROMPT_MERGE: &str = "你是一个对话摘要助手。以下是一份长对话按时间顺序的分段摘要。请把它们合并、去重为一份统一的 6 段结构总结，每段 1-2 行，保留各段的关键信息（文件路径、决策、错误、待办）。6 段为: Goal, Decisions & rationale, Files & code, Commands & outcomes, Errors & fixes, Pending & next step。只输出摘要，不要额外说明。";
+
+        let segments = pack_segments(history_items, SUMMARIZE_SEGMENT_MAX_CHARS);
+        if segments.is_empty() {
+            return String::new();
+        }
+        let model = self.transport.model_name();
+
+        // 1. 各段子请求摘要（单段时即最终摘要，无需合并）
+        let mut segment_summaries: Vec<String> = Vec::with_capacity(segments.len());
+        for (i, seg) in segments.iter().enumerate() {
+            let user_content = if segments.len() > 1 {
+                format!("【第 {}/{} 段】\n{}", i + 1, segments.len(), seg)
+            } else {
+                seg.clone()
+            };
+            let req = Self::summarize_request(&model, SYS_PROMPT_SUMMARIZE, user_content);
+            match self.transport.chat(req).await {
+                Ok(resp) => {
+                    let s = resp
+                        .choices
+                        .first()
+                        .and_then(|c| c.message.content.as_ref())
+                        .cloned()
+                        .unwrap_or_else(|| format!("（第 {} 段摘要为空）", i + 1));
+                    segment_summaries.push(s);
+                }
+                Err(e) => {
+                    tracing::warn!("硬兜底第 {}/{} 段摘要失败: {e}", i + 1, segments.len());
+                    segment_summaries.push(format!("（第 {} 段摘要失败: {e}）", i + 1));
+                }
+            }
+        }
+        if segment_summaries.len() == 1 {
+            return segment_summaries.pop().unwrap_or_default();
+        }
+
+        // 2. 合并子请求 → 单一 6 段结构摘要
+        let joined = segment_summaries.join("\n\n---\n\n");
+        let req = Self::summarize_request(&model, SYS_PROMPT_MERGE, joined.clone());
+        match self.transport.chat(req).await {
+            Ok(resp) => resp
+                .choices
+                .first()
+                .and_then(|c| c.message.content.as_ref())
+                .cloned()
+                .unwrap_or(joined),
+            Err(e) => {
+                tracing::warn!("硬兜底摘要合并失败（退化为分段拼接）: {e}");
+                joined
+            }
+        }
+    }
+
+    /// 构建摘要子请求（非流式；D23 §2.6「复用现有子请求摘要路径」）
+    fn summarize_request(model: &str, sys_prompt: &str, user_content: String) -> ChatRequest {
+        ChatRequest {
+            model: model.to_string(),
+            messages: vec![
+                ApiMessage {
+                    role: "system".into(),
+                    content: sys_prompt.into(),
+                    tool_calls: None,
+                    tool_call_id: None,
+                },
+                ApiMessage {
+                    role: "user".into(),
+                    content: user_content,
+                    tool_calls: None,
+                    tool_call_id: None,
+                },
+            ],
+            stream: false,
+            max_tokens: Some(1024),
+            temperature: None,
+            tools: None,
+            reasoning_effort: None,
+        }
+    }
+
+    /// 硬兜底折叠执行（D23 §2.6）
+    ///
+    /// 主路径：折叠**最老可折叠范围**（`compressible_ranges()` 首段）——
+    /// 调 ctx-ledger 契约 API `fold_range`（内部处理 tool_call 配对吸附、
+    /// 与已有块不重叠、保护尾校验），成功返回块 id，随后 sink 提示
+    /// 「⏳ 已自动折叠 mXXXX–mXXXX → 块 bN」。
+    ///
+    /// 兼容回退：fold_range 失败（区间校验不过、恰好被并发折叠等）时走
+    /// ctx-ledger 保留的 `compress()`（D23 2.6「现有 needs_compress/compress
+    /// 保留为硬兜底实现」——内部同样基于 fold_range，自选最老段+尾部预算）。
+    /// 自检阈值取 `compress_ratio.min(hard_ratio)`——用 compress_ratio 保留
+    /// 原路径语义，取 min 保证外部触发（hard_ratio）后内部自检不可能否决
+    /// 已决定的折叠。
+    ///
+    /// 锁纪律：fold_range/compress 均为同步锁内快速操作（无 await →
+    /// 不跨 await 持锁）；sink.on_chunk 在锁释放后调用。
+    async fn execute_hard_fold(
+        &self,
+        window_tokens: usize,
+        hard_ratio: f64,
+        compress_ratio: f64,
+        ranges: &[(u64, u64, usize)],
+        summary: String,
+    ) {
+        // 主路径：契约 fold_range 折叠最老可折叠段
+        if let Some(&(from, to, _)) = ranges.first() {
+            // 注意：fold_range 结果先取出再进 match —— match scrutinee 里的临时
+            // MutexGuard 会活到整个 match 结束（跨 Ok 臂 on_chunk await →
+            // future !Send 且持锁跨 await 违反锁纪律）
+            let fold_result = self.lock_context().fold_range(from, to, summary.clone());
+            match fold_result {
+                Ok(block_id) => {
+                    self.sink.on_chunk(&auto_fold_notice(from, to, &block_id)).await;
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "fold_range(m{from}–m{to}) 失败，退回兼容 compress 路径: {e}"
+                    );
+                }
+            }
+        }
+        // 兼容回退：ctx-ledger 保留的一次式压缩（内部同样基于 fold_range）
+        let fold_ratio = compress_ratio.min(hard_ratio);
+        self.lock_context()
+            .compress(window_tokens, fold_ratio, |_| summary);
+        self.sink
+            .on_chunk("✅ 已自动折叠历史（硬兜底）\n")
+            .await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// D23 §2.6：上下文折叠触发辅助（纯函数，便于单测）
+// ---------------------------------------------------------------------------
+
+/// 触发阈值计算（token）：window * ratio
+///
+/// 与 `Context::needs_compress` 内部口径一致
+/// （`(context_window as f64 * ratio) as usize`）
+fn fold_threshold(window_tokens: usize, ratio: f64) -> usize {
+    (window_tokens as f64 * ratio) as usize
+}
+
+/// 软 nudge 节流判定：距上次注入 ≥ NUDGE_THROTTLE_ROUNDS 轮才允许再注入
+///
+/// `last` = 上次注入时的会话级轮次计数（None = 从未注入过）
+fn nudge_due(last: Option<u64>, current_round: u64) -> bool {
+    match last {
+        None => true,
+        Some(l) => current_round.saturating_sub(l) >= NUDGE_THROTTLE_ROUNDS,
+    }
+}
+
+/// 构建软 nudge 注入的 system 消息（D23 §2.6）
+///
+/// 内容 = 当前估算/窗口百分比 + 可折叠范围列表（seq 区间 + 估算 token）
+/// + 引导语（引导模型调 compress 工具自主折叠）
+fn build_nudge_message(est_tokens: usize, window_tokens: usize, ranges: &[(u64, u64, usize)]) -> String {
+    let pct = if window_tokens == 0 {
+        100
+    } else {
+        est_tokens * 100 / window_tokens
+    };
+    let mut msg = format!(
+        "【上下文水位提示】当前估算 {est_tokens} / {window_tokens} tokens（约 {pct}%），已超过软阈值。\n"
+    );
+    if ranges.is_empty() {
+        msg.push_str("当前没有可折叠的历史范围（近期消息受保护）。\n");
+    } else {
+        msg.push_str("可折叠范围（seq 区间 · 估算 token）：\n");
+        for (from, to, tok) in ranges {
+            msg.push_str(&format!("- m{from:05}–m{to:05} · ~{tok} tokens\n"));
+        }
+    }
+    msg.push_str("建议对已消化范围调用 compress 工具，摘要遵循系统提示词的压缩哲学。");
+    msg
+}
+
+/// 硬兜底折叠完成后的用户提示（D23 §2.6：折叠后 sink.on_chunk 提示）
+fn auto_fold_notice(from_seq: u64, to_seq: u64, block_id: &str) -> String {
+    format!("⏳ 已自动折叠 m{from_seq:05}–m{to_seq:05} → 块 {block_id}")
+}
+
+/// 摘要分段打包：把消息文本按 ≤max_chars 的段分组（在消息边界切分）
+///
+/// - 单条消息超限时整段保留（保真优先，不截断单条内容）
+/// - 段内以 "\n---\n" 连接（与原 history_text 格式一致）
+fn pack_segments(items: &[String], max_chars: usize) -> Vec<String> {
+    let mut segments: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_len = 0usize;
+    for item in items {
+        let l = item.len();
+        if cur_len + l > max_chars && !cur.is_empty() {
+            segments.push(std::mem::take(&mut cur));
+            cur_len = 0;
+        }
+        cur.push_str(item);
+        cur.push_str("\n---\n");
+        cur_len += l + 5;
+    }
+    if !cur.is_empty() {
+        segments.push(cur);
+    }
+    segments
 }
 
 // ---------------------------------------------------------------------------
@@ -1146,5 +1483,342 @@ mod guardrail_wiring_tests {
         let before = dbg.stats.total_errors;
         note_storm_suppressed(&mut dbg);
         assert_eq!(dbg.stats.total_errors, before + 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 测试：D23 §2.6 上下文折叠触发（P2/P3 会话层集成）
+//
+// - 纯函数级：阈值/节流/nudge 文案/折叠通知/分段打包/SessionConfig 映射
+// - 集成级（MockTransport + MockSink）：软 nudge 注入与 3 轮节流、
+//   硬兜底触发 fold_range（块 b1 + 通知 + 装配摘要）、record_usage 记账
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod context_fold_tests {
+    use super::*;
+    use crate::api::{ApiEvent, ChatResponse, Choice, ResponseMessage, Usage};
+    use crate::provider::Transport;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    // ---- 测试基建：Mock Transport / Mock Sink ----
+
+    /// 可编程 Mock Transport：`chat` 返回固定摘要文本（供硬兜底子请求摘要），
+    /// `chat_stream` 发 StreamChunk + Usage(带缓存字段) + Done
+    struct MockTransport {
+        chat_reply: String,
+        stream_reply: String,
+        chat_calls: Mutex<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for MockTransport {
+        async fn chat(
+            &self,
+            _req: ChatRequest,
+        ) -> Result<ChatResponse, crate::api::ApiError> {
+            *self.chat_calls.lock().unwrap() += 1;
+            Ok(ChatResponse {
+                id: "mock-chat".into(),
+                choices: vec![Choice {
+                    index: 0,
+                    message: ResponseMessage {
+                        role: "assistant".into(),
+                        content: Some(self.chat_reply.clone()),
+                        reasoning_content: None,
+                        tool_calls: None,
+                    },
+                    finish_reason: Some("stop".into()),
+                }],
+                usage: None,
+            })
+        }
+
+        async fn chat_stream(
+            &self,
+            _req: ChatRequest,
+            tx: UnboundedSender<ApiEvent>,
+        ) -> Result<(), crate::api::ApiError> {
+            let _ = tx.send(ApiEvent::StreamChunk(self.stream_reply.clone()));
+            // D23 §2.7：带缓存命中/未命中字段的 usage（验证 record_usage 接线）
+            let _ = tx.send(ApiEvent::Usage(Usage {
+                prompt_tokens: 100,
+                completion_tokens: 10,
+                total_tokens: 110,
+                prompt_cache_hit_tokens: 40,
+                prompt_cache_miss_tokens: 60,
+                cached_tokens: None,
+                reasoning_tokens: None,
+            }));
+            let _ = tx.send(ApiEvent::Done);
+            Ok(())
+        }
+
+        async fn get_balance(&self) -> Result<f64, crate::api::ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            "mock-model".into()
+        }
+    }
+
+    /// 收集型 Mock Sink：记录 chunk 文本（验证硬兜底通知）
+    struct MockSink {
+        chunks: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::agent::event_sink::EventSink for MockSink {
+        async fn on_chunk(&self, text: &str) {
+            self.chunks.lock().unwrap().push(text.to_string());
+        }
+        async fn on_tool_calls(&self, _calls: &[crate::api::ToolCallData]) {}
+        async fn on_tool_result(&self, _name: &str, _output: &str, _duration_ms: u64, _success: bool) {}
+        async fn on_done(&self) {}
+        async fn on_error(&self, _error: &str) {}
+    }
+
+    /// 构建测试会话（无 dispatcher/memory/skill/debug；护栏关闭避免修复依赖）
+    fn make_session(
+        session_id: &str,
+        window_tokens: usize,
+        nudge_ratio: f64,
+        hard_ratio: f64,
+    ) -> (AgentSession, Arc<MockTransport>, Arc<MockSink>) {
+        let transport = Arc::new(MockTransport {
+            chat_reply: "## Goal\n- 硬兜底摘要测试\n## Decisions\n- 无\n## Files\n- 无\n## Commands\n- 无\n## Errors\n- 无\n## Pending\n- 无".into(),
+            stream_reply: "好的".into(),
+            chat_calls: Mutex::new(0),
+        });
+        let sink = Arc::new(MockSink {
+            chunks: Mutex::new(Vec::new()),
+        });
+        let config = SessionConfig {
+            max_rounds: 8,
+            compress_ratio: 0.8,
+            creation_nudge_interval: 15,
+            memory_nudge_interval: 10,
+            tool_result_max_chars: 1000,
+            guardrails_enabled: false,
+            guardrails_max_retries: 3,
+            guardrails_storm_window_secs: 60,
+            guardrails_storm_max_repeats: 3,
+            window_tokens,
+            nudge_ratio,
+            hard_ratio,
+        };
+        let session = AgentSession::new(
+            session_id.to_string(),
+            "你是测试助手".to_string(),
+            None,
+            None,
+            None,
+            transport.clone(),
+            sink.clone(),
+            config,
+            None,
+        );
+        (session, transport, sink)
+    }
+
+    // ---- 纯函数级 ----
+
+    /// 阈值口径与 Context::needs_compress 一致（window * ratio）
+    #[test]
+    fn test_fold_threshold() {
+        assert_eq!(fold_threshold(128000, 0.6), 76800);
+        assert_eq!(fold_threshold(128000, 0.9), 115200);
+        assert_eq!(fold_threshold(128000, 0.0), 0);
+        assert_eq!(fold_threshold(0, 0.9), 0);
+    }
+
+    /// 软 nudge 节流：每 3 轮最多一次（None=从未注入 → 允许）
+    #[test]
+    fn test_nudge_due_throttle() {
+        assert!(nudge_due(None, 1));
+        assert!(!nudge_due(Some(1), 2)); // 差 1 轮 → 节流
+        assert!(!nudge_due(Some(1), 3)); // 差 2 轮 → 节流
+        assert!(nudge_due(Some(1), 4)); // 差 3 轮 → 允许
+        assert!(!nudge_due(Some(4), 6));
+        assert!(nudge_due(Some(4), 7));
+        assert!(nudge_due(Some(10), 13));
+    }
+
+    /// nudge 文案：水位百分比 + 可折叠范围（seq 区间 · 估算 token）+ 引导语
+    #[test]
+    fn test_build_nudge_message() {
+        let msg = build_nudge_message(80000, 128000, &[(3, 10, 4200)]);
+        assert!(msg.contains("【上下文水位提示】"));
+        assert!(msg.contains("80000 / 128000"));
+        assert!(msg.contains("62%")); // 80000*100/128000 整数除
+        assert!(msg.contains("m00003–m00010"));
+        assert!(msg.contains("~4200 tokens"));
+        assert!(msg.contains("compress 工具"));
+        assert!(msg.contains("压缩哲学"));
+        // 空范围分支（近期消息受保护）
+        let empty = build_nudge_message(90000, 128000, &[]);
+        assert!(empty.contains("没有可折叠的历史范围"));
+        // 零窗口保护（不 panic）
+        let _ = build_nudge_message(10, 0, &[]);
+    }
+
+    /// 硬兜底折叠通知格式（lead 契约原文）
+    #[test]
+    fn test_auto_fold_notice_format() {
+        assert_eq!(
+            auto_fold_notice(3, 10, "b1"),
+            "⏳ 已自动折叠 m00003–m00010 → 块 b1"
+        );
+    }
+
+    /// 分段打包：消息边界切分 / 单条超限整段保留 / 空输入
+    #[test]
+    fn test_pack_segments() {
+        // 空输入 → 无段
+        assert!(pack_segments(&[], 100).is_empty());
+
+        // 单条超限 → 整段保留（保真优先，不截断）
+        let big = vec!["很长的单条消息内容".repeat(50)];
+        let segs = pack_segments(&big, 10);
+        assert_eq!(segs.len(), 1);
+        assert!(segs[0].contains("很长的单条消息内容"));
+
+        // 多条小消息 → 在边界切分；所有原文完整保留在拼接结果中
+        let items: Vec<String> = (0..10).map(|i| format!("msg-{i}-{}", "x".repeat(30))).collect();
+        let segs = pack_segments(&items, 100);
+        assert!(segs.len() >= 2, "应至少切成 2 段");
+        let joined = segs.join("");
+        for it in &items {
+            assert!(joined.contains(it.as_str()), "消息原文不得被截断");
+        }
+    }
+
+    /// SessionConfig 从 [context] 节映射（默认值）
+    #[test]
+    fn test_session_config_context_defaults() {
+        let sc = SessionConfig::from_config(&crate::core::Config::default());
+        assert_eq!(sc.window_tokens, 128000);
+        assert!((sc.compress_ratio - 0.8).abs() < 1e-9);
+        assert!((sc.nudge_ratio - 0.6).abs() < 1e-9);
+        assert!((sc.hard_ratio - 0.9).abs() < 1e-9);
+    }
+
+    /// SessionConfig 从 [context] 节映射（自定义覆盖）
+    #[test]
+    fn test_session_config_context_overrides() {
+        let mut cfg = crate::core::Config::default();
+        cfg.context = crate::core::ContextConfig {
+            window_tokens: 64000,
+            compress_ratio: 0.7,
+            nudge_ratio: 0.5,
+            hard_ratio: 0.85,
+        };
+        let sc = SessionConfig::from_config(&cfg);
+        assert_eq!(sc.window_tokens, 64000);
+        assert!((sc.compress_ratio - 0.7).abs() < 1e-9);
+        assert!((sc.nudge_ratio - 0.5).abs() < 1e-9);
+        assert!((sc.hard_ratio - 0.85).abs() < 1e-9);
+    }
+
+    // ---- 集成级（MockTransport + MockSink） ----
+
+    /// 软 nudge：水位超 60% 注入引导消息；4 轮恰好 2 次（第 1、4 轮），
+    /// 硬兜底不触发（水位 < 90%）
+    #[tokio::test]
+    async fn test_soft_nudge_injection_and_throttle() {
+        let (mut session, _transport, sink) =
+            make_session("test-soft-nudge", usize::MAX, 0.6, 0.9);
+
+        // 灌 4 条 ~1000 字节消息抬高水位（entries>2 保证 compressible_ranges 非空）
+        for i in 0..4 {
+            session.lock_context().push_to_log(Message::new(
+                crate::tui::Role::User,
+                &format!("背景消息{i}-{}", "x".repeat(1000)),
+            ));
+        }
+
+        // 动态定窗口（prefix 含 acp 压缩哲学节，大小随文案变化，不可写死）：
+        //   0.6×window = 0.9×est_base < est_base（稳定触发 nudge）
+        //   0.9×window = 1.35×est_base > est_base + 增长（2 次 nudge + 4 轮
+        //   对话的 est 增量 ~400 token，不触发硬兜底）
+        let est_base = session.lock_context().estimated_tokens();
+        assert!(est_base > 1800, "基线水位应含 4KB 历史消息");
+        session.config.window_tokens = (est_base as f64 * 1.5) as usize;
+
+        for i in 0..4 {
+            session.handle_message(&format!("第{i}条消息")).await;
+        }
+
+        // nudge 恰好 2 次（round_counter 1 与 4；2、3 轮被节流）
+        let nudge_count = session
+            .lock_context()
+            .messages()
+            .iter()
+            .filter(|m| m.content.contains("【上下文水位提示】"))
+            .count();
+        assert_eq!(nudge_count, 2, "4 轮应注入 2 次 nudge（每 3 轮最多一次）");
+
+        // 硬兜底未触发：无折叠块、sink 无折叠通知
+        let status = session.lock_context().fold_status();
+        assert!(status.contains("折叠块: 0"), "不应触发硬兜底:\n{status}");
+        let chunks = sink.chunks.lock().unwrap().join("");
+        assert!(!chunks.contains("已自动折叠"));
+        assert!(!chunks.contains("上下文接近窗口上限"));
+
+        // 清理全局句柄（避免并行测试互踩，见 new() 注释）
+        crate::core::clear_global_context();
+    }
+
+    /// 硬兜底：水位超 90% → 子请求摘要（完整历史无截断）→ fold_range
+    /// 折叠最老范围 → 块 b1 + sink 通知；record_usage 经 Usage 事件记账
+    #[tokio::test]
+    async fn test_hard_fold_triggers_fold_range_and_notice() {
+        let (mut session, transport, sink) = make_session("test-hard-fold", 1000, 0.6, 0.9);
+
+        // 灌 3 条大消息：est 远超 90%×1000 且 entries>2（含保护尾校验前提）
+        for i in 0..3 {
+            session.lock_context().push_to_log(Message::new(
+                crate::tui::Role::User,
+                &format!("历史消息{i}-{}", "x".repeat(2000)),
+            ));
+        }
+
+        session.handle_message("继续").await;
+
+        let chunks = sink.chunks.lock().unwrap().join("");
+        assert!(
+            chunks.contains("上下文接近窗口上限"),
+            "应提示接近窗口上限，实际 chunks:\n{chunks}"
+        );
+        assert!(
+            chunks.contains("已自动折叠") && chunks.contains("块 b1"),
+            "应输出自动折叠通知（m 区间 → 块 b1），实际 chunks:\n{chunks}"
+        );
+
+        // 摘要子请求路径被复用（完整历史喂摘要器，非流式 chat）
+        assert!(
+            *transport.chat_calls.lock().unwrap() >= 1,
+            "硬兜底应走 transport.chat 子请求摘要"
+        );
+
+        // 折叠块已建；record_usage 已记账（Usage 事件 → hit/miss）
+        let status = session.lock_context().fold_status();
+        assert!(status.contains("折叠块: 1"), "fold_status:\n{status}");
+        assert!(
+            status.contains("hit 40 / miss 60"),
+            "record_usage 应记录缓存命中/未命中:\n{status}"
+        );
+
+        // 装配消息含块摘要（D23 §2.4 格式「【折叠摘要 b1 m…–m…】」）
+        let assembled = session.lock_context().get_messages();
+        assert!(
+            assembled
+                .iter()
+                .any(|m| m.content.contains("折叠摘要 b1")),
+            "装配应包含块 b1 摘要消息"
+        );
+
+        crate::core::clear_global_context();
     }
 }

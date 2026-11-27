@@ -1268,6 +1268,10 @@ mod tests {
             guardrails_max_retries: 1,
             guardrails_storm_window_secs: 60,
             guardrails_storm_max_repeats: 3,
+            // D23 §2.6 新增字段（SessionConfig 扩展连带适配，session-integration）
+            window_tokens: 128000,
+            nudge_ratio: 0.6,
+            hard_ratio: 0.9,
         };
 
         let mut router = SessionRouter::new(

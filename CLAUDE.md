@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ）、多 Provider 熔断。
+RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心卖点：DeepSeek 前缀缓存优化、Context 折叠账本（可逆压缩，D23）、自进化技能引擎、多通道接入（TUI/微信/企微/Telegram/QQ）、多 Provider 熔断。
 
 ## 构建与开发命令
 
 ```bash
 cargo build --release        # release 构建
-cargo test                   # 运行全部测试（325 个：323 单测 + 2 集成）
+cargo test                   # 运行全部测试（438 个：436 单测 + 2 集成；3 个 jev 测试需凭证默认忽略）
 cargo test tool_name         # 运行单个测试（按名称过滤）
 cargo clippy                 # lint 检查
 cargo fmt                    # 格式化代码
@@ -31,11 +31,11 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 
 | 模块 | 职责 |
 |------|------|
-| `core/` | 基础设施：Config 解析、三段式 Context、PathManager、PrefixCacheManager、HttpClientFactory（代理感知） |
+| `core/` | 基础设施：Config 解析、Context 折叠账本（D23，`context.rs`+`context_fold.rs`）、PathManager、PrefixCacheManager、HttpClientFactory（代理感知） |
 | `agent/` | 核心大脑：AgentSession（Agent Loop，TUI/Gateway 共用）、MemorySystem、SkillEngine、SessionRouter、Curator、RepairPipeline、Guardrails |
 | `api/` | LLM API 客户端（OpenAI 兼容格式） |
 | `provider/` | Provider Pool + 熔断器 + 加权轮询 |
-| `tools/` | 33 个内置工具 + ToolDispatcher 并行调度 |
+| `tools/` | 37 个内置工具 + ToolDispatcher 并行调度（含 `acp_tools.rs` 上下文折叠四工具：compress / decompress / search_context / acp_status） |
 | `tools/office/` | Office 文档处理：Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml) |
 | `tools/search/` | 多引擎网页搜索：duckduckgo / searxng / baidu / bing / serper |
 | `knowledge/` | 知识库学习系统（kb_* 工具组、SM-2 间隔复习、图谱 SVG、bento 战绩面板） |
@@ -50,12 +50,13 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 
 **请求流转**: Channel → SessionRouter（按用户分流）→ AgentSession → ProviderPool → LLM API
 
-**三段式 Context**（`core/context.rs`）:
-- `Immutable Prefix` — 系统提示词，不变，命中前缀缓存
-- `Append Log` — 对话历史，追加写入
-- `Scratch` — 临时内容
+**Context 折叠账本**（`core/context.rs` + `core/context_fold.rs`，D23）:
+- `Immutable Prefix` — 系统提示词，冻结不变，命中前缀缓存
+- `entries` — 唯一存储的对话历史（每条带 seq 锚点）
+- 折叠：旧历史区间折叠为 FoldBlock 摘要（可逆：`decompress` 按 blocks.jsonl 恢复），装配时摘要以单条 system 消息注入
+- 触发：软 nudge（60% 阈值，模型可主动 compress）+ 硬兜底（90% 阈值自动折叠）；阈值经 Usage 事件 EMA 校准
 
-达 80% 阈值自动压缩历史。
+详见 [`docs/decisions/D23-context-fold.md`](docs/decisions/D23-context-fold.md)。
 
 **工具系统**（`tools/`）:
 - 每个工具实现 `Tool` trait（`execute` + `parallel_safe` 标记）

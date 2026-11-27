@@ -63,6 +63,10 @@ pub struct Config {
     #[serde(default)]
     pub agent: AgentConfig,
 
+    /// Context 折叠配置（D23 §2.6：窗口/软 nudge/硬兜底阈值）
+    #[serde(default)]
+    pub context: ContextConfig,
+
     /// Provider Pool 配置（熔断器）
     #[serde(default)]
     pub provider_pool: ProviderPoolConfig,
@@ -953,6 +957,85 @@ fn default_guardrails_storm_max_repeats() -> u32 {
     3
 }
 
+// ---------------------------------------------------------------------------
+// Context 折叠配置（D23：docs/decisions/D23-context-fold.md §2.6）
+// ---------------------------------------------------------------------------
+
+/// Context 折叠配置 — 上下文窗口大小与软/硬触发阈值
+///
+/// 原 `session.rs` 中硬编码的 `const CONTEXT_WINDOW: usize = 128000` 移入此处，
+/// 软 nudge（60%）与硬兜底（90%）阈值均可调。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextConfig {
+    /// 上下文窗口大小（token，默认 128000）
+    ///
+    /// token 为 `Context::estimated_tokens()` 的估算口径（bytes/2）
+    #[serde(default = "default_context_window_tokens")]
+    pub window_tokens: usize,
+
+    /// 压缩阈值比例（0.0~1.0，默认 0.8；原 [agent].compression_ratio 迁移至此，
+    /// 兼容路径 `Context::compress()` 的自检阈值）
+    #[serde(default = "default_context_compress_ratio")]
+    pub compress_ratio: f64,
+
+    /// 软 nudge 阈值比例（0.0~1.0，默认 0.6；超过后注入折叠引导 system 消息）
+    #[serde(default = "default_context_nudge_ratio")]
+    pub nudge_ratio: f64,
+
+    /// 硬兜底阈值比例（0.0~1.0，默认 0.9；超过后自动折叠最老可折叠范围）
+    #[serde(default = "default_context_hard_ratio")]
+    pub hard_ratio: f64,
+}
+
+impl Default for ContextConfig {
+    fn default() -> Self {
+        Self {
+            window_tokens: default_context_window_tokens(),
+            compress_ratio: default_context_compress_ratio(),
+            nudge_ratio: default_context_nudge_ratio(),
+            hard_ratio: default_context_hard_ratio(),
+        }
+    }
+}
+
+fn default_context_window_tokens() -> usize {
+    128000
+}
+fn default_context_compress_ratio() -> f64 {
+    0.8
+}
+fn default_context_nudge_ratio() -> f64 {
+    0.6
+}
+fn default_context_hard_ratio() -> f64 {
+    0.9
+}
+
+/// D23 迁移：旧 `[agent].compression_ratio` → `[context].compress_ratio`
+///
+/// - 旧键显式设置、新键为默认值 → 迁移旧值到新键并告警；
+/// - 新旧都显式设置 → 新键优先，告警旧值被忽略；
+/// - 其余情况（旧键默认）→ 无动作。
+fn migrate_legacy_compression_ratio(cfg: &mut Config) {
+    let legacy = cfg.agent.compression_ratio;
+    let newv = cfg.context.compress_ratio;
+    if (legacy - default_compression_ratio()).abs() > 1e-9 {
+        if (newv - default_context_compress_ratio()).abs() < 1e-9 {
+            cfg.context.compress_ratio = legacy;
+            tracing::warn!(
+                "[agent].compression_ratio = {} 已迁移至 [context].compress_ratio（建议更新配置文件）",
+                legacy
+            );
+        } else {
+            tracing::warn!(
+                "[agent].compression_ratio = {} 已被 [context].compress_ratio = {} 取代，忽略旧值",
+                legacy,
+                newv
+            );
+        }
+    }
+}
+
 // ---- 默认值 ----
 
 fn default_model() -> String {
@@ -988,6 +1071,7 @@ impl Default for Config {
             debug: DebugConfig::default(),
             display: DisplayConfig::default(),
             agent: AgentConfig::default(),
+            context: ContextConfig::default(),
             provider_pool: ProviderPoolConfig::default(),
             channels: ChannelsConfig::default(),
             gateway: GatewayConfig::default(),
@@ -1018,6 +1102,9 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(ConfigError::Io(e)),
         };
+
+        // D23 迁移：旧 [agent].compression_ratio → [context].compress_ratio
+        migrate_legacy_compression_ratio(&mut cfg);
 
         // 2. 从 .env 加载所有 Provider 的 API Key
         //    格式: {PROVIDER_NAME_UPPER}_API_KEY=sk-xxx
@@ -1370,6 +1457,27 @@ impl Config {
             d.agent.command_require_confirm
         ));
         s.push('\n');
+
+        // ── Context 折叠配置（D23）──
+        s.push_str("# ── Context 折叠配置（D23，详见 docs/decisions/D23-context-fold.md）──\n");
+        s.push_str("[context]\n");
+        s.push_str("# 上下文窗口大小（token 估算口径）\n");
+        s.push_str(&format!(
+            "window_tokens = {}\n",
+            d.context.window_tokens
+        ));
+        s.push_str("# 压缩阈值比例（原 [agent].compression_ratio 迁移至此；兼容压缩路径自检阈值）\n");
+        s.push_str(&format!(
+            "compress_ratio = {}\n",
+            d.context.compress_ratio
+        ));
+        s.push_str("# 软 nudge 阈值（超过注入折叠引导 system 消息，每 3 轮最多一次）\n");
+        s.push_str(&format!(
+            "nudge_ratio = {}\n",
+            d.context.nudge_ratio
+        ));
+        s.push_str("# 硬兜底阈值（超过自动折叠最老可折叠范围）\n");
+        s.push_str(&format!("hard_ratio = {}\n\n", d.context.hard_ratio));
 
         // ── Provider Pool ──
         s.push_str("# ── Provider Pool 配置（熔断器）──\n");
@@ -1968,6 +2076,13 @@ mod tests {
             liteparse: LiteParseSettings::default(),
             knowledge: KnowledgeConfig::default(),
             jev: JevConfig::default(),
+            // D23 §2.6：[context] 节（窗口/软 nudge/硬兜底阈值）
+            context: ContextConfig {
+                window_tokens: 64000,
+                compress_ratio: 0.75,
+                nudge_ratio: 0.5,
+                hard_ratio: 0.85,
+            },
         };
 
         let toml_str = toml::to_string_pretty(&original).unwrap();
@@ -1991,6 +2106,11 @@ mod tests {
         );
         assert_eq!(restored.api.model, "deepseek-v4-flash");
         assert_eq!(restored.api.base_url, "https://custom.api.com");
+        // D23 §2.6：[context] 四键 roundtrip（窗口/压缩/软 nudge/硬兜底）
+        assert_eq!(restored.context.window_tokens, 64000);
+        assert!((restored.context.compress_ratio - 0.75).abs() < 1e-9);
+        assert!((restored.context.nudge_ratio - 0.5).abs() < 1e-9);
+        assert!((restored.context.hard_ratio - 0.85).abs() < 1e-9);
     }
 
     #[test]
@@ -2003,6 +2123,7 @@ mod tests {
             "[debug]",
             "[display]",
             "[agent]",
+            "[context]",
             "[provider_pool]",
             "[channels.wecom]",
             "[channels.wechat]",
@@ -2017,6 +2138,50 @@ mod tests {
         for section in &sections {
             assert!(template.contains(section), "模板应包含 section: {section}");
         }
+    }
+
+    /// D23 §2.6：[context] 节缺省时走 serde 默认（128000/0.8/0.6/0.9），
+    /// 模板生成包含注释化的 [context] 全键
+    #[test]
+    fn test_context_config_defaults_when_section_missing() {
+        // 只给 [api]，[context] 整节缺失 → 全部默认值
+        let toml_str = "[api]\nmodel = \"deepseek-v4-flash\"\n";
+        let cfg: Config = toml::from_str(toml_str).unwrap();
+        assert_eq!(cfg.context.window_tokens, 128000);
+        assert!((cfg.context.compress_ratio - 0.8).abs() < 1e-9);
+        assert!((cfg.context.nudge_ratio - 0.6).abs() < 1e-9);
+        assert!((cfg.context.hard_ratio - 0.9).abs() < 1e-9);
+
+        // 注释模板应带默认值与 D23 出处注释
+        let template = Config::generate_annotated_template();
+        assert!(template.contains("[context]"));
+        assert!(template.contains("window_tokens = 128000"));
+        assert!(template.contains("nudge_ratio = 0.6"));
+        assert!(template.contains("hard_ratio = 0.9"));
+        assert!(template.contains("D23"));
+    }
+
+    /// D23 迁移：旧 [agent].compression_ratio → [context].compress_ratio
+    /// （load() 内生效；此处直接测迁移函数三分支）
+    #[test]
+    fn test_legacy_compression_ratio_migration() {
+        // ① 旧键显式、新键默认 → 旧值迁移
+        let mut cfg = Config::default();
+        cfg.agent.compression_ratio = 0.65;
+        migrate_legacy_compression_ratio(&mut cfg);
+        assert!((cfg.context.compress_ratio - 0.65).abs() < 1e-9);
+
+        // ② 新旧都显式 → 新键优先，旧值忽略
+        let mut cfg = Config::default();
+        cfg.agent.compression_ratio = 0.65;
+        cfg.context.compress_ratio = 0.7;
+        migrate_legacy_compression_ratio(&mut cfg);
+        assert!((cfg.context.compress_ratio - 0.7).abs() < 1e-9);
+
+        // ③ 旧键默认 → 无动作
+        let mut cfg = Config::default();
+        migrate_legacy_compression_ratio(&mut cfg);
+        assert!((cfg.context.compress_ratio - 0.8).abs() < 1e-9);
     }
 
     #[test]

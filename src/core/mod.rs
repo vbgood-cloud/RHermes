@@ -1,12 +1,13 @@
 //! 核心基础设施模块
 //!
-//! 包含配置管理、三段式 Context 和路径管理器。
+//! 包含配置管理、折叠账本式 Context（D23）和路径管理器。
 
 pub use archive::archive_compression;
 pub use config::AgentConfig;
 pub use config::ApiConfig;
 pub use config::ChannelsConfig;
 pub use config::Config;
+pub use config::ContextConfig;
 pub use config::DisplayConfig;
 pub use config::GatewayConfig;
 pub use config::JevConfig;
@@ -26,14 +27,21 @@ pub use context::ApiMessage;
 pub use context::ApiToolCall;
 pub use context::ApiToolCallFunction;
 pub use context::Context;
+pub use context::ContextEntry;
 pub use context::ContextToolCall;
+pub use context::FoldBlock;
 pub use context::Message;
+pub use context_fold::clear_global_context;
+pub use context_fold::set_global_context;
+pub use context_fold::with_global_context;
+pub use context_fold::FoldStore;
 pub use path::PathManager;
 pub use prefix_cache::PrefixCacheManager;
 
 mod archive;
 mod config;
 mod context;
+mod context_fold;
 pub mod http_client;
 mod path;
 mod prefix_cache;

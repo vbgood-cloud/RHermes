@@ -1,6 +1,6 @@
 # RHermes — 终端 AI 编程 Agent（Rust）
 
-DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行工具调度、长期记忆与自主技能进化。
+DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）、并行工具调度、长期记忆与自主技能进化。
 
 - **入口**: `src/lib.rs` 提供 `run_default_app()`（通用 TUI），对应 `src/main.rs`
 - **部署**: 可移动模式 (`home/` 目录旁)，绿色部署
@@ -12,7 +12,7 @@ DeepSeek API 驱动的终端 AI Agent，三段式 Context 缓存优化、并行�
 |------|------|
 | `cargo build` | 编译 debug |
 | `cargo build --release` | 编译 release |
-| `cargo test` | 运行全部 325 个测试（323 单测 + 2 集成） |
+| `cargo test` | 运行全部 438 个测试（436 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
 
 ### 应用命令
 
@@ -33,7 +33,8 @@ src/
 ├── main.rs           通用 bin（转发 run_default_app）
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
-│   ├── context.rs    三段式 Context (prefix/log/scratch)
+│   ├── context.rs    Context 折叠账本 (D23: prefix 冻结 + entries + FoldBlock 可逆折叠)
+│   ├── context_fold.rs  FoldStore 持久化 (blocks.jsonl) + acp 全局句柄
 │   ├── archive.rs    上下文压缩事件归档 (compressions/YYYY-MM-DD.jsonl)
 │   ├── path.rs       PathManager (可移动模式)
 │   ├── prefix_cache.rs  前缀缓存管理器 (DeepSeek prefix cache)
@@ -51,9 +52,10 @@ src/
 │   └── task.rs       子 Agent 系统
 ├── api/              DeepSeek API 客户端 (同步/流式, 自动重试)
 ├── provider/         Provider Pool + 熔断器 + 加权轮询
-├── tools/            工具系统（共 33 个内置工具）
+├── tools/            工具系统（共 37 个内置工具）
 │   ├── registry.rs   注册表 + Tool trait + 参数定义
 │   ├── builtin.rs    内置工具实现 + kb_* 知识库工具
+│   ├── acp_tools.rs  上下文折叠四工具 (D23: compress/decompress/search_context/acp_status)
 │   ├── dispatcher.rs 并行调度器 (parallel-safe vs serial, 按 call_id 对齐)
 │   ├── office/       Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml)
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
@@ -84,8 +86,8 @@ src/
 - **测试**: `#[cfg(test)] mod tests { ... }` 内联在文件底部；使用 `tempfile` 做 IO 测试
 - **模块导出**: `mod.rs` 统一 `pub use` 重导出，模块内 `mod` 声明
 - **数据目录**: 可移动模式 `home/`；所有路径通过 `PathManager` 获取
-- **全局状态**: `tools::set_global_*()` 函数设置单例（config/skill_engine/display_config）
-- **性能**: 大文件只读头部/尾部；`read_file` 受 `max_chars` 限制；Context 自动压缩
+- **全局状态**: `tools::set_global_*()` 函数设置单例（config/skill_engine/display_config）；Context 全局句柄 `core::set_global_context()`（D23，供 acp 四工具）
+- **性能**: 大文件只读头部/尾部；`read_file` 受 `max_chars` 限制；Context 超窗自动折叠（D23 软 nudge + 硬兜底）
 - **临时诊断**: 诊断/探针脚本放系统临时目录（如 `%TEMP%`），**不放 `tests/`**——cargo 会把 `tests/` 下每个 `.rs` 编译为集成测试目标，临时文件的语法错误会阻断全量 `cargo test`
 - **敏感凭证**: 任何 API Key/Secret 不写入仓库文件（含测试、示例、日志）；临时验证走环境变量 + 运行时读取，用完即弃
 
@@ -98,6 +100,7 @@ src/
 - D20: edu 传输层可插拔（可行性验证） — 详见 [`docs/decisions/D20-edu-transport-split.md`](docs/decisions/D20-edu-transport-split.md)
 - D21: TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect + 渲染缓存） — 详见 [`docs/decisions/D21-tui-ratatui-030.md`](docs/decisions/D21-tui-ratatui-030.md)
 - D22: Portable 可移动性收口（运行时路径全部锚定 exe 目录 + package_portable.ps1） — 详见 [`docs/decisions/D22-portable-exe-anchoring.md`](docs/decisions/D22-portable-exe-anchoring.md)
+- D23: Context 折叠账本（billion-context 式可逆压缩：FoldBlock/四工具/混合触发/缓存计量） — 详见 [`docs/decisions/D23-context-fold.md`](docs/decisions/D23-context-fold.md)
 
 ### 构建产物部署（每次编译后必须执行）
 
