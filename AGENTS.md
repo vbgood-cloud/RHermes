@@ -12,7 +12,7 @@ DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）�
 |------|------|
 | `cargo build` | 编译 debug |
 | `cargo build --release` | 编译 release |
-| `cargo test` | 运行全部 438 个测试（436 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
+| `cargo test` | 运行全部 490 个测试（488 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
 
 ### 应用命令
 
@@ -70,7 +70,10 @@ src/
 ├── gateway/          守护进程模式
 ├── judge/            Jev 判断层 (D18: 门面 + 客户端 + 类型；纯增益非硬依赖, 失败即回退)
 ├── tui/             ratatui 终端 UI
-│   ├── mod.rs       主界面与事件循环 (~2400 行)
+│   ├── mod.rs       主界面与事件循环 (~3400 行)
+│   ├── command_registry.rs  命令注册表 (D24: 24 命令 + InputMode 状态机)
+│   ├── composer.rs  多行输入 composer (D24: 软折行/粘贴/历史)
+│   ├── selection.rs 选择弹窗 (D24: /model use 提供商切换)
 │   ├── markdown.rs  Markdown 渲染 (pulldown-cmark)
 │   └── render_cache.rs  渲染缓存 (D21)
 ├── debug.rs          调试日志缓冲区
@@ -101,6 +104,7 @@ src/
 - D21: TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect + 渲染缓存） — 详见 [`docs/decisions/D21-tui-ratatui-030.md`](docs/decisions/D21-tui-ratatui-030.md)
 - D22: Portable 可移动性收口（运行时路径全部锚定 exe 目录 + package_portable.ps1） — 详见 [`docs/decisions/D22-portable-exe-anchoring.md`](docs/decisions/D22-portable-exe-anchoring.md)
 - D23: Context 折叠账本（billion-context 式可逆压缩：FoldBlock/四工具/混合触发/缓存计量） — 详见 [`docs/decisions/D23-context-fold.md`](docs/decisions/D23-context-fold.md)
+- D24: TUI Codex CLI 化 P1-P3（命令注册表 / 多行 composer / 命令面板与选择弹窗） — 详见 [`docs/decisions/D24-tui-codex-p123.md`](docs/decisions/D24-tui-codex-p123.md)
 
 ### 构建产物部署（每次编译后必须执行）
 

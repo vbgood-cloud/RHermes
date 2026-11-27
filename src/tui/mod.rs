@@ -5,11 +5,15 @@
 
 pub mod channel;
 pub mod command_registry;
+mod composer;
 mod markdown;
 mod qrcode;
 mod render_cache;
+mod selection;
 pub use command_registry::{CommandEntry, CommandSource, LookupResult};
+pub use composer::Composer;
 pub use qrcode::render_ascii_qr;
+pub use selection::{SelectionItem, SelectionPopup};
 
 use std::io::{self, stdout};
 use std::time::{Duration, Instant};
@@ -18,18 +22,19 @@ use chrono::Local;
 
 use crossterm::{
     cursor::Show,
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind},
+    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{
-        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+        Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+        Wrap,
     },
 };
 use tokio::sync::mpsc;
@@ -188,10 +193,8 @@ impl Stats {
 pub struct App {
     /// 对话历史
     pub messages: Vec<Message>,
-    /// 当前输入缓冲区
-    input: String,
-    /// 输入区域的光标位置
-    cursor_pos: usize,
+    /// 当前输入缓冲区（P2：多行 composer，取代单行 input + cursor_pos）
+    pub composer: Composer,
     /// 主面板滚动偏移
     scroll_offset: usize,
     /// 实时统计
@@ -285,8 +288,10 @@ pub struct App {
     last_provider_meta: Option<crate::api::ProviderMeta>,
     /// 是否展示思考流（默认开启，/thinking 命令切换）
     show_thinking: bool,
-    /// 输入模式状态机（P1 骨架：Normal 全行为；Palette/Selection 为 P3 预留）
+    /// 输入模式状态机（P1 骨架：Normal 全行为；Palette 预留；Selection 已由 P3 接线）
     input_mode: InputMode,
+    /// P3 通用选择弹窗（Some 时输入区上方渲染，input_mode 应为 Selection）
+    selection: Option<SelectionPopup>,
 
     // ---- 渲染缓存（P2b：避免每帧重复解析 Markdown / 重复计算行数） ----
     /// 消息渲染缓存：key = 消息内容指纹 + 宽度
@@ -295,9 +300,10 @@ pub struct App {
 
 /// 输入模式状态机（P1 Codex 化骨架）
 ///
-/// - [`InputMode::Normal`]：主输入模式（承载现有全部键位行为）
-/// - [`InputMode::Palette`]：命令面板模式（P3 扩展，本阶段空置）
-/// - [`InputMode::Selection`]：选择模式（P3 扩展，本阶段空置）
+/// - [`InputMode::Normal`]：主输入模式（承载现有全部键位行为；命令面板是其内的覆盖层，由
+///   `cmd_suggestions` 驱动，不切换模式——composer 焦点共存）
+/// - [`InputMode::Palette`]：命令面板模式（预留；当前与 Normal 行为一致）
+/// - [`InputMode::Selection`]：选择模式（P3：选择弹窗接管 ↑↓/Enter/Esc/数字，其余键忽略）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
     Normal,
@@ -367,8 +373,7 @@ impl App {
             tool_call_counter: 0,
             skill_engine,
             messages: saved_messages,
-            input: String::new(),
-            cursor_pos: 0,
+            composer: Composer::new("输入消息，/ 查看命令…"),
             scroll_offset: 0,
             stats: Stats::default(),
             running: false,
@@ -399,6 +404,7 @@ impl App {
             last_provider_meta: None,
             show_thinking: true,
             input_mode: InputMode::Normal,
+            selection: None,
             render_cache: crate::tui::render_cache::RenderCache::default(),
         };
         app.stats.mode = mode.to_string();
@@ -736,7 +742,13 @@ impl App {
     pub async fn run(&mut self) -> io::Result<()> {
         enable_raw_mode()?;
         let mut stdout = stdout();
-        execute!(stdout, EnterAlternateScreen, event::EnableMouseCapture)?;
+        // bracketed paste：进入时启用（多行粘贴以 Event::Paste 整体送达，不误触提交）
+        execute!(
+            stdout,
+            EnterAlternateScreen,
+            event::EnableMouseCapture,
+            EnableBracketedPaste
+        )?;
 
         let backend = CrosstermBackend::new(stdout);
         let mut terminal = Terminal::new(backend)?;
@@ -771,16 +783,22 @@ impl App {
                         }
                         _ => {}
                     },
+                    // 括号粘贴：多行文本整体插入（含换行），不触发提交
+                    Event::Paste(text) => {
+                        self.handle_paste(text);
+                    }
                     _ => {}
                 }
             }
         }
 
+        // 退出恢复：与进入序列对应（DisableBracketedPaste 在 Show 前，一并恢复）
         disable_raw_mode()?;
         execute!(
             terminal.backend_mut(),
             LeaveAlternateScreen,
             event::DisableMouseCapture,
+            DisableBracketedPaste,
             Show
         )?;
         terminal.show_cursor()?;
@@ -933,13 +951,27 @@ impl App {
     /// 未知斜杠命令给相近命令建议（P1 新语义，不外发、保留输入）→
     /// 本地命令分发 → 普通消息兜底（/plan 包装 + router/cmd_tx/模拟三路径）→
     /// 输入历史维护。
-    fn handle_submit(&mut self) {
+    fn handle_submit(&mut self, text: String) {
         if self.running {
             return;
         }
-        let input = self.input.trim().to_string();
+        let input = text.trim().to_string();
         if input.is_empty() {
             return;
+        }
+
+        // P3：/model use 无参数形态 → 弹窗选择提供商（在 router 转发之前拦截）。
+        // 构建失败（配置加载失败 / 无可用 provider）时降级走原转发路径，语义不变；
+        // 弹窗打开时 composer 不清空（Esc 取消后回到原输入态）。
+        if self.tui_router_mode
+            && self.channel_inbound_tx.is_some()
+            && input == "/model use"
+        {
+            if let Some(popup) = self.build_provider_selection() {
+                self.selection = Some(popup);
+                self.input_mode = InputMode::Selection;
+                return;
+            }
         }
 
         // router 模式：agent 相关命令转发给 SessionRouter（与外部通道一致）
@@ -959,7 +991,7 @@ impl App {
                     self.messages.push(Message::user(&input));
                     let _ = tx.send(InboundMessage::new("tui", "local", input.clone()));
                     // 输入历史维护（与正常路径一致）
-                    let trimmed = self.input.trim().to_string();
+                    let trimmed = input.clone();
                     if !trimmed.is_empty() {
                         self.input_history.push(trimmed);
                         if self.input_history.len() > 50 {
@@ -967,8 +999,7 @@ impl App {
                         }
                     }
                     self.history_idx = self.input_history.len();
-                    self.input.clear();
-                    self.cursor_pos = 0;
+                    self.composer.set_text("");
                     self.cmd_suggestions.clear();
                     self.suggestion_idx = 0;
                     return;
@@ -1007,7 +1038,7 @@ impl App {
         }
 
         // 保存到输入历史（最多 50 条）
-        let trimmed = self.input.trim().to_string();
+        let trimmed = input.clone();
         if !trimmed.is_empty() {
             self.input_history.push(trimmed);
             if self.input_history.len() > 50 {
@@ -1015,10 +1046,17 @@ impl App {
             }
         }
         self.history_idx = self.input_history.len();
-        self.input.clear();
-        self.cursor_pos = 0;
+        self.composer.set_text("");
         self.cmd_suggestions.clear();
         self.suggestion_idx = 0;
+    }
+
+    /// 括号粘贴入口（Event::Paste）：截断到 100_000 字符后插入 composer。
+    /// 多行粘贴可含换行，**绝不触发提交**（提交只走 Enter）。
+    fn handle_paste(&mut self, text: String) {
+        const PASTE_MAX_CHARS: usize = 100_000;
+        let truncated: String = text.chars().take(PASTE_MAX_CHARS).collect();
+        self.composer.paste(&truncated);
     }
 
     /// 按 TUI 本地命令分发（原 Enter 臂 `match input.as_str()` 的各命令臂）。
@@ -1705,7 +1743,8 @@ impl App {
         let mut text = String::from(
             "快捷键:
   Enter         — 提交输入
-  ↑ / ↓         — 有命令建议时选择建议，否则浏览输入历史
+  Shift+Enter / Ctrl+J — 换行（多行输入）
+  ↑ / ↓         — 有命令建议时选择建议；多行时先在行间移动光标（首行↑/末行↓才浏览历史）
   Tab           — 命令补全 / 循环切换建议
   PageUp/PgDn   — 滚动对话（每次 10 行）
   ←→ / Home/End — 移动光标（按字符）
@@ -1737,6 +1776,8 @@ impl App {
                 ));
             }
         }
+        // P3：选择弹窗提示
+        text.push_str("\n\n提示:\n  /model use（不带参数）— 弹窗选择提供商");
         // 去掉末尾多余换行
         while text.ends_with('\n') {
             text.pop();
@@ -1757,16 +1798,102 @@ impl App {
     // ---- 键盘事件 ----
 
     fn handle_key(&mut self, key: KeyEvent) {
-        // P1 状态机骨架：按输入模式分流（Palette/Selection 为 P3 扩展预留）
+        // P1 状态机：按输入模式分流（P3 接线 Selection：选择弹窗接管按键）
         match self.input_mode {
-            InputMode::Normal => self.handle_key_normal(key),
-            InputMode::Palette | InputMode::Selection => {
-                // P3：命令面板 / 选择模式的按键处理（本阶段空置，不接 UI）
+            // 命令面板是 Normal 模式内的覆盖层（由 cmd_suggestions 驱动，不切模式），
+            // Palette 预留位保持与 Normal 一致的行为
+            InputMode::Normal | InputMode::Palette => self.handle_key_normal(key),
+            InputMode::Selection => self.handle_key_selection(key),
+        }
+    }
+
+    /// Selection 模式按键处理（P3：选择弹窗接管）：
+    /// ↑↓ 循环移动 · Enter 确认 · Esc 取消 · 数字 1-9 直达并确认 · 其余键忽略。
+    /// 弹窗意外缺失时回 Normal 防死锁。
+    fn handle_key_selection(&mut self, key: KeyEvent) {
+        if self.selection.is_none() {
+            // 状态不一致（不应发生）：直接回 Normal，避免按键黑洞
+            self.input_mode = InputMode::Normal;
+            return;
+        }
+        match key.code {
+            KeyCode::Up => {
+                if let Some(popup) = self.selection.as_mut() {
+                    popup.move_up();
+                }
+            }
+            KeyCode::Down => {
+                if let Some(popup) = self.selection.as_mut() {
+                    popup.move_down();
+                }
+            }
+            KeyCode::Enter => self.confirm_selection(),
+            KeyCode::Esc => self.cancel_selection(),
+            // 数字键 1-9 直达：越界忽略（不关弹窗不误触）；带修饰键（如 Ctrl+数字）不响应
+            KeyCode::Char(c) if c.is_ascii_digit() && c != '0' && key.modifiers.is_empty() => {
+                let idx = (c as u8 - b'1') as usize;
+                let valid = self
+                    .selection
+                    .as_ref()
+                    .map_or(false, |p| idx < p.len());
+                if valid {
+                    if let Some(popup) = self.selection.as_mut() {
+                        popup.select_index(idx);
+                    }
+                    self.confirm_selection();
+                }
+            }
+            _ => {} // 其余键忽略（不透传到 composer）
+        }
+    }
+
+    /// P3 选择弹窗确认：把选中项作为 `/model use {name}` 发给 router，
+    /// 关闭弹窗回 Normal、清空 composer（与正常提交一致）、推 system 提示。
+    fn confirm_selection(&mut self) {
+        let name = match self
+            .selection
+            .as_ref()
+            .and_then(|popup| popup.selected_item())
+        {
+            Some(item) => item.label.clone(),
+            None => {
+                // 空列表防御：直接关闭
+                self.selection = None;
+                self.input_mode = InputMode::Normal;
+                return;
+            }
+        };
+        self.selection = None;
+        self.input_mode = InputMode::Normal;
+
+        match &self.channel_inbound_tx {
+            Some(tx) => {
+                let _ = tx.send(InboundMessage::new(
+                    "tui",
+                    "local",
+                    format!("/model use {name}"),
+                ));
+                // 与正常提交一致：清空输入与建议
+                self.composer.set_text("");
+                self.cmd_suggestions.clear();
+                self.suggestion_idx = 0;
+                self.messages.push(Message::system(format!(
+                    " ◇ 已选择提供商: {name}（切换中…）"
+                )));
+            }
+            None => {
+                // 无发送通道（理论不可达：开弹窗前置校验过）；仅关闭弹窗
             }
         }
     }
 
-    /// Normal 模式按键处理（原有全部键位行为）
+    /// P3 选择弹窗取消（Esc）：仅关弹窗回 Normal，composer 原样保留。
+    fn cancel_selection(&mut self) {
+        self.selection = None;
+        self.input_mode = InputMode::Normal;
+    }
+
+    /// Normal 模式按键处理（P2：单行 input → 多行 composer；历史浏览语义保持）
     fn handle_key_normal(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') if key.modifiers == KeyModifiers::CONTROL => {
@@ -1775,45 +1902,59 @@ impl App {
                 self.should_quit = true;
             }
 
-            KeyCode::Enter => self.handle_submit(),
+            // ---- Shift+Enter：换行（多行输入） ----
+            // 不启用 kitty keyboard protocol（部分终端不支持且会改变全部按键编码）；
+            // 拿不到 Shift+Enter 的终端统一用 Ctrl+J 换行。
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.composer.newline();
+            }
 
-            // ---- 退格：按字符删除 ----
+            // ---- Enter：提交（取 composer 全文快照；保留路径不清空输入） ----
+            // P3 命令面板确认：面板可见且输入为裸 '/' 或以空格结尾时，
+            // Enter 只补全高亮命令、不提交（让用户继续补参数）
+            KeyCode::Enter => {
+                if self.palette_confirm_completes_only() {
+                    return;
+                }
+                let text = self.composer.text();
+                self.handle_submit(text);
+            }
+
+            // ---- Ctrl+J：换行（Shift+Enter 的兜底键位） ----
+            KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.composer.newline();
+            }
+
+            // ---- 退格：按字符删除（行首则与上一行合并） ----
             KeyCode::Backspace => {
-                if self.cursor_pos > 0 {
-                    let mut chars: Vec<char> = self.input.chars().collect();
-                    chars.remove(self.cursor_pos - 1);
-                    self.input = chars.into_iter().collect();
-                    self.cursor_pos -= 1;
-                    // 退格时不触发自动补全，等用户输入下一字符
-                    self.cmd_suggestions.clear();
-                    self.just_autocompleted = false;
-                }
+                self.composer.backspace();
+                // 退格时不触发自动补全，等用户输入下一字符
+                self.cmd_suggestions.clear();
+                self.just_autocompleted = false;
             }
 
-            // ---- 删除：按字符删除 ----
+            // ---- 删除：按字符删除（行尾则与下一行合并） ----
             KeyCode::Delete => {
-                let char_count = self.input.chars().count();
-                if self.cursor_pos < char_count {
-                    let mut chars: Vec<char> = self.input.chars().collect();
-                    chars.remove(self.cursor_pos);
-                    self.input = chars.into_iter().collect();
-                }
+                self.composer.delete();
             }
 
-            // ---- ↑↓ 浏览输入历史，PageUp/Down 滚动对话 ----
+            // ---- ↑↓：命令建议选择 → composer 行间移动 → 输入历史 ----
             KeyCode::Up => {
                 if !self.cmd_suggestions.is_empty() {
                     // 命令补全模式：向上选择
                     let len = self.cmd_suggestions.len();
                     self.suggestion_idx = (self.suggestion_idx + len - 1) % len;
+                } else if self.composer.row() > 0 {
+                    // 多行时先在行间移动光标
+                    self.composer.up();
                 } else {
-                    // ↑：浏览输入历史（上一条）
+                    // 光标在首行再按 ↑：浏览输入历史（上一条）
                     if !self.input_history.is_empty() {
                         if self.history_idx > 0 {
                             self.history_idx -= 1;
                         }
-                        self.input = self.input_history[self.history_idx].clone();
-                        self.cursor_pos = self.input.chars().count();
+                        self.composer
+                            .set_text(&self.input_history[self.history_idx]);
                     }
                 }
             }
@@ -1822,17 +1963,21 @@ impl App {
                     // 命令补全模式：向下选择
                     let len = self.cmd_suggestions.len();
                     self.suggestion_idx = (self.suggestion_idx + 1) % len;
+                } else if self.composer.row() + 1 < self.composer.line_count() {
+                    // 多行时先在行间移动光标
+                    self.composer.down();
                 } else {
-                    // ↓：浏览输入历史（下一条）
-                    if !self.input_history.is_empty() && self.history_idx < self.input_history.len()
+                    // 光标在末行再按 ↓：浏览输入历史（下一条；越界则清空输入）
+                    if !self.input_history.is_empty()
+                        && self.history_idx < self.input_history.len()
                     {
                         self.history_idx += 1;
                         if self.history_idx < self.input_history.len() {
-                            self.input = self.input_history[self.history_idx].clone();
+                            self.composer
+                                .set_text(&self.input_history[self.history_idx]);
                         } else {
-                            self.input.clear();
+                            self.composer.set_text("");
                         }
-                        self.cursor_pos = self.input.chars().count();
                     }
                 }
             }
@@ -1841,15 +1986,10 @@ impl App {
             KeyCode::PageDown => self.scroll_offset = self.scroll_offset.saturating_sub(10),
 
             // ---- 光标移动（按字符，非字节） ----
-            KeyCode::Left => self.cursor_pos = self.cursor_pos.saturating_sub(1),
-            KeyCode::Right => {
-                let char_count = self.input.chars().count();
-                if self.cursor_pos < char_count {
-                    self.cursor_pos += 1;
-                }
-            }
-            KeyCode::Home => self.cursor_pos = 0,
-            KeyCode::End => self.cursor_pos = self.input.chars().count(),
+            KeyCode::Left => self.composer.left(),
+            KeyCode::Right => self.composer.right(),
+            KeyCode::Home => self.composer.home(),
+            KeyCode::End => self.composer.end(),
 
             // ---- 命令补全：Tab 补全 / 循环 ----
             KeyCode::Tab => {
@@ -1858,24 +1998,20 @@ impl App {
                 }
                 // 如果当前输入和选中的命令不完全匹配，直接补全
                 let selected = self.cmd_suggestions[self.suggestion_idx];
-                if self.input != selected {
-                    self.input = selected.to_string();
-                    self.cursor_pos = self.input.chars().count();
+                if self.composer.text() != selected {
+                    self.composer.set_text(selected);
                     self.update_suggestions();
                     return;
                 }
                 // 已完全匹配，Tab 切换到下一条
                 self.suggestion_idx = (self.suggestion_idx + 1) % self.cmd_suggestions.len();
                 let next = self.cmd_suggestions[self.suggestion_idx];
-                self.input = next.to_string();
-                self.cursor_pos = self.input.chars().count();
+                self.composer.set_text(next);
             }
 
-            // ---- 字符输入（按字符索引插入） ----
+            // ---- 字符输入（按字符插入） ----
             KeyCode::Char(ch) => {
-                let byte_pos = self.char_to_byte(self.cursor_pos);
-                self.input.insert(byte_pos, ch);
-                self.cursor_pos += 1;
+                self.composer.insert_char(ch);
                 self.update_suggestions();
             }
 
@@ -1885,9 +2021,81 @@ impl App {
 
     // ---- 命令补全 ----
 
+    /// P3 命令面板「确认只补不交」：面板可见且输入为裸 '/' 或以空格结尾时，
+    /// Enter 补全当前高亮命令并保持未提交状态（返回 true = 已处理，不走提交路径）。
+    /// 其余情形返回 false，Enter 保持 P1 提交语义。
+    fn palette_confirm_completes_only(&mut self) -> bool {
+        if self.cmd_suggestions.is_empty() {
+            return false;
+        }
+        let text = self.composer.text();
+        // 裸 '/' + Enter → 补全高亮项；命令后空格 + Enter → 同样只补（用户正在补参数）
+        if text == "/" || text.ends_with(' ') {
+            let idx = self
+                .suggestion_idx
+                .min(self.cmd_suggestions.len().saturating_sub(1));
+            let selected = self.cmd_suggestions[idx];
+            self.composer.set_text(selected);
+            self.update_suggestions();
+            return true;
+        }
+        false
+    }
+
+    /// P3：构建提供商选择弹窗（/model use 无参数形态）。
+    /// 现读 config（Config::load，router 每次切换后保存过，比 current_config 新鲜），
+    /// 过滤规则与 router render_model_list 一致：api_key 非空 或 名为 ollama/lmstudio；
+    /// 按名排序；当前 default_provider 的 hint 追加 " ★"。
+    /// 配置加载失败或无可用 provider 返回 None（调用方降级走原转发路径）。
+    fn build_provider_selection(&self) -> Option<SelectionPopup> {
+        let cfg = Config::load(&self.config_path).ok()?;
+        // 过滤 + 取名（HashMap 无序 → 排序保证稳定展示）
+        let mut names: Vec<String> = cfg
+            .providers
+            .iter()
+            .filter(|(name, p)| {
+                !p.api_key.is_empty() || matches!(name.as_str(), "ollama" | "lmstudio")
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        names.sort();
+        let items: Vec<SelectionItem> = names
+            .iter()
+            .map(|name| {
+                let model = cfg
+                    .providers
+                    .get(name)
+                    .and_then(|p| p.model.clone())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| "-".to_string());
+                let hint = if *name == cfg.agent.default_provider {
+                    format!("{model} ★")
+                } else {
+                    model
+                };
+                SelectionItem {
+                    label: name.clone(),
+                    hint,
+                }
+            })
+            .collect();
+        Some(SelectionPopup::new("选择提供商", items))
+    }
+
     /// 更新命令建议列表（唯一匹配时自动补全）
     fn update_suggestions(&mut self) {
-        let input = self.input.trim();
+        // 取 composer 全文快照再 trim（局部 String，避免与下方 set_text 的借用冲突）
+        let text = self.composer.text();
+        // P3：命令面板只在 composer 单逻辑行时出现（多行输入是正文编辑，不弹面板）
+        if self.composer.line_count() > 1 {
+            self.cmd_suggestions.clear();
+            self.suggestion_idx = 0;
+            return;
+        }
+        let input = text.trim();
         if input.starts_with('/') && input.len() > 1 {
             let lower = input.to_lowercase();
             // 先按前缀匹配，再按 contains 匹配
@@ -1913,8 +2121,8 @@ impl App {
             }
             if matches.len() == 1 && !self.just_autocompleted && input.len() < matches[0].len() {
                 // 唯一匹配 + 未刚补全 + 输入比匹配短 → 自动补全
-                self.input = matches[0].to_string();
-                self.cursor_pos = self.input.chars().count();
+                // （set_text 光标落文本末尾，与旧 cursor_pos = 全文长度一致）
+                self.composer.set_text(matches[0]);
                 self.cmd_suggestions.clear();
                 self.just_autocompleted = true;
                 return;
@@ -1937,56 +2145,36 @@ impl App {
         }
     }
 
-    // ---- 字符索引 ↔ 字节偏移 转换 ----
-
-    /// 将字符索引转换为字节偏移（用于 String::insert）
-    fn char_to_byte(&self, char_pos: usize) -> usize {
-        self.input
-            .chars()
-            .take(char_pos)
-            .map(|c| c.len_utf8())
-            .sum()
-    }
-
-    /// 获取当前光标前的文本的**显示宽度**（用于终端光标定位）
-    /// 中文等宽字符占 2 列，英文占 1 列
-    fn visual_cursor_x(&self) -> usize {
-        self.input
-            .chars()
-            .take(self.cursor_pos)
-            .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
-            .sum()
-    }
-
     // ---- 渲染 ----
 
     fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        // composer 高度：软折行可视行数（限 1..8）+ 边框上下 2 行
+        // 可用内宽 = 区域宽 - 左右边框 2 列
+        let avail_width = area.width.saturating_sub(2);
+        let composer_h = (self.composer.visual_height(avail_width).clamp(1, 8) + 2) as u16;
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(1),
                 Constraint::Min(1),
                 Constraint::Length(2),
-                Constraint::Length(1),
+                Constraint::Length(composer_h),
             ])
             .split(area);
 
         self.render_title_bar(frame, chunks[0]);
         self.render_main_panel(frame, chunks[1]);
         self.render_stats_bar(frame, chunks[2]);
-        // 命令补全弹窗（位于输入栏上方）
+        // 命令面板弹窗（P3 Codex 风格，锚定输入栏上方；宽高由弹窗内部计算）
         if !self.cmd_suggestions.is_empty() {
-            let height = (self.cmd_suggestions.len() as u16).min(8);
-            let popup_area = Rect {
-                x: chunks[3].x,
-                y: chunks[3].y.saturating_sub(height),
-                width: 44,
-                height,
-            };
-            self.render_suggestion_popup(frame, popup_area);
+            self.render_suggestion_popup(frame, chunks[3]);
         }
         self.render_input_bar(frame, chunks[3]);
+        // P3：通用选择弹窗（/model use 等）最后渲染，Clear 清背景压在最上层
+        if let Some(popup) = &self.selection {
+            popup.render(frame, chunks[3]);
+        }
     }
 
     fn render_title_bar(&self, frame: &mut Frame, area: Rect) {
@@ -2362,62 +2550,90 @@ impl App {
         frame.render_widget(bar, area);
     }
 
-    /// 命令补全弹窗（纵向列表，显示在输入栏上方）
+    /// 命令面板弹窗（P3 Codex 风格，锚定输入栏上方）
+    ///
+    /// - 每行 `› /命令名  描述`：名称 Cyan、描述 DarkGray；
+    ///   选中行反显（Cyan 粗体 + DarkGray 底，描述降 Gray 保可读）
+    /// - Router 命令描述前加 "→ " 前缀标示转发
+    /// - 宽 = min(终端宽-2, 64)，高 = min(条数, 8)+2（超 8 条内部滚动，▲/▼ 指示）
+    /// - `area` 为输入栏（composer）矩形，弹窗挂在其正上方；composer 焦点共存
     fn render_suggestion_popup(&self, frame: &mut Frame, area: Rect) {
         if self.cmd_suggestions.is_empty() {
             return;
         }
-        let idx = self.suggestion_idx.min(self.cmd_suggestions.len() - 1);
+        // 数据：由 cmd_suggestions 查注册表取完整条目（保持 update_suggestions 的精确优先序）
+        let entries: Vec<&CommandEntry> = self
+            .cmd_suggestions
+            .iter()
+            .filter_map(|name| command_registry::commands().iter().find(|e| e.name == *name))
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let idx = self.suggestion_idx.min(entries.len() - 1);
 
-        // 构建纵向列表（命令 + 说明）
+        // 面积：宽 min(终端宽-2, 64)，高 min(条数, 8)+2，锚在输入区上方
+        let width = area.width.saturating_sub(2).min(64);
+        let visible = entries.len().min(8);
+        let height = visible as u16 + 2;
+        let popup_area = Rect {
+            x: area.x,
+            y: area.y.saturating_sub(height),
+            width,
+            height,
+        };
+
+        // 滚动窗口：保证选中行始终可见
+        let top = if idx >= visible {
+            idx + 1 - visible
+        } else {
+            0
+        };
+
         let mut lines = Vec::new();
-        for (i, cmd) in self.cmd_suggestions.iter().enumerate() {
-            // 查找命令对应的说明（P1：统一注册表）
-            let desc = command_registry::commands()
-                .iter()
-                .find(|e| e.name == *cmd)
-                .map(|e| e.description)
-                .unwrap_or("");
-
-            let style = if i == idx {
+        for (row, entry) in entries.iter().enumerate().skip(top).take(visible) {
+            let selected = row == idx;
+            // Router 命令描述加 "→ " 前缀标示转发
+            let desc = if entry.source == CommandSource::Router {
+                format!("→ {}", entry.description)
+            } else {
+                entry.description.to_string()
+            };
+            // 选中行反显：Cyan 粗体 + DarkGray 底（描述降 Gray 保可读）
+            let name_style = if selected {
                 Style::default()
                     .fg(Color::Cyan)
                     .bg(Color::DarkGray)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::White)
+                Style::default().fg(Color::Cyan)
             };
-
-            let prefix = if i == idx { "▶" } else { " " };
+            let desc_style = if selected {
+                Style::default().fg(Color::Gray).bg(Color::DarkGray)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
             lines.push(Line::from(vec![
-                Span::styled(format!("{} {}", prefix, cmd), style),
-                Span::styled(
-                    format!("  — {}", desc),
-                    Style::default().fg(Color::DarkGray),
-                ),
+                Span::styled(format!("› {}", entry.name), name_style),
+                Span::styled(format!("  {desc}"), desc_style),
             ]));
         }
 
-        // 计算弹窗宽度（命令 + 描述 + 边距）
-        let max_width = lines
-            .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.len()).sum::<usize>())
-            .max()
-            .unwrap_or(30)
-            .min(60) as u16;
-
-        let popup_area = Rect {
-            x: area.x,
-            y: area.y,
-            width: max_width + 4, // +4 for borders
-            height: area.height,
-        };
-
-        let block = Block::default()
+        // 边框 + 标题（右侧对齐挂滚动指示：▲ 上方还有 / ▼ 下方还有）
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::DarkGray))
-            .title(" 命令 ")
-            .title_alignment(Alignment::Left);
+            .title(" 命令 ");
+        if top > 0 || top + visible < entries.len() {
+            let mut indicator = String::new();
+            if top > 0 {
+                indicator.push('▲');
+            }
+            if top + visible < entries.len() {
+                indicator.push('▼');
+            }
+            block = block.title(Line::from(indicator).right_aligned());
+        }
 
         let bar = Paragraph::new(Text::from(lines))
             .block(block)
@@ -2661,45 +2877,9 @@ impl App {
         }
     }
 
+    /// 输入栏渲染：整体委托 composer（边框 + 软折行内容 + 可视光标 + 内部滚动）
     fn render_input_bar(&self, frame: &mut Frame, area: Rect) {
-        let input_style = if self.running {
-            Style::default()
-                .fg(Color::Gray)
-                .bg(Color::Black)
-                .add_modifier(Modifier::DIM)
-        } else {
-            Style::default().fg(Color::White).bg(Color::Black)
-        };
-
-        let content = if self.running {
-            Line::from(Span::styled(
-                " 等待响应...",
-                Style::default().fg(Color::Gray),
-            ))
-        } else if self.input.is_empty() {
-            Line::from(Span::styled(
-                " > 输入消息...",
-                Style::default().fg(Color::DarkGray),
-            ))
-        } else {
-            Line::from(vec![
-                Span::styled(" > ", Style::default().fg(Color::Green)),
-                Span::raw(&self.input),
-            ])
-        };
-
-        let bar = Paragraph::new(content).style(input_style);
-        frame.render_widget(bar, area);
-
-        if !self.running {
-            let visual_x = 3 + self.visual_cursor_x(); // " > " = 3 列
-            let cursor_x = visual_x as u16;
-            let cursor_y = area.y;
-            frame.set_cursor_position(ratatui::layout::Position::new(
-                area.x + cursor_x.min(area.width.saturating_sub(1)),
-                cursor_y,
-            ));
-        }
+        self.composer.render(frame, area, self.running);
     }
 }
 
@@ -2713,9 +2893,28 @@ mod tests {
     use crate::tools::ToolDispatcher;
     use crate::tools::ToolRegistry;
     use crossterm::event::KeyEvent;
+    use ratatui::buffer::CellWidth;
 
     fn test_dispatcher() -> ToolDispatcher {
         ToolDispatcher::new(ToolRegistry::new())
+    }
+
+    /// 提取整个 Buffer 的文本（跳过双宽 CJK 续格：被 reset 成 " "，按 ratatui Debug 的
+    /// skip 步进逻辑跳过），用于渲染冒烟断言。
+    fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+        let width = buffer.area.width as usize;
+        let mut out = String::new();
+        for row in buffer.content.chunks(width) {
+            let mut skip: u16 = 0;
+            for c in row {
+                if skip == 0 {
+                    out.push_str(c.symbol());
+                }
+                skip = std::cmp::max(skip, c.cell_width()).saturating_sub(1);
+            }
+            out.push('\n');
+        }
+        out
     }
 
     #[test]
@@ -2751,8 +2950,8 @@ mod tests {
         );
         assert!(!app.should_quit);
         assert!(!app.running);
-        assert!(app.input.is_empty());
-        assert_eq!(app.cursor_pos, 0);
+        assert!(app.composer.is_empty());
+        assert_eq!((app.composer.row(), app.composer.col()), (0, 0));
         assert_eq!(app.scroll_offset, 0);
     }
 
@@ -2806,14 +3005,13 @@ mod tests {
             PathBuf::from(""),
             Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
         );
-        app.input = "hello".into();
-        app.cursor_pos = 5;
+        app.composer.set_text("hello");
 
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
         // 没有 API 时回到模拟模式
-        assert!(app.input.is_empty());
-        assert_eq!(app.cursor_pos, 0);
+        assert!(app.composer.is_empty());
+        assert_eq!((app.composer.row(), app.composer.col()), (0, 0));
         // welcome + tools + user + assistant(simulated) ≥ 3
         assert!(app.messages.len() >= 3);
         assert!(app.messages.iter().any(|m| m.content.contains("hello")));
@@ -2850,8 +3048,8 @@ mod tests {
             Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
         );
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert_eq!(app.input, "a");
-        assert_eq!(app.cursor_pos, 1);
+        assert_eq!(app.composer.text(), "a");
+        assert_eq!(app.composer.col(), 1);
     }
 
     #[test]
@@ -2918,19 +3116,19 @@ mod tests {
     #[test]
     fn test_submit_local_command_not_forwarded() {
         let (mut app, mut rx) = test_router_app();
-        app.input = "/version".into();
+        app.composer.set_text("/version");
         submit(&mut app);
         // 本地命令：不外发
         assert!(rx.try_recv().is_err(), "Local 命令不应外发到 channel");
         // 版本消息已上屏，输入已清空
         assert!(app.messages.iter().any(|m| m.content.contains("RHermes v")));
-        assert!(app.input.is_empty());
+        assert!(app.composer.is_empty());
     }
 
     #[test]
     fn test_submit_router_command_forwards() {
         let (mut app, mut rx) = test_router_app();
-        app.input = "/model set glm-4.7".into();
+        app.composer.set_text("/model set glm-4.7");
         submit(&mut app);
         let msg = rx.try_recv().expect("Router 命令应外发到 channel");
         assert_eq!(msg.channel, "tui");
@@ -2938,26 +3136,26 @@ mod tests {
         assert_eq!(msg.content, "/model set glm-4.7");
         // 历史已记录、输入已清空
         assert_eq!(app.input_history.last().map(String::as_str), Some("/model set glm-4.7"));
-        assert!(app.input.is_empty());
+        assert!(app.composer.is_empty());
     }
 
     #[test]
     fn test_submit_unknown_slash_gives_suggestions_and_keeps_input() {
         let (mut app, mut rx) = test_router_app();
-        app.input = "/conf".into();
+        app.composer.set_text("/conf");
         submit(&mut app);
         assert!(rx.try_recv().is_err(), "未知命令不应外发");
         let last = app.messages.last().expect("应有未知命令提示");
         assert!(last.content.contains("未知命令"), "got: {}", last.content);
         assert!(last.content.contains("/config"), "应给出相近命令建议");
         // 输入保留（便于修正）
-        assert_eq!(app.input, "/conf");
+        assert_eq!(app.composer.text(), "/conf");
     }
 
     #[test]
     fn test_submit_plain_message_via_router_channel() {
         let (mut app, mut rx) = test_router_app();
-        app.input = "你好".into();
+        app.composer.set_text("你好");
         submit(&mut app);
         let msg = rx.try_recv().expect("普通消息应外发");
         assert_eq!(msg.content, "你好");
@@ -2968,7 +3166,7 @@ mod tests {
     #[test]
     fn test_submit_plan_prefix_wraps_in_simulated_mode() {
         let mut app = test_app(); // 模拟模式：tui_router_mode=false、cmd_tx=None
-        app.input = "/plan 写个爬虫".into();
+        app.composer.set_text("/plan 写个爬虫");
         submit(&mut app);
         let joined: String = app.messages.iter().map(|m| m.content.as_str()).collect();
         assert!(joined.contains("【计划模式】"), "应有计划包装");
@@ -2980,12 +3178,12 @@ mod tests {
     #[test]
     fn test_submit_bare_plan_keeps_input() {
         let mut app = test_app();
-        app.input = "/plan".into();
+        app.composer.set_text("/plan");
         submit(&mut app);
         let last = app.messages.last().expect("应有用法提示");
         assert!(last.content.contains("用法: /plan"));
         // 输入保留、历史不记录（与拆分前 return 语义一致）
-        assert_eq!(app.input, "/plan");
+        assert_eq!(app.composer.text(), "/plan");
         assert!(app.input_history.is_empty());
     }
 
@@ -3019,6 +3217,9 @@ mod tests {
         for key in ["Enter", "Tab", "PageUp", "Home/End", "Esc / Ctrl+Q"] {
             assert!(text.contains(key), "帮助应含键位 {key}");
         }
+        // P2：多行输入换行键位入 help
+        assert!(text.contains("Ctrl+J"), "帮助应含换行键 Ctrl+J");
+        assert!(text.contains("Shift+Enter"), "帮助应含换行键 Shift+Enter");
         assert!(text.contains("本地命令"), "应含 Local 分组");
         assert!(text.contains("Router 命令"), "应含 Router 分组");
         assert!(text.contains("/quit"), "应列 Local 命令");
@@ -3028,7 +3229,7 @@ mod tests {
     #[test]
     fn test_skill_command_uninitialized_regression() {
         let mut app = test_app();
-        app.input = "/skill".into();
+        app.composer.set_text("/skill");
         submit(&mut app);
         assert!(
             app.messages.iter().any(|m| m.content.contains("技能系统未初始化")),
@@ -3040,8 +3241,371 @@ mod tests {
     fn test_thinking_toggle_flips() {
         let mut app = test_app();
         let before = app.show_thinking;
-        app.input = "/thinking".into();
+        app.composer.set_text("/thinking");
         submit(&mut app);
         assert_eq!(app.show_thinking, !before, "/thinking 应翻转展示开关");
+    }
+
+    // ---- P2 新增测试：多行 composer 键位 / 粘贴 / 历史 ----
+
+    #[test]
+    fn test_shift_enter_newline_not_submit() {
+        let mut app = test_app();
+        app.composer.set_text("第一行");
+        // Shift+Enter：换行而非提交
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(app.composer.line_count(), 2, "Shift+Enter 应换行");
+        assert_eq!(app.composer.text(), "第一行\n");
+        assert_eq!((app.composer.row(), app.composer.col()), (1, 0));
+        // 未提交：无用户消息上屏、无历史记录
+        assert!(!app.messages.iter().any(|m| m.content == "第一行"));
+        assert!(app.input_history.is_empty());
+    }
+
+    #[test]
+    fn test_ctrl_j_newline_not_submit() {
+        let mut app = test_app();
+        app.composer.set_text("ab");
+        // Ctrl+J：Shift+Enter 的兜底换行键位
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert_eq!(app.composer.line_count(), 2, "Ctrl+J 应换行");
+        assert_eq!(app.composer.text(), "ab\n");
+        assert!(!app.messages.iter().any(|m| m.content == "ab"));
+        assert!(app.input_history.is_empty());
+    }
+
+    #[test]
+    fn test_paste_multiline_with_newlines() {
+        let mut app = test_app();
+        app.composer.set_text("头部");
+        app.handle_paste("中段\n尾段".into());
+        // 粘贴多行文本：整体插入（含换行），不触发提交
+        assert_eq!(app.composer.text(), "头部中段\n尾段");
+        assert_eq!(app.composer.line_count(), 2);
+        assert!(!app.messages.iter().any(|m| m.content.contains("尾段")));
+        assert!(app.input_history.is_empty());
+    }
+
+    #[test]
+    fn test_handle_paste_truncates_over_limit() {
+        let mut app = test_app();
+        // 超过 100_000 字符上限的粘贴被截断（外部 clamp）
+        let big = "x".repeat(100_005);
+        app.handle_paste(big);
+        assert_eq!(app.composer.text().chars().count(), 100_000);
+    }
+
+    #[test]
+    fn test_up_moves_between_lines_first() {
+        let mut app = test_app();
+        app.input_history.push("历史条目".into());
+        app.history_idx = app.input_history.len();
+        app.composer.set_text("a\nb"); // 光标在末行
+        // 多行时 ↑ 先在行间移动（不触发历史浏览）
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.composer.row(), 0, "↑ 应移动到首行");
+        assert_eq!(app.composer.text(), "a\nb", "↑ 移动行时不应替换为历史");
+    }
+
+    #[test]
+    fn test_up_at_first_line_browses_history() {
+        let mut app = test_app();
+        app.input_history.push("旧输入".into());
+        app.history_idx = app.input_history.len(); // 未浏览状态
+        app.composer.set_text("当前");
+        // 光标在首行再按 ↑：浏览历史上一条
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "旧输入", "首行 ↑ 应回填历史");
+        assert_eq!(app.history_idx, 0);
+        // 再按 ↓：回到末尾之后 → 清空输入
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(app.composer.is_empty(), "越界 ↓ 应清空输入");
+    }
+
+    #[test]
+    fn test_submit_multiline_text_via_router_channel() {
+        let (mut app, mut rx) = test_router_app();
+        app.composer.set_text("第一行\n第二行");
+        submit(&mut app);
+        // 多行消息整体外发，换行保留
+        let msg = rx.try_recv().expect("多行消息应整体外发");
+        assert_eq!(msg.content, "第一行\n第二行");
+        // 历史按整段多行文本记录，提交后 composer 清空
+        assert_eq!(
+            app.input_history.last().map(String::as_str),
+            Some("第一行\n第二行")
+        );
+        assert!(app.composer.is_empty());
+    }
+
+    // ---- P3 新增测试：命令面板确认语义 / /model use 弹窗化 / Selection 模式 ----
+
+    /// 写临时配置（config.toml + .env），返回 (App 路径, 弹窗期望顺序参考)
+    fn write_test_config(dir: &std::path::Path) {
+        std::fs::write(
+            dir.join("config.toml"),
+            "[providers.deepseek]\nmodel = \"deepseek-v4-flash\"\n\n[providers.zhipu]\nmodel = \"glm-4.7\"\n\n[agent]\ndefault_provider = \"zhipu\"\n",
+        )
+        .unwrap();
+        // 占位假 Key（仅测试注入用，非真实凭证）
+        std::fs::write(
+            dir.join(".env"),
+            "DEEPSEEK_API_KEY=test-key-deepseek\nZHIPU_API_KEY=test-key-zhipu\n",
+        )
+        .unwrap();
+    }
+
+    /// router 模式 App + 临时配置目录（config.toml + .env 各含两个 provider）。
+    /// 返回 TempDir 句柄：测试函数持有它防止目录提前清理。
+    fn test_selection_app_with_providers()
+    -> (App, tokio::sync::mpsc::UnboundedReceiver<InboundMessage>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        write_test_config(dir.path());
+        let (mut app, rx) = test_router_app();
+        app.config_path = dir.path().join("config.toml");
+        (app, rx, dir)
+    }
+
+    #[test]
+    fn test_model_use_no_args_opens_selection_popup() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        // 弹窗打开：模式切到 Selection，composer 不清空（Esc 可回原输入态）
+        assert_eq!(app.input_mode, InputMode::Selection);
+        let popup = app.selection.as_ref().expect("应打开选择弹窗");
+        assert_eq!(popup.title, "选择提供商");
+        // 过滤规则同 router：有 key 的 provider，按名排序
+        let labels: Vec<&str> = popup.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, vec!["deepseek", "zhipu"]);
+        // 当前 default_provider（zhipu）hint 带 ★，另一个不带；model 取配置值
+        assert_eq!(popup.items[0].hint, "deepseek-v4-flash");
+        assert_eq!(popup.items[1].hint, "glm-4.7 ★");
+        assert_eq!(popup.selected, 0);
+        // composer 保留、不外发、不推用户消息
+        assert_eq!(app.composer.text(), "/model use");
+        assert!(rx.try_recv().is_err(), "开弹窗不应外发消息");
+        assert!(!app.messages.iter().any(|m| m.content == "/model use"));
+    }
+
+    #[test]
+    fn test_model_use_popup_enter_confirms_and_forwards() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        assert!(app.selection.is_some());
+        // Enter 确认：发送 "/model use deepseek"（排序后 idx=0）
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let msg = rx
+            .try_recv()
+            .expect("确认选择应经 channel_inbound_tx 外发");
+        assert_eq!(msg.channel, "tui");
+        assert_eq!(msg.sender_id, "local");
+        assert_eq!(msg.content, "/model use deepseek");
+        // 弹窗关闭回 Normal、composer 清空、推 system 提示
+        assert!(app.selection.is_none());
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.composer.is_empty());
+        assert!(app.cmd_suggestions.is_empty());
+        let last = app.messages.last().expect("应有确认提示");
+        assert!(last.content.contains("已选择提供商: deepseek"));
+        // 确认路径不写输入历史（用户未逐字输入该命令）
+        assert!(app.input_history.is_empty());
+    }
+
+    #[test]
+    fn test_model_use_popup_esc_keeps_composer() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        assert!(app.selection.is_some());
+        // Esc 取消：仅关弹窗回 Normal，composer 原样保留
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.selection.is_none());
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert_eq!(app.composer.text(), "/model use");
+        assert!(rx.try_recv().is_err(), "取消不应外发消息");
+        assert!(!app.messages.iter().any(|m| m.content.contains("已选择提供商")));
+    }
+
+    #[test]
+    fn test_model_use_popup_digit_direct_select() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        // 数字键 2 直达第二项（zhipu）并确认
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        let msg = rx.try_recv().expect("数字直达应确认并发送");
+        assert_eq!(msg.content, "/model use zhipu");
+        assert!(app.selection.is_none());
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.messages.last().unwrap().content.contains("已选择提供商: zhipu"));
+    }
+
+    #[test]
+    fn test_model_use_popup_digit_out_of_range_ignored() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        // 数字键 9 越界（仅 2 项）：忽略，不关弹窗不外发
+        app.handle_key(KeyEvent::new(KeyCode::Char('9'), KeyModifiers::NONE));
+        assert!(app.selection.is_some(), "越界数字应被忽略");
+        assert_eq!(app.input_mode, InputMode::Selection);
+        assert_eq!(app.selection.as_ref().unwrap().selected, 0);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_model_use_popup_arrow_navigation_wraps() {
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        // ↑ 在顶部循环到末项（zhipu）
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.selection.as_ref().unwrap().selected, 1);
+        // ↓ 循环回首项
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.selection.as_ref().unwrap().selected, 0);
+        // 导航不外发
+        assert!(rx.try_recv().is_err());
+        // Enter 确认当前高亮（回到 idx 0 → deepseek）
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(rx.try_recv().unwrap().content, "/model use deepseek");
+    }
+
+    #[test]
+    fn test_model_use_degrades_to_router_forwarding_when_no_providers() {
+        // providers 全无 key（非 ollama/lmstudio）→ 不弹窗，照旧走 Router 转发
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[providers.nokey]\nmodel = \"m\"\n",
+        )
+        .unwrap();
+        let (mut app, mut rx) = test_router_app();
+        app.config_path = dir.path().join("config.toml");
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        // 降级路径：原样转发给 router（由 router 回复自己的用法/错误文本）
+        assert!(app.selection.is_none(), "无可用 provider 不应弹窗");
+        assert_eq!(app.input_mode, InputMode::Normal);
+        let msg = rx.try_recv().expect("降级应照旧转发");
+        assert_eq!(msg.content, "/model use");
+        assert_eq!(msg.channel, "tui");
+        assert_eq!(msg.sender_id, "local");
+        // router 转发分支语义保持：推用户消息 + 清空 composer + 历史记录
+        assert!(app.messages.iter().any(|m| m.content == "/model use"));
+        assert!(app.composer.is_empty());
+        assert_eq!(app.input_history.last().map(String::as_str), Some("/model use"));
+    }
+
+    #[test]
+    fn test_model_use_with_args_still_forwards() {
+        // 带参形态不弹窗，照旧走 Router
+        let (mut app, mut rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use zhipu");
+        submit(&mut app);
+        assert!(app.selection.is_none());
+        assert_eq!(app.input_mode, InputMode::Normal);
+        let msg = rx.try_recv().expect("带参应照旧转发");
+        assert_eq!(msg.content, "/model use zhipu");
+    }
+
+    #[test]
+    fn test_palette_bare_slash_enter_completes_only() {
+        let (mut app, mut rx) = test_router_app();
+        // 输入裸 '/'（面板显示全部命令，高亮第一项 /help）
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "/");
+        assert!(!app.cmd_suggestions.is_empty());
+        // Enter：只补全高亮项、不提交
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "/help", "裸 / + Enter 应补全为高亮命令");
+        assert!(rx.try_recv().is_err(), "不应外发");
+        assert!(app.input_history.is_empty(), "不应记录历史");
+        assert!(!app.messages.iter().any(|m| m.content == "/help" || m.content == "/"));
+    }
+
+    #[test]
+    fn test_palette_space_after_command_enter_completes_only() {
+        let (mut app, mut rx) = test_router_app();
+        // 输入 "/m"（唯一匹配自动补全为 /model），再敲空格（面板仍显示 /model）
+        app.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "/model");
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "/model ");
+        assert_eq!(app.cmd_suggestions, vec!["/model"]);
+        // Enter：命令后空格 → 只补全（去掉尾空格）、不提交
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.composer.text(), "/model", "命令后空格 + Enter 应只补全不提交");
+        assert!(rx.try_recv().is_err(), "不应外发");
+        assert!(app.input_history.is_empty());
+    }
+
+    #[test]
+    fn test_selection_mode_ignores_unrelated_keys() {
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        let before = app.composer.text();
+        // 字母 / 翻页等无关键在 Selection 模式下被忽略（不透传 composer）
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(app.input_mode, InputMode::Selection, "无关键不应退出弹窗");
+        assert!(app.selection.is_some());
+        assert_eq!(app.composer.text(), before, "无关键不应改动 composer");
+        assert_eq!(app.selection.as_ref().unwrap().selected, 0);
+    }
+
+    #[test]
+    fn test_selection_mode_missing_popup_recovers_to_normal() {
+        // 状态不一致防御：Selection 模式但弹窗缺失 → 任意键回 Normal（防按键黑洞）
+        let mut app = test_app();
+        app.input_mode = InputMode::Selection;
+        app.selection = None;
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.input_mode, InputMode::Normal);
+    }
+
+    #[test]
+    fn test_render_with_selection_popup_smoke() {
+        use ratatui::backend::TestBackend;
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/model use");
+        submit(&mut app);
+        assert!(app.selection.is_some());
+        // TestBackend 渲染冒烟：不 panic，buffer 含弹窗标题
+        // （双宽 CJK 续格被 reset 成 " "，按 ratatui Debug 的 skip 步进跳过后文本才连续）
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let text = buffer_text(buffer);
+        assert!(text.contains("选择提供商"), "渲染应包含弹窗标题");
+        assert!(text.contains("↑↓ 选择"), "渲染应包含键位提示");
+    }
+
+    #[test]
+    fn test_render_palette_and_selection_stack_smoke() {
+        use ratatui::backend::TestBackend;
+        // 命令面板 + 选择弹窗同时存在（极端叠层）：渲染不 panic
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        app.composer.set_text("/");
+        app.update_suggestions();
+        assert!(!app.cmd_suggestions.is_empty());
+        app.selection = Some(SelectionPopup::new(
+            "选择提供商",
+            vec![
+                SelectionItem::new("deepseek", "m ★"),
+                SelectionItem::new("zhipu", "m"),
+            ],
+        ));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        // 选择弹窗最后渲染，标题仍在（压在面板之上）
+        assert!(text.contains("选择提供商"));
+        assert!(text.contains("命令"));
     }
 }
