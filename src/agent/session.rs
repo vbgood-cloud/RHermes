@@ -483,6 +483,14 @@ impl AgentSession {
                     }
                     Ok(Some(crate::api::ApiEvent::ProviderMeta(_))) => {}
                     Ok(Some(crate::api::ApiEvent::Balance(_))) => {}
+                    Ok(Some(crate::api::ApiEvent::Status(text))) => {
+                        // P4 可见性：pool/session 中间状态（重试/空响应等）转发 sink 上屏
+                        self.sink.on_status(&text).await;
+                    }
+                    Ok(Some(crate::api::ApiEvent::ToolResult { .. })) => {
+                        // transport 层不发 ToolResult（由 TuiSink 在工具执行完成后
+                        // 直发 TUI）；此臂仅为 match 穷尽性服务
+                    }
                     Ok(Some(crate::api::ApiEvent::Done)) => break,
                     Ok(Some(crate::api::ApiEvent::Error(e))) => {
                         tracing::error!("流式 API 错误: {e}");
@@ -785,6 +793,13 @@ impl AgentSession {
                 } else if empty_response_retries < 2 {
                     empty_response_retries += 1;
                     tracing::warn!("空响应（第 {empty_response_retries} 次），注入 nudge 重试");
+                    // P4 可见性：空响应重试上屏（此前只写日志，用户只见 ⏳ 卡住）
+                    self.sink
+                        .on_status(&format!(
+                            "⚠ 模型空响应（第 {}/2 次），自动重试中…",
+                            empty_response_retries
+                        ))
+                        .await;
                     self.lock_context().push_to_log(Message::new(
                         crate::tui::Role::System,
                         "你上一轮没有输出任何文字内容给用户。请直接用中文文字回复用户，不要只调用工具或留空。",

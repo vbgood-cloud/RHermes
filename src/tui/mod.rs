@@ -276,6 +276,8 @@ pub struct App {
     response_start: Option<Instant>,
     /// 是否已对当前停滞请求发出过警告
     stall_warned: bool,
+    /// P4d：本轮运行期"上一轮仍在进行中"提示是否已发过（防 Enter 连打刷屏）
+    running_hint_shown: bool,
     /// 通道入站消息发送端（当通过 Channel 驱动时设置）
     channel_inbound_tx: Option<tokio::sync::mpsc::UnboundedSender<InboundMessage>>,
     /// 外部通道入站消息接收端（仅用于显示通知，实际处理由后台 SessionRouter 完成）
@@ -398,6 +400,7 @@ impl App {
             last_response_secs: 0,
             response_start: None,
             stall_warned: false,
+            running_hint_shown: false,
             channel_inbound_tx: None,
             inbound_rx: None,
             thinking_buffer: String::new(),
@@ -916,8 +919,15 @@ impl App {
                     let details: String = calls
                         .iter()
                         .map(|c| {
-                            // 完整展示参数（不截断）
-                            format!("{}({})", c.name, c.arguments)
+                            // P4：参数摘要截 80 字符（原"完整展示参数"会把 write_file
+                            // 等超长参数整段刷进聊天区；完整输出看结果 cell 的 └ 预览）
+                            let args = if c.arguments.chars().count() > 80 {
+                                let head: String = c.arguments.chars().take(80).collect();
+                                format!("{head}…")
+                            } else {
+                                c.arguments.clone()
+                            };
+                            format!("{}({})", c.name, args)
                         })
                         .collect::<Vec<_>>()
                         .join(", ");
@@ -942,6 +952,33 @@ impl App {
                         self.stats.last_latency_ms = latency;
                     }
                     self.last_provider_meta = Some(meta);
+                }
+                ApiEvent::Status(text) => {
+                    // P4 可见性：中间过程（重试/超时/空响应）上屏。
+                    // ◌ 前缀区别于 ⏳/🔧（会被 Done 清理）与 ⚠（错误），
+                    // 保留在对话流中作为"当时发生了什么"的审计记录
+                    self.messages.push(Message::system(&format!("◌ {text}")));
+                }
+                ApiEvent::ToolResult {
+                    name,
+                    duration_ms,
+                    success,
+                    preview,
+                } => {
+                    // P4 可见性：Codex 式工具 cell——工具输出此前在 TUI 完全不可见
+                    let mark = if success { "✓" } else { "✗" };
+                    let mut cell = format!("• {} · {}ms {}", name, duration_ms, mark);
+                    let trimmed = preview.trim();
+                    if !trimmed.is_empty() {
+                        let shown = if trimmed.chars().count() > 180 {
+                            let head: String = trimmed.chars().take(180).collect();
+                            format!("{head}…")
+                        } else {
+                            trimmed.to_string()
+                        };
+                        cell.push_str(&format!("\n└ {shown}"));
+                    }
+                    self.messages.push(Message::system(&cell));
                 }
                 ApiEvent::Error(err) => {
                     if let Some(ref d) = self.debug {
@@ -969,6 +1006,19 @@ impl App {
     /// 输入历史维护。
     fn handle_submit(&mut self, text: String) {
         if self.running {
+            // P4d：运行中提交改为一次性提示（此前静默丢弃，用户不知道输入没生效）。
+            // 每轮运行只提示一次（running_hint_shown 在 dispatch 置 running 时重置）
+            if !self.running_hint_shown {
+                self.running_hint_shown = true;
+                let secs = self
+                    .response_start
+                    .map(|s| s.elapsed().as_secs())
+                    .unwrap_or(0);
+                self.messages.push(Message::system(&format!(
+                    "⏳ 上一轮仍在进行中（已 {}s），本次输入未发送",
+                    secs
+                )));
+            }
             return;
         }
         let input = text.trim().to_string();
@@ -1255,6 +1305,8 @@ impl App {
             if let Some(tx) = &self.channel_inbound_tx {
                 let _ = tx.send(InboundMessage::new("tui", "local", content));
                 self.running = true;
+                // P4d：新一轮运行，重新武装"进行中"提示
+                self.running_hint_shown = false;
                 self.response_start = Some(Instant::now());
                 self.stall_warned = false;
                 self.streaming_buffer = String::new();
@@ -2484,8 +2536,15 @@ impl App {
             Color::Red
         };
 
-        // 响应状态
-        let timer_secs = self.last_response_secs;
+        // 响应状态（P4a：运行中显示活计时——每帧刷新，此前只有完成后才更新，
+        // 长等待期间状态栏像卡死；完成后回显上次耗时）
+        let timer_secs = if self.running {
+            self.response_start
+                .map(|s| s.elapsed().as_secs())
+                .unwrap_or(self.last_response_secs)
+        } else {
+            self.last_response_secs
+        };
         let status_icon = if self.running && !self.streaming_buffer.is_empty() {
             "⏳"
         } else if self.running {
@@ -3225,6 +3284,128 @@ mod tests {
             Some("b\nc\nd")
         );
         assert_eq!(App::thinking_tail("", 3), None);
+    }
+
+    // ---- P4 可见性：状态事件 / 工具 cell / 运行中提示 ----
+
+    /// Status 事件 → ◌ 前缀系统消息；不改变 running（状态提示非错误非完成）
+    #[test]
+    fn test_status_event_pushes_system_message_keeps_running() {
+        let mut app = test_app();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        app.running = true;
+        tx.send(ApiEvent::Status("⚠ 网络请求失败，第 1/3 次重试".into()))
+            .unwrap();
+        app.handle_api_events();
+        assert!(app.running, "状态提示不应结束运行");
+        let last = app.messages.last().expect("应有状态消息");
+        assert!(last.content.starts_with("◌ "), "got: {}", last.content);
+        assert!(last.content.contains("重试"));
+    }
+
+    /// ToolResult 事件 → Codex 式 cell（• 名称 · 耗时 ✓/✗ + └ 输出预览）
+    #[test]
+    fn test_tool_result_event_renders_codex_cell() {
+        let mut app = test_app();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        tx.send(ApiEvent::ToolResult {
+            name: "run_command".into(),
+            duration_ms: 42,
+            success: true,
+            preview: "cargo test\nok. 3 passed".into(),
+        })
+        .unwrap();
+        app.handle_api_events();
+        let last = app.messages.last().expect("应有工具 cell");
+        assert!(
+            last.content.contains("• run_command · 42ms ✓"),
+            "got: {}",
+            last.content
+        );
+        assert!(
+            last.content.contains("└ cargo test"),
+            "应有输出预览: {}",
+            last.content
+        );
+    }
+
+    /// ToolResult 失败标记 ✗ + 超长预览截断
+    #[test]
+    fn test_tool_result_failure_mark_and_preview_truncation() {
+        let mut app = test_app();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        let long = "x".repeat(300);
+        tx.send(ApiEvent::ToolResult {
+            name: "read_file".into(),
+            duration_ms: 7,
+            success: false,
+            preview: long,
+        })
+        .unwrap();
+        app.handle_api_events();
+        let last = app.messages.last().expect("应有工具 cell");
+        assert!(last.content.contains("✗"), "失败应显示 ✗");
+        assert!(last.content.contains('…'), "超长预览应截断");
+    }
+
+    /// ToolCalls 开始消息：超长参数截 80 字符（原"完整展示"会整段刷屏）
+    #[test]
+    fn test_tool_calls_start_message_truncates_args() {
+        let mut app = test_app();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        let long_args = "x".repeat(500);
+        tx.send(ApiEvent::ToolCalls(vec![crate::api::ToolCallData {
+            id: "call_1".into(),
+            name: "write_file".into(),
+            arguments: long_args,
+        }]))
+        .unwrap();
+        app.handle_api_events();
+        let last = app.messages.last().expect("应有开始消息");
+        assert!(last.content.contains("🔧 正在执行: write_file("));
+        assert!(last.content.contains('…'), "超长参数应截断");
+        assert!(
+            last.content.chars().count() < 200,
+            "开始消息应保持紧凑: {}",
+            last.content.chars().count()
+        );
+    }
+
+    /// 运行中提交：一次性提示（防连打刷屏），输入不外发
+    #[test]
+    fn test_running_submit_shows_hint_once() {
+        let (mut app, mut rx) = test_router_app();
+        // 第一条消息让 running=true
+        app.composer.set_text("第一问");
+        submit(&mut app);
+        assert!(app.running);
+        assert!(!app.running_hint_shown);
+        // running 中提交 → 一次性提示，输入不外发
+        app.composer.set_text("第二问");
+        submit(&mut app);
+        assert!(app.running_hint_shown);
+        let hint_count = app
+            .messages
+            .iter()
+            .filter(|m| m.content.starts_with("⏳ 上一轮"))
+            .count();
+        assert_eq!(hint_count, 1, "连打只提示一次");
+        // 再打一次 → 不重复提示
+        app.composer.set_text("第三问");
+        submit(&mut app);
+        let hint_count2 = app
+            .messages
+            .iter()
+            .filter(|m| m.content.starts_with("⏳ 上一轮"))
+            .count();
+        assert_eq!(hint_count2, 1, "第二次连打不再提示");
+        // rx 只收到第一条（消费后为空）
+        let _ = rx.try_recv();
+        assert!(rx.try_recv().is_err(), "运行中输入不外发");
     }
 
     #[test]

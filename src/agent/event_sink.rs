@@ -1,4 +1,4 @@
-﻿//! Agent 事件输出抽象
+//! Agent 事件输出抽象
 //!
 //! 定义 EventSink trait，将 Agent Loop 的事件输出与具体消费端解耦。
 //! - TuiSink: 通过 mpsc channel 推送给 TUI 渲染
@@ -23,6 +23,9 @@ pub trait EventSink: Send + Sync {
     async fn on_balance(&self, _balance: f64) {}
     /// 通知 sink 发送打字状态（typing indicator）
     async fn on_typing(&self) {}
+    /// 运行状态提示（重试/超时/空响应等中间过程）。默认忽略：
+    /// 外部通道不需要重试噪音，TuiSink 覆写以实现上屏（P4 可见性）
+    async fn on_status(&self, _text: &str) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -47,7 +50,23 @@ impl EventSink for TuiSink {
     async fn on_tool_calls(&self, calls: &[ToolCallData]) {
         let _ = self.event_tx.send(ApiEvent::ToolCalls(calls.to_vec()));
     }
-    async fn on_tool_result(&self, _name: &str, _output: &str, _duration_ms: u64, _success: bool) {}
+    async fn on_tool_result(
+        &self,
+        name: &str,
+        output: &str,
+        duration_ms: u64,
+        success: bool,
+    ) {
+        // P4 可见性：Codex 式工具 cell（此前 TuiSink 空实现，工具输出在 TUI 完全不可见）。
+        // 预览截前 200 字符——全文进 context，TUI 只需概览
+        let preview: String = output.chars().take(200).collect();
+        let _ = self.event_tx.send(ApiEvent::ToolResult {
+            name: name.to_string(),
+            duration_ms,
+            success,
+            preview,
+        });
+    }
     async fn on_done(&self) {
         let _ = self.event_tx.send(ApiEvent::Done);
     }
@@ -59,6 +78,9 @@ impl EventSink for TuiSink {
     }
     async fn on_balance(&self, balance: f64) {
         let _ = self.event_tx.send(ApiEvent::Balance(balance));
+    }
+    async fn on_status(&self, text: &str) {
+        let _ = self.event_tx.send(ApiEvent::Status(text.to_string()));
     }
 }
 
@@ -221,5 +243,64 @@ mod tests {
     fn strip_thinking_plain_text_untouched() {
         assert_eq!(ChannelSink::strip_thinking("普通回答"), "普通回答");
         assert_eq!(ChannelSink::strip_thinking("<think>x</think>正文"), "正文");
+    }
+
+    // ---- P4 可见性：TuiSink 状态/工具结果事件转发 ----
+
+    /// on_status → ApiEvent::Status 直达 TUI 事件通道
+    #[tokio::test]
+    async fn tui_sink_on_status_sends_event() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = TuiSink::new(tx);
+        sink.on_status("⚠ 网络重试中").await;
+        match rx.try_recv() {
+            Ok(ApiEvent::Status(s)) => assert_eq!(s, "⚠ 网络重试中"),
+            other => panic!("应收到 Status 事件，实际: {other:?}"),
+        }
+    }
+
+    /// on_tool_result → ToolResult 事件（预览截 200 字符）
+    #[tokio::test]
+    async fn tui_sink_on_tool_result_truncates_preview() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = TuiSink::new(tx);
+        let output = "y".repeat(500);
+        sink.on_tool_result("read_file", &output, 12, true).await;
+        match rx.try_recv() {
+            Ok(ApiEvent::ToolResult {
+                name,
+                duration_ms,
+                success,
+                preview,
+            }) => {
+                assert_eq!(name, "read_file");
+                assert_eq!(duration_ms, 12);
+                assert!(success);
+                assert_eq!(preview.chars().count(), 200, "预览应截 200 字符");
+            }
+            other => panic!("应收到 ToolResult 事件，实际: {other:?}"),
+        }
+    }
+
+    /// on_tool_result 短输出不截断
+    #[tokio::test]
+    async fn tui_sink_on_tool_result_short_preview_intact() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sink = TuiSink::new(tx);
+        sink.on_tool_result("run_command", "ok", 3, false).await;
+        match rx.try_recv() {
+            Ok(ApiEvent::ToolResult {
+                name,
+                duration_ms,
+                success,
+                preview,
+            }) => {
+                assert_eq!(name, "run_command");
+                assert!(!success);
+                assert_eq!(preview, "ok");
+                assert_eq!(duration_ms, 3);
+            }
+            other => panic!("应收到 ToolResult 事件，实际: {other:?}"),
+        }
     }
 }

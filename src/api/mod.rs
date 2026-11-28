@@ -476,6 +476,16 @@ pub enum ApiEvent {
     Thinking(String),
     /// Provider 元信息（OMNIRoute 路由决策、延迟、成本等）
     ProviderMeta(ProviderMeta),
+    /// 运行状态提示（重试/超时/空响应等中间过程，非错误非正文）：
+    /// 让用户在长操作期间知道智能体在做什么（P4：可见性改造）
+    Status(String),
+    /// 工具执行完成（Codex 式 cell：名称 + 耗时 + 成败 + 输出预览）
+    ToolResult {
+        name: String,
+        duration_ms: u64,
+        success: bool,
+        preview: String,
+    },
     /// 错误
     Error(String),
 }

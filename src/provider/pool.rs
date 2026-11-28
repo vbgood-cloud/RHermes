@@ -404,6 +404,15 @@ impl Transport for ProviderPool {
                     entry.breaker.record_failure();
                     self.clear_sticky_if(idx);
                     last_error = e;
+                    // P4 可见性：重试事件上屏（此前只写日志，用户在 TUI 侧
+                    // 只能看到 ⏳ 卡住，不知道正在重试/换了 provider）
+                    let _ = tx.send(crate::api::ApiEvent::Status(format!(
+                        "⚠ 请求失败（{}），第 {}/{} 次重试（provider: {}）…",
+                        last_error,
+                        attempt + 1,
+                        max_retries,
+                        entry.name
+                    )));
                     tracing::debug!("流式 API 调用失败（将重试）: {}", last_error);
                 }
             }
@@ -712,6 +721,40 @@ mod tests {
             bad.stream_calls.load(Ordering::SeqCst),
             3,
             "失败达熔断阈值（3）后候选清空，不再继续空转重试"
+        );
+    }
+
+    /// P4 可见性：流式重试路径经 tx 发送 Status 事件（TUI 侧可见重试过程）
+    #[tokio::test]
+    async fn test_chat_stream_retry_emits_status_events() {
+        let a = flaky("a", true); // 恒 503（可重试）
+        let b = flaky("b", false); // 恒成功
+        let pool = ProviderPool::with_providers(
+            vec![
+                ("a".into(), a.clone() as Arc<dyn Transport>, 5),
+                ("b".into(), b.clone() as Arc<dyn Transport>, 1),
+            ],
+            3,
+            30,
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let result = pool.chat_stream(tiny_request(), tx).await;
+        assert!(result.is_ok(), "应重试后经 fallback 成功");
+        let mut statuses: Vec<String> = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let crate::api::ApiEvent::Status(text) = ev {
+                statuses.push(text);
+            }
+        }
+        let failures = a.stream_calls.load(Ordering::SeqCst);
+        assert!(
+            !statuses.is_empty(),
+            "a 失败 {failures} 次应至少发出一条 Status 事件"
+        );
+        assert!(
+            statuses.iter().all(|s| s.contains('a') || s.contains('b')),
+            "Status 应包含 provider 名: {:?}",
+            statuses.first()
         );
     }
 
