@@ -2376,9 +2376,11 @@ impl App {
         // 每条 = prefix(1) + content_rows + 空行分隔(1)
         let total_rows: usize = blocks.iter().map(|b| 1 + b.content_rows + 1).sum();
 
-        // 滚动偏移：从底部开始显示。
+        // 滚动偏移：scroll_offset = 距底部行数（0 = 贴底显示最新，底部锚定）。
         // 把 clamp 后的值写回 scroll_offset，否则 PageUp 连按会让内部偏移无限增大，
         // 表现为「先滚不动、再突然跳回」，指示器数字也会与实际不符。
+        // P4 修复：原实现的窗口计算实际是顶部锚定——scroll=0 显示最旧消息，
+        // 与滚轮/PageUp/Done 粘底的底部锚定语义相反（用户反馈"滚动的方向反了"）。
         let scroll = if total_rows > visible_height {
             self.scroll_offset
                 .min(total_rows.saturating_sub(visible_height))
@@ -2387,40 +2389,45 @@ impl App {
         };
         self.scroll_offset = scroll;
 
-        // ---- 从尾部往前跳过 scroll 行（从底部向上滚动） ----
-        let mut skip_remain = scroll;
-        let mut rev_visible: Vec<&MsgBlock> = Vec::new();
-        for b in blocks.iter().rev() {
+        // ---- 底部锚定视口：窗口 = [total - visible - scroll, total - scroll) ----
+        // 从最旧端跳过 skip_from_top 行；scroll=0 → 跳过 (total-visible) → 显示最新
+        let skip_from_top = total_rows.saturating_sub(visible_height + scroll);
+        let mut skip_remain = skip_from_top;
+        let mut visible_blocks: Vec<&MsgBlock> = Vec::new();
+        for b in blocks.iter() {
             let h = 1 + b.content_rows + 1;
             if skip_remain >= h {
                 skip_remain -= h;
                 continue;
             }
-            rev_visible.push(b);
+            visible_blocks.push(b);
         }
-        let visible_blocks: Vec<&MsgBlock> = rev_visible.into_iter().rev().collect();
+        // 首块顶部被窗口上边界裁掉的行数（prefix 行 + 若干内容行）
+        let first_skip = skip_remain as u16;
 
         // ---- 逐块渲染到 inner ----
         let mut y_pos = 0u16;
-        let first_skip = skip_remain as u16;
 
         for (bi, b) in visible_blocks.iter().enumerate() {
             let h = 1u16 + b.content_rows as u16 + 1u16;
-            let block_start = y_pos.saturating_sub(first_skip);
-            if block_start >= visible_height as u16 {
+            // P4：首块被窗口上边界裁掉顶部 first_skip 行（视觉高度 h - first_skip）；
+            // 其余块从上一块末尾完整渲染
+            let head_skip = if bi == 0 { first_skip } else { 0 };
+            let vis_h = h.saturating_sub(head_skip);
+            if y_pos >= visible_height as u16 {
                 break;
             }
-            let block_end = (block_start + h).min(visible_height as u16);
-            if block_end <= block_start {
-                y_pos += h;
+            let block_end = (y_pos + vis_h).min(visible_height as u16);
+            if block_end <= y_pos {
+                y_pos += vis_h;
                 continue;
             }
 
             let block_rect = Rect {
                 x: inner.x,
-                y: inner.y + block_start,
+                y: inner.y + y_pos,
                 width: inner.width,
-                height: block_end - block_start,
+                height: block_end - y_pos,
             };
             // 子布局：prefix(1) + content(n) + separator(1)
             let content_rows = b.content_rows as u16;
@@ -2431,61 +2438,80 @@ impl App {
             ])
             .split(block_rect);
 
-            // 内容区右移出 1 列给滚动条，宽度与 content_width 保持一致
-            let content_rect = Rect {
-                x: chunks[1].x,
-                y: chunks[1].y,
-                width: content_width,
-                height: chunks[1].height,
-            };
-
-            // 前缀行（思考流预览块用 💭 思考 标识）
-            let prefix = if b.thinking {
-                " 💭 思考"
+            // 裁剪首块：prefix 行已被滚出视口，内容从第 (first_skip-1) 行开始
+            let is_cropped_head = head_skip > 0;
+            let content_rect = if is_cropped_head {
+                Rect {
+                    x: inner.x,
+                    y: block_rect.y,
+                    width: content_width,
+                    height: block_rect.height,
+                }
             } else {
-                match b.role {
-                    Role::User => " ▶ 你",
-                    Role::Assistant => " ◇ RHermes",
-                    Role::System => " ● 系统",
+                // 内容区右移出 1 列给滚动条，宽度与 content_width 保持一致
+                Rect {
+                    x: chunks[1].x,
+                    y: chunks[1].y,
+                    width: content_width,
+                    height: chunks[1].height,
                 }
             };
-            frame.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(
-                        prefix,
-                        Style::default()
-                            .fg(b.prefix_style.0)
-                            .add_modifier(b.prefix_style.1),
-                    ),
-                    Span::raw(" │ "),
-                ])),
-                chunks[0],
-            );
 
-            // 内容（已渲染的行，来自缓存，避免每帧重解析）
+            // 前缀行（思考流预览块用 💭 思考 标识）——裁剪首块不渲染 prefix
+            if !is_cropped_head {
+                let prefix = if b.thinking {
+                    " 💭 思考"
+                } else {
+                    match b.role {
+                        Role::User => " ▶ 你",
+                        Role::Assistant => " ◇ RHermes",
+                        Role::System => " ● 系统",
+                    }
+                };
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
+                        Span::styled(
+                            prefix,
+                            Style::default()
+                                .fg(b.prefix_style.0)
+                                .add_modifier(b.prefix_style.1),
+                        ),
+                        Span::raw(" │ "),
+                    ])),
+                    chunks[0],
+                );
+            }
+
+            // 内容（已渲染的行，来自缓存，避免每帧重解析）；
+            // 裁剪首块用 Paragraph.scroll 跳过被滚出的行
             if !b.content.is_empty() {
                 let md_lines = self
                     .render_cache
                     .get(&b.content, content_width, b.streaming)
                     .lines
                     .clone();
-                frame.render_widget(
-                    Paragraph::new(Text::from(md_lines))
-                        .style(if b.thinking {
-                            // 思考流预览：DIM 暗色，与正文区分
-                            Style::default()
-                                .fg(Color::DarkGray)
-                                .add_modifier(Modifier::DIM)
-                        } else {
-                            Style::default().fg(Color::White)
-                        })
-                        .wrap(Wrap { trim: false }),
-                    content_rect,
-                );
+                let mut paragraph = Paragraph::new(Text::from(md_lines))
+                    .style(if b.thinking {
+                        // 思考流预览：DIM 暗色，与正文区分
+                        Style::default()
+                            .fg(Color::DarkGray)
+                            .add_modifier(Modifier::DIM)
+                    } else {
+                        Style::default().fg(Color::White)
+                    })
+                    .wrap(Wrap { trim: false });
+                if is_cropped_head {
+                    paragraph = paragraph.scroll((head_skip - 1, 0));
+                }
+                frame.render_widget(paragraph, content_rect);
             }
 
-            // 流式缓冲末尾光标
-            if bi == visible_blocks.len() - 1 && self.running && !self.streaming_buffer.is_empty() {
+            // 流式缓冲末尾光标（裁剪首块不是流式末块的场景，跳过）
+            if bi == visible_blocks.len() - 1
+                && !is_cropped_head
+                && self.running
+                && !self.streaming_buffer.is_empty()
+            {
                 let cy = chunks[1].y + chunks[1].height - 1;
                 if cy >= block_rect.y && cy < block_rect.y + block_rect.height {
                     frame.render_widget(
@@ -2505,16 +2531,16 @@ impl App {
                 }
             }
 
-            y_pos += h;
+            y_pos += vis_h;
         }
 
         // 滚动条：贴在右侧边框内沿，位置/长度精确反映当前视口
         if total_rows > visible_height {
             let max_scroll = total_rows.saturating_sub(visible_height);
-            // ratatui 的 ScrollbarState 以「内容长度 + 视口位置」驱动，
-            // 这里用 content_length = max_scroll + 1 让滑块在两端都能贴边。
+            // P4：底部锚定语义——scroll=0（贴底/最新）滑块应在最底端，
+            // scroll=max（顶/最旧）滑块在最顶端，故 position = max_scroll - scroll
             let mut sb_state = ScrollbarState::new(max_scroll + 1)
-                .position(scroll)
+                .position(max_scroll - scroll)
                 .viewport_content_length(visible_height);
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .style(Style::default().fg(Color::DarkGray))
@@ -3417,6 +3443,57 @@ mod tests {
         // rx 只收到第一条（消费后为空）
         let _ = rx.try_recv();
         assert!(rx.try_recv().is_err(), "运行中输入不外发");
+    }
+
+    /// 滚动锚定语义（P4 修复后）：scroll_offset=0（贴底）显示最新消息。
+    /// （用户反馈"滚动的方向反了"，诊断确认原实现实际是顶部锚定——
+    ///   scroll=0 显示最旧消息，与滚轮/PageUp/Done 粘底语义相反；已修）
+    #[test]
+    fn test_render_scroll_anchor_bottom_shows_newest() {
+        let mut app = test_app();
+        app.messages.clear();
+        // 40 条单行消息：每块 = prefix(1) + content(1) + 空行(1) = 3 行 → 120 行总量
+        for i in 0..40 {
+            app.messages
+                .push(Message::assistant(&format!("msg{i:02}xxxx")));
+        }
+        let backend = ratatui::backend::TestBackend::new(80, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        app.scroll_offset = 0;
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        // 贴底（scroll=0）：最新可见，最旧不可见
+        assert!(
+            text.contains("msg39"),
+            "scroll=0 应显示最新消息（底部锚定）"
+        );
+        assert!(
+            !text.contains("msg00"),
+            "scroll=0 不应显示最旧消息（120 行总量溢出 30 行终端）"
+        );
+    }
+
+    /// 滚到顶（scroll_offset 超大 → clamp 到 max）应显示最旧消息
+    #[test]
+    fn test_render_scroll_top_shows_oldest() {
+        let mut app = test_app();
+        app.messages.clear();
+        for i in 0..40 {
+            app.messages
+                .push(Message::assistant(&format!("msg{i:02}xxxx")));
+        }
+        let backend = ratatui::backend::TestBackend::new(80, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        app.scroll_offset = usize::MAX; // clamp 写回 max
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("msg00"), "滚到顶应显示最旧消息");
+        assert!(
+            !text.contains("msg39"),
+            "滚到顶不应显示最新消息（除非总量小于视口）"
+        );
+        // clamp 写回：scroll_offset 不再是 usize::MAX
+        assert!(app.scroll_offset < usize::MAX);
     }
 
     #[test]
