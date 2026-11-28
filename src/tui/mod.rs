@@ -872,6 +872,9 @@ impl App {
                         .retain(|m| !(m.role == Role::System && m.content.starts_with("⏳")));
                     self.streaming_buffer.push_str(&chunk);
                     self.running = true;
+                    // P4：内容有变化 → 自动滑到最底部（用户显式要求；
+                    // 原本滚上去读历史时新内容只增长不跟随）
+                    self.scroll_offset = 0;
                 }
                 ApiEvent::Done => {
                     // 清除所有系统提示（⏳🔧），只保留实际对话
@@ -934,6 +937,8 @@ impl App {
                     self.messages
                         .push(Message::system(format!("🔧 正在执行: {}", details)));
                     self.running = true;
+                    // 内容有变化 → 自动滑到最底部
+                    self.scroll_offset = 0;
                 }
                 ApiEvent::Usage(usage) => {
                     self.stats.update_from_usage(&usage);
@@ -958,6 +963,8 @@ impl App {
                     // ◌ 前缀区别于 ⏳/🔧（会被 Done 清理）与 ⚠（错误），
                     // 保留在对话流中作为"当时发生了什么"的审计记录
                     self.messages.push(Message::system(&format!("◌ {text}")));
+                    // 内容有变化 → 自动滑到最底部
+                    self.scroll_offset = 0;
                 }
                 ApiEvent::ToolResult {
                     name,
@@ -979,6 +986,8 @@ impl App {
                         cell.push_str(&format!("\n└ {shown}"));
                     }
                     self.messages.push(Message::system(&cell));
+                    // 内容有变化 → 自动滑到最底部
+                    self.scroll_offset = 0;
                 }
                 ApiEvent::Error(err) => {
                     if let Some(ref d) = self.debug {
@@ -1310,6 +1319,8 @@ impl App {
                 self.response_start = Some(Instant::now());
                 self.stall_warned = false;
                 self.streaming_buffer = String::new();
+                // 新一轮对话开始 → 回到底部（原滚动位置会让用户看不到新回复）
+                self.scroll_offset = 0;
                 self.messages.push(Message::system("⏳ 发送请求中..."));
             } else {
                 self.messages.push(Message::system("⚠ 通道未挂接"));
