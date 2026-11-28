@@ -1,10 +1,25 @@
 # CHANGELOG
 
-> ⚠️ **发布状态（2026-10-27 核对）**：远端已发布的最新版仍为 **v0.7.27**（tag `v0.7.27` → `521ba66`，2026-10-01，GitHub 最新 release 亦为此版本）。
-> 下列 **v0.7.28 – v0.8.1 全部为「本地未发布」** —— 提交已在本地 `master` 上（本地最新 `657e0ef`），但**未推送远端、未打远端 tag**（本地已建 `v0.8.0`/`v0.8.1` tag，远端尚未收到）。
-> 本次核对可见的、本地领先远端的 **6 个提交**：
-> `657e0ef` v0.8.1 移除 GUI · `c43c968` v0.8.0 移除教育版 · `c4ec520` GUI 通道 · `5d32d2b` D20 文档 · `fe7711a` 企微长连接加固 · `a91cf40` 上下文压缩链与路径逃逸修复。
-> （更早的 v0.7.28 – v0.7.41 推送状态需另行核对；本表仅列本次 `git log origin/master..HEAD` 的直接结果。）
+> ⚠️ **发布状态（2026-11-28 核对）**：远端已发布 tag 仍为 **v0.7.27**；本地 `master`（`350a7de`）已于 2026-11-28 推送至 `origin/master`，两者同步。
+> v0.7.28 起全部为「本地开发、未打发布 tag」的提交；下列 **v0.8.2 后（未发版）** 一节汇总推送内容。
+
+## v0.8.2 后（未发版 · 2026-11-28 汇总）
+
+### 新增
+- **D24 TUI Codex CLI 化（P1-P3）**：
+  - P1 命令注册表 `src/tui/command_registry.rs`：24 命令统一管理（本地 19 + Router 5）+ `InputMode{Normal,Palette,Selection}` 状态机；未知斜杠命令给相近建议、不再当普通文本外发；`ApiEvent::Thinking` 空实现修复（💭 折叠尾行展示）
+  - P2 多行 composer `src/tui/composer.rs`（自研，tui-textarea 依赖 ratatui ^0.29 与 0.30.2 不兼容）：字符级光标、中文双宽软折行、>8 行内部滚动、输入历史；**Shift+Enter / Ctrl+J 换行**；bracketed paste（crossterm `bracketed-paste` feature，多行粘贴不误提交、100k 截断）
+  - P3 选择弹窗 `src/tui/selection.rs` + 命令面板 Codex 风格重写：`/model use` 无参开提供商选择（★ 标当前、数字直达），确认走既有 router 链（纯 UI 壳，切换/熔断/持久化逻辑零改动）
+- **D23 Context 折叠账本**：billion-context 式可逆压缩——FoldBlock + `compress`/`decompress`/`search_context`/`acp_status` 四工具（`src/tools/acp_tools.rs`）+ `core/context_fold.rs` 持久化（blocks.jsonl）+ 软 nudge/硬兜底混合触发 + 缓存计量
+- **`/model` 命令族三合一**：`list`（池内 provider 优先+★ 标当前）/ `use <name>`（切换 + 熔断重置 + 粘性 + 持久化到 config.toml）/ `set <model>`（运行时 + 持久化）；`Transport` trait 新增 `set_provider/provider_names/current_provider` 默认实现（向后兼容）
+
+### 修复
+- **TUI 日志盖屏**：`init_logging` 的 `MultiWriter{stderr+文件}` 对全模式统一生效，TUI 下 stderr 日志从光标处打印直接盖住输入框（ratatui diff 渲染不自动修复）。引入 `LogMode{Tui,Cli}`——TUI 仅写文件，CLI/向导/守护进程保持 stderr+文件；顺带 panic hook 先恢复终端再打印（`350a7de`）
+- **401/轮换故障**：`ProviderConfig.weight` serde default 吞掉主 provider 缺省 10 致 1:1:1 轮转 + `chat_stream` 单发单选无重试。weight 改 `Option<u32>`（主 10 / 备 1 缺省）；pool 引入**粘性调度**（sticky，选中保持直到失败）+ `chat_stream` 指数退避重试与故障转移（`79bf940`）
+- 单测非确定性根因（机器级临时区耗尽）、SSE 吞错限流告警、`HeaderValue` panic 转 `InvalidApiKey` 错误、Kahn 拓排悬空边 panic 兜底（P0 批次 `23f2bb8`）
+
+### 文档
+- P3 文档事实性校正（测试数/规模统计/通道事实/CI 加固，`1000a57`）；D21/D22/D23/D24 决策文档；README/FEATURES/AGENTS 同步本轮全部改动
 
 ## v0.8.2 — 2026-10-27
 

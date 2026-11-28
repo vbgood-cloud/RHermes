@@ -111,7 +111,7 @@ rhermes config check            # 检查配置有没有写对
 
 | 渠道 | 状态 | 说明 |
 |------|------|------|
-| **TUI** | ✅ 稳定 | 主入口；含 Markdown 渲染、流式输出、斜杠命令 |
+| **TUI** | ✅ 稳定 | 主入口；Codex CLI 化（D24）：多行 composer、命令面板、提供商选择弹窗；含 Markdown 渲染 + 语法高亮、流式输出、精确滚动 |
 | **微信个号** | ✅ 稳定 | iLink Bot 扫码登录，收发/typing 全套 |
 | **企业微信** | ✅ 文本可用 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）；⚠️ 打字机流式未接线，当前为一问一答 |
 | **Telegram** | ✅ 稳定 | Long Polling + MarkdownV2 + typing；**仅 gateway 模式注册** |
@@ -173,18 +173,22 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 指标 | 值 |
 |------|:---|
 | 版本 | v0.8.2（⚠️ 本地未发布；**最新已发布版为 v0.7.27**，见 [CHANGELOG](docs/CHANGELOG.md) 顶部发布状态） |
-| 代码规模 | 83 个 `.rs` 文件（38,732 行，纯 Rust，`wc -l` 口径） |
-| 内置工具 | 33 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 实测 325 个通过（323 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 代码规模 | 88 个 `.rs` 文件（45,737 行，纯 Rust，`wc -l` 口径） |
+| 内置工具 | 37 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
+| 测试 | 实测 493 个通过（491 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
 | 顶层模块 | 13 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.8.2）
+### 近期亮点（v0.7.9 → v0.8.2+）
 
-- **v0.8.2 后（本地未发版提交）** D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（setup 向导 + 配置模板 + 状态上报）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
+- **v0.8.2 后（本地未发版提交）**
+  - **D24 TUI Codex CLI 化 P1-P3**：24 命令统一注册表 + 未知命令建议、多行 composer（Shift+Enter 换行 / 粘贴 / 历史浏览 / 中文双宽软折行）、Codex 式命令面板、`/model use` 提供商选择弹窗、TUI 模式日志只写文件（修复盖屏）+ panic 自动恢复终端
+  - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/acp_status 四工具 + 混合触发 + 缓存计量）
+  - **`/model` 三合一**：`list`（★ 标当前）/ `use`（切换+熔断重置+粘性+持久化）/ `set`（换模型）；Provider 池**粘性调度**与流式重试、主备权重缺省修复（401 轮换故障根因）
+  - D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（setup 向导 + 配置模板 + 状态上报）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
 - **v0.8.1–v0.8.2** 移除 GUI（v0.8.1）与 Web 通道（v0.8.2，不可用半成品、全仓库无调用方）
 - **v0.8.0** 移除教育版（edu P2P 教学班）：删除 `src/edu/`、rhermes-stu / rhermes-teacher 两个 bin 与 iroh 依赖族；`/learn` 知识库学习模式完整保留
 - **v0.7.28–40** 企业微信**智能机器人长连接**（D19 · API 模式）：主动 wss 连出、免公网回调、免 AES 加解密；`aibot_subscribe` 认证 + ping 30s 心跳 + 指数退避重连；旧 webhook/轮询链路整体删除；⚠️ 确诊网关按 **TLS 指纹**区别对待 → 必须 `native-tls`

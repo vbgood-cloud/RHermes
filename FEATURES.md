@@ -355,15 +355,20 @@
   - ⚠️ `OutboundMessage` 类型定义后全仓零引用（死类型）
 
 ### 6.2 TUI 通道
-- **描述**：ratatui 终端交互界面
-- **源文件**：`src/tui/mod.rs`、`src/tui/channel.rs`
+- **描述**：ratatui 终端交互界面（v0.8.2 后 Codex CLI 化，D24）
+- **源文件**：`src/tui/mod.rs`、`src/tui/channel.rs`、`src/tui/command_registry.rs`、`src/tui/composer.rs`、`src/tui/selection.rs`、`src/tui/markdown.rs`、`src/tui/render_cache.rs`
+- **决策文档**：`docs/decisions/D24-tui-codex-p123.md`
 - **功能点**：
-  - 双面板布局（输入区 + 输出区）
-  - Markdown 渲染（`src/tui/markdown.rs`）
-  - 键盘输入：Normal/Insert/Select/Command 模式
-  - 命令模式（`/model`、`/clear`、`/learn`、`/summary` 等斜杠命令）
-  - 滚屏与分页
-  - 流式输出实时渲染
+  - 聊天区 + 多行输入框（composer）+ 弹出式命令面板三层布局
+  - **多行 composer**：字符级光标、中文双宽软折行、>8 行内部滚动、粘贴（bracketed paste，多行不误提交）、输入历史
+  - **Shift+Enter / Ctrl+J 换行**，Enter 提交；↑↓ 三级分流（补全选择 → 行间移动 → 历史浏览）
+  - **命令注册表**（24 命令统一管理：本地 19 + Router 5），未知斜杠命令给相近建议不外发
+  - **命令面板**：输入 `/` 弹出 Codex 风格列表（选中反显、数字直达、▲▼ 滚动指示）
+  - **选择弹窗**：`/model use` 无参开提供商选择（★ 标当前），确认后走 router 链切换
+  - Markdown 渲染（pulldown-cmark 事件驱动 + syntect/two-face 语法高亮，D21）
+  - 渲染缓存（Fingerprint 指纹命中，流式增量廉价重算，D21）+ 宽度感知精确滚动条
+  - thinking 过程展示（💭 折叠尾行）；流式输出实时渲染
+  - TUI 模式日志只写文件（stderr 输出会盖画面）；panic 自动恢复终端状态
   - QR 码生成（`src/tui/qrcode.rs`）
 
 ### 6.3 微信个号通道
