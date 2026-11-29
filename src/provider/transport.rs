@@ -246,7 +246,13 @@ impl Transport for DeepSeekTransport {
                                     }
                                     // OMNIRoute / GLM / DeepSeek-R1 的思考流，独立分发
                                     if let Some(ref reasoning) = choice.delta.reasoning_content {
-                                        if !reasoning.is_empty() {}
+                                        if !reasoning.is_empty()
+                                            && tx
+                                                .send(ApiEvent::Thinking(reasoning.clone()))
+                                                .is_err()
+                                        {
+                                            return Ok(());
+                                        }
                                     }
                                     // P0 fix: 累积 tool_calls delta（不直接发送）
                                     if let Some(ref calls) = choice.delta.tool_calls {
