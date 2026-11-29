@@ -34,6 +34,7 @@ pub use context::Message;
 pub use context_fold::clear_global_context;
 pub use context_fold::set_global_context;
 pub use context_fold::with_global_context;
+pub use context_fold::with_global_context_read;
 pub use context_fold::FoldStore;
 pub use path::PathManager;
 pub use prefix_cache::PrefixCacheManager;

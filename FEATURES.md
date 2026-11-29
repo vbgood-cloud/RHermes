@@ -357,14 +357,20 @@
 ### 6.2 TUI 通道
 - **描述**：ratatui 终端交互界面（v0.8.2 后 Codex CLI 化，D24）
 - **源文件**：`src/tui/mod.rs`、`src/tui/channel.rs`、`src/tui/command_registry.rs`、`src/tui/composer.rs`、`src/tui/selection.rs`、`src/tui/markdown.rs`、`src/tui/render_cache.rs`
+- **描述补充**：完整会话记录 `src/tui/transcript.rs`（P4）
 - **决策文档**：`docs/decisions/D24-tui-codex-p123.md`
 - **功能点**：
   - 聊天区 + 多行输入框（composer）+ 弹出式命令面板三层布局
   - **多行 composer**：字符级光标、中文双宽软折行、>8 行内部滚动、粘贴（bracketed paste，多行不误提交）、输入历史
   - **Shift+Enter / Ctrl+J 换行**，Enter 提交；↑↓ 三级分流（补全选择 → 行间移动 → 历史浏览）
-  - **命令注册表**（24 命令统一管理：本地 19 + Router 5），未知斜杠命令给相近建议不外发
+  - **命令注册表**（24 命令统一管理：本地 19 + Router 5；`/skills` 为 `/skill` 别名，面板不重复显示），未知斜杠命令给相近建议不外发
+  - **思考流**：`reasoning_content` 独立事件流；运行中显示最近 3 行预览，完成后折叠为思考块；`/thinking` 可开关
+  - **Context 折叠查看**：`/acp` 显示账本状态（估算 token / 折叠块 / 可折叠范围 / 缓存命中率）
   - **命令面板**：输入 `/` 弹出 Codex 风格列表（选中反显、数字直达、▲▼ 滚动指示）
   - **选择弹窗**：`/model use` 无参开提供商选择（★ 标当前），确认后走 router 链切换
+  - **完整会话记录**：`Ctrl+T` 打开消息快照弹窗，↑↓ / PageUp/PageDown / Home/End 滚动，Esc 关闭
+  - **底部 footer**：快捷键提示 + D23 折叠预算余量（活跃会话 Context 估算 / `[context].window_tokens`）；运行计时超一分钟显示 `Xm YYs`
+  - **工具结果可诊断**：`Ctrl+T` 可查看完整工具输出；聊天区预览保留前 6 行 + 末 4 行，中间显示 `… +N lines`
   - Markdown 渲染（pulldown-cmark 事件驱动 + syntect/two-face 语法高亮，D21）
   - 渲染缓存（Fingerprint 指纹命中，流式增量廉价重算，D21）+ 宽度感知精确滚动条
   - thinking 过程展示（💭 折叠尾行）；流式输出实时渲染

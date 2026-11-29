@@ -7,9 +7,13 @@
 
 ### 新增
 - **D24 TUI Codex CLI 化（P1-P3）**：
-  - P1 命令注册表 `src/tui/command_registry.rs`：24 命令统一管理（本地 19 + Router 5）+ `InputMode{Normal,Palette,Selection}` 状态机；未知斜杠命令给相近建议、不再当普通文本外发；`ApiEvent::Thinking` 空实现修复（💭 折叠尾行展示）
+  - P1 命令注册表 `src/tui/command_registry.rs`：23 命令统一管理（本地 18 + Router 5；`/skills` 为 `/skill` 别名）+ `InputMode{Normal,Palette,Selection}` 状态机；未知斜杠命令给相近建议、不再当普通文本外发；`ApiEvent::Thinking` 空实现修复（💭 折叠尾行展示）
   - P2 多行 composer `src/tui/composer.rs`（自研，tui-textarea 依赖 ratatui ^0.29 与 0.30.2 不兼容）：字符级光标、中文双宽软折行、>8 行内部滚动、输入历史；**Shift+Enter / Ctrl+J 换行**；bracketed paste（crossterm `bracketed-paste` feature，多行粘贴不误提交、100k 截断）
   - P3 选择弹窗 `src/tui/selection.rs` + 命令面板 Codex 风格重写：`/model use` 无参开提供商选择（★ 标当前、数字直达），确认走既有 router 链（纯 UI 壳，切换/熔断/持久化逻辑零改动）
+  - **P4 补做**：`Ctrl+T` 完整会话记录弹窗（`src/tui/transcript.rs`，快照 + 滚动）、底部 footer（快捷键 + Context 估算/窗口）、运行活计时分钟格式（`1m 05s`）
+  - **P5 第一批（完整输出可诊断）**：`ApiEvent::ToolResult` 携带完整输出；聊天区 head+tail 预览（前 6 行 + 末 4 行 + `… +N lines`）；`Ctrl+T` transcript 展示「完整工具输出」
+  - **footer 修正**：Context 指标改为 D23 折叠预算；router 模式优先读活跃全局 Context，修复估算恒为 0 和「模型上下文大小」误导
+  - **思考流修复**：`provider/transport.rs` 的 `reasoning_content` 空实现接通，TUI 可看到模型思考过程；新增 `/acp` 直接查看 Context 折叠账本状态
 - **D23 Context 折叠账本**：billion-context 式可逆压缩——FoldBlock + `compress`/`decompress`/`search_context`/`acp_status` 四工具（`src/tools/acp_tools.rs`）+ `core/context_fold.rs` 持久化（blocks.jsonl）+ 软 nudge/硬兜底混合触发 + 缓存计量
 - **`/model` 命令族三合一**：`list`（池内 provider 优先+★ 标当前）/ `use <name>`（切换 + 熔断重置 + 粘性 + 持久化到 config.toml）/ `set <model>`（运行时 + 持久化）；`Transport` trait 新增 `set_provider/provider_names/current_provider` 默认实现（向后兼容）
 

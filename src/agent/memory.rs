@@ -849,7 +849,11 @@ impl MemorySystem {
                     "assistant" => crate::tui::Role::Assistant,
                     _ => crate::tui::Role::System,
                 };
-                Ok(crate::tui::Message { role, content })
+                Ok(crate::tui::Message {
+                    role,
+                    content,
+                    tool_output: None,
+                })
             })
             .map_err(MemoryError::Execute)?
             .filter_map(|r| r.ok())

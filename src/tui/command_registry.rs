@@ -115,6 +115,12 @@ static REGISTRY: &[CommandEntry] = &[
         source: CommandSource::Local,
     },
     CommandEntry {
+        name: "/acp",
+        aliases: &[],
+        description: "查看 Context 折叠账本状态",
+        source: CommandSource::Local,
+    },
+    CommandEntry {
         name: "/quit",
         aliases: &[],
         description: "退出程序",
@@ -128,13 +134,7 @@ static REGISTRY: &[CommandEntry] = &[
     },
     CommandEntry {
         name: "/skill",
-        aliases: &[],
-        description: "管理技能（list/create/search/delete）",
-        source: CommandSource::Local,
-    },
-    CommandEntry {
-        name: "/skills",
-        aliases: &[],
+        aliases: &["/skills"],
         description: "管理技能（list/create/search/delete）",
         source: CommandSource::Local,
     },
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn test_registry_shape() {
         let cmds = commands();
-        // Local 19 + Router 5 = 24 项
+        // Local 19 + Router 5 = 24 项（/skills 是 /skill 别名，/acp 查折叠状态）
         assert_eq!(cmds.len(), 24);
         let local = cmds
             .iter()
@@ -423,7 +423,6 @@ mod tests {
         match lookup("/sk") {
             LookupResult::UnknownWithSuggestions(s) => {
                 assert!(s.contains(&"/skill"));
-                assert!(s.contains(&"/skills"));
             }
             other => panic!("期望建议，实际 {other:?}"),
         }
@@ -453,7 +452,10 @@ mod tests {
         assert_eq!(hit[0].name, "/skill");
         // 前缀匹配（/总结 不以 /s 开头，不出现）
         let names: Vec<_> = filter("/s").iter().map(|e| e.name).collect();
-        assert_eq!(names, vec!["/skill", "/skills", "/stop", "/summary"]);
+        assert_eq!(names, vec!["/skill", "/stop", "/summary"]);
+        // /skills 已降级为 alias，仍能精确命中主命令
+        let alias_hit = filter("/skills");
+        assert_eq!(alias_hit[0].name, "/skill");
         // 别名精确命中
         let alias_hit = filter("/?");
         assert_eq!(alias_hit[0].name, "/help");

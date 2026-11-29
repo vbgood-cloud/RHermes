@@ -64,6 +64,7 @@ impl EventSink for TuiSink {
             name: name.to_string(),
             duration_ms,
             success,
+            output: output.to_string(),
             preview,
         });
     }
@@ -272,6 +273,7 @@ mod tests {
                 duration_ms,
                 success,
                 preview,
+                ..
             }) => {
                 assert_eq!(name, "read_file");
                 assert_eq!(duration_ms, 12);
@@ -294,6 +296,7 @@ mod tests {
                 duration_ms,
                 success,
                 preview,
+                output: _,
             }) => {
                 assert_eq!(name, "run_command");
                 assert!(!success);

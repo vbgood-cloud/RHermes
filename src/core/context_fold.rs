@@ -194,6 +194,25 @@ pub fn with_global_context<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R> {
     Some(f(&mut ctx))
 }
 
+/// 在全局 Context 上执行只读闭包（未注入时返回 None）
+///
+/// TUI footer 等只读展示使用；锁纪律与 [`with_global_context`] 一致。
+pub fn with_global_context_read<R>(f: impl FnOnce(&Context) -> R) -> Option<R> {
+    let ctx_arc: Option<Arc<Mutex<Context>>> = {
+        let guard = GLOBAL_CONTEXT.read().ok()?;
+        guard.as_ref().cloned()
+    };
+    let ctx_arc = ctx_arc?;
+    let ctx = match ctx_arc.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::warn!("全局 Context 互斥锁中毒，恢复数据继续");
+            poisoned.into_inner()
+        }
+    };
+    Some(f(&ctx))
+}
+
 /// 清空全局句柄（会话关闭 / 测试隔离）
 pub fn clear_global_context() {
     if let Ok(mut guard) = GLOBAL_CONTEXT.write() {

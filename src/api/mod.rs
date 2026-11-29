@@ -484,6 +484,8 @@ pub enum ApiEvent {
         name: String,
         duration_ms: u64,
         success: bool,
+        /// 事件流中的完整工具输出（TUI 负责预览截断与完整查看）
+        output: String,
         preview: String,
     },
     /// 错误

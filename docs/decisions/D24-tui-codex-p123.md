@@ -1,4 +1,4 @@
-# D24: TUI Codex CLI 化改造（P1-P3：命令注册表 / 多行 composer / 命令面板与选择弹窗）
+# D24: TUI Codex CLI 化改造（P1-P4：命令注册表 / 多行 composer / 命令面板与选择弹窗 / transcript·footer·活计时）
 
 日期：2026-11-28
 状态：已实施（P1 单独提交 59fbd13；P2+P3 合并提交）
@@ -17,7 +17,7 @@ composer 依赖决策：tui-textarea 0.7.0（及其 master）依赖 ratatui ^0.2
 
 ### P1（提交 59fbd13）——命令注册表 + 状态机骨架
 
-- `src/tui/command_registry.rs`（407 行）：24 命令统一注册表（Local 19 / Router 5），`CommandEntry{name,aliases,description,source}` + `lookup()` / `filter()`；取代分裂的 ALL_COMMANDS 与 router 白名单。
+- `src/tui/command_registry.rs`（407 行）：23 命令统一注册表（Local 18 / Router 5；`/skills` 为 `/skill` 别名），`CommandEntry{name,aliases,description,source}` + `lookup()` / `filter()`；取代分裂的 ALL_COMMANDS 与 router 白名单。
 - `src/tui/mod.rs`：Enter 臂 ~695 行单体拆为 `handle_submit()` / `dispatch_local_command()` / `dispatch_plain_message()`；`InputMode{Normal,Palette,Selection}` 状态机字段；未知斜杠命令改为给相近建议、不外发（旧版会当普通文本发给 LLM）；ApiEvent::Thinking 空实现修复（thinking_buffer 累积 + 💭 尾部 ≤3 行渲染）；/help 按真实键位+注册表重写。
 
 ### P2 ——多行 composer
@@ -51,11 +51,31 @@ composer 依赖决策：tui-textarea 0.7.0（及其 master）依赖 ratatui ^0.2
 - kitty keyboard protocol 未启用：拿不到 Shift+Enter 的终端用 Ctrl+J（/help 已注明）。
 - InputMode::Palette 保留但行为=Normal（面板由 cmd_suggestions 驱动），为后续预留。
 
-## 未做项（P4/P5，用户批准范围外）
+## P4 ——transcript 弹窗、footer、活计时（补做）
 
-- P4：Ctrl+T transcript 弹窗、状态行活计时（"• Working (2m 05s)"）、footer（"? for shortcuts" / context 余量）。
+- `src/tui/transcript.rs`：完整会话记录弹窗。`Ctrl+T` 打开并持有消息快照，↑↓ 滚动，PageUp/Home 顶部，PageDown/End 底部，Esc / `Ctrl+T` 关闭；按弹窗宽度重排长行并收敛滚动边界。
+- `InputMode::Transcript`：弹窗按键接管，popup 缺失时自愈回 Normal；主布局增加 footer 行。
+- footer：`? 快捷键 · Ctrl+T 记录 · Shift+Enter 换行 · 折叠预算 {估算 / 窗口} tokens`；估算优先读活跃全局 Context（router/session 模式），分母为 D23 `[context].window_tokens`。
+- 活计时：状态行补分钟格式（`1m 05s`），运行中仍按帧刷新。
+- 验证：`cargo test --offline --lib tui::tests -q` **53 passed / 0 failed**；新增 transcript 开关、快照渲染、footer 渲染 3 项。P4 原先已落地的智能体运行状态可视化保持不变。
+
+## 未做项（P5）
+
 - P5：工具调用 Codex 式 cell（`• Ran …` + `└` 输出预览 + spinner），需扩 ApiEvent::ToolResult。
 - A 档 inline viewport + 原生 scrollback 架构（永久搁置，理由见调研报告）。
+
+## P5 第一批 ——完整输出可诊断（2026-11-29）
+
+- `ApiEvent::ToolResult` 新增 `output` 完整输出字段；TuiSink 不再只发 200 字符预览。
+- TUI 结果 cell 改 head+tail 截断：前 6 行 + 末 4 行，中间显示 `… +N lines`，另设 400 字符硬上限。
+- `Message` 新增 `tool_output`（serde default，兼容旧会话），TUI 保存完整输出快照；`Ctrl+T` transcript 增加「完整工具输出」分区。
+- 覆盖：head/tail 截断、末行保留、完整输出随消息保存、transcript 展示完整尾部输出。
+
+## P5 第二批 ——思考流修复 + 折叠状态直达（2026-11-29）
+
+- 根因修复：`provider/transport.rs` 之前收到 `reasoning_content` 是空实现，导致 TUI 永远看不到思考过程；现在逐 chunk 转发 `ApiEvent::Thinking`。
+- TUI 新增 `/acp` 本地命令：优先读活跃全局 Context，回退本地 Context，直接上屏 `fold_status()`（估算 token、折叠块 tier 统计、未折叠条目、可折叠范围、缓存命中率）。
+- 命令注册表增加 `/acp`；`/skills` 保持 `/skill` 别名。
 
 ## 踩坑记录
 

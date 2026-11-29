@@ -10,10 +10,12 @@ mod markdown;
 mod qrcode;
 mod render_cache;
 mod selection;
+mod transcript;
 pub use command_registry::{CommandEntry, CommandSource, LookupResult};
 pub use composer::Composer;
 pub use qrcode::render_ascii_qr;
 pub use selection::{SelectionItem, SelectionPopup};
+pub use transcript::TranscriptPopup;
 
 use std::io::{self, stdout};
 use std::time::{Duration, Instant};
@@ -89,15 +91,19 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// 仅工具结果消息使用：完整工具输出快照，供 transcript 完整查看
+    #[serde(default)]
+    pub tool_output: Option<String>,
 }
 
 impl Message {
     pub fn new(role: Role, content: impl Into<String>) -> Self {
-        Self {
-            role,
-            content: content.into(),
+            Self {
+                role,
+                content: content.into(),
+                tool_output: None,
+            }
         }
-    }
 
     pub fn user(content: impl Into<String>) -> Self {
         Self::new(Role::User, content)
@@ -276,6 +282,8 @@ pub struct App {
     response_start: Option<Instant>,
     /// 是否已对当前停滞请求发出过警告
     stall_warned: bool,
+    /// 用户是否主动离开底部（离开后新内容不自动跟随）
+    user_scrolled: bool,
     /// P4d：本轮运行期"上一轮仍在进行中"提示是否已发过（防 Enter 连打刷屏）
     running_hint_shown: bool,
     /// 通道入站消息发送端（当通过 Channel 驱动时设置）
@@ -294,6 +302,8 @@ pub struct App {
     input_mode: InputMode,
     /// P3 通用选择弹窗（Some 时输入区上方渲染，input_mode 应为 Selection）
     selection: Option<SelectionPopup>,
+    /// P4 完整会话记录弹窗
+    transcript: Option<TranscriptPopup>,
 
     // ---- 渲染缓存（P2b：避免每帧重复解析 Markdown / 重复计算行数） ----
     /// 消息渲染缓存：key = 消息内容指纹 + 宽度
@@ -311,6 +321,8 @@ pub enum InputMode {
     Normal,
     Palette,
     Selection,
+    /// P4：完整会话记录弹窗（Ctrl+T 打开，Esc 关闭）
+    Transcript,
 }
 
 impl App {
@@ -400,6 +412,7 @@ impl App {
             last_response_secs: 0,
             response_start: None,
             stall_warned: false,
+            user_scrolled: false,
             running_hint_shown: false,
             channel_inbound_tx: None,
             inbound_rx: None,
@@ -408,6 +421,7 @@ impl App {
             show_thinking: true,
             input_mode: InputMode::Normal,
             selection: None,
+            transcript: None,
             render_cache: crate::tui::render_cache::RenderCache::default(),
         };
         app.stats.mode = mode.to_string();
@@ -796,9 +810,13 @@ impl App {
                     Event::Mouse(mouse) => match mouse.kind {
                         MouseEventKind::ScrollUp => {
                             self.scroll_offset += 3;
+                            self.user_scrolled = true;
                         }
                         MouseEventKind::ScrollDown => {
                             self.scroll_offset = self.scroll_offset.saturating_sub(3);
+                            if self.scroll_offset == 0 {
+                                self.user_scrolled = false;
+                            }
                         }
                         _ => {}
                     },
@@ -872,9 +890,10 @@ impl App {
                         .retain(|m| !(m.role == Role::System && m.content.starts_with("⏳")));
                     self.streaming_buffer.push_str(&chunk);
                     self.running = true;
-                    // P4：内容有变化 → 自动滑到最底部（用户显式要求；
-                    // 原本滚上去读历史时新内容只增长不跟随）
-                    self.scroll_offset = 0;
+                    // 用户留在底部才跟随新流式内容；滚上去阅读时保持视口
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                 }
                 ApiEvent::Done => {
                     // 清除所有系统提示（⏳🔧），只保留实际对话
@@ -913,7 +932,9 @@ impl App {
                     }
                     self.streaming_buffer.clear();
                     self.running = false;
-                    self.scroll_offset = 0;
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                 }
                 ApiEvent::Balance(balance) => {
                     self.stats.balance_cny = balance;
@@ -937,8 +958,9 @@ impl App {
                     self.messages
                         .push(Message::system(format!("🔧 正在执行: {}", details)));
                     self.running = true;
-                    // 内容有变化 → 自动滑到最底部
-                    self.scroll_offset = 0;
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                 }
                 ApiEvent::Usage(usage) => {
                     self.stats.update_from_usage(&usage);
@@ -963,13 +985,15 @@ impl App {
                     // ◌ 前缀区别于 ⏳/🔧（会被 Done 清理）与 ⚠（错误），
                     // 保留在对话流中作为"当时发生了什么"的审计记录
                     self.messages.push(Message::system(&format!("◌ {text}")));
-                    // 内容有变化 → 自动滑到最底部
-                    self.scroll_offset = 0;
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                 }
                 ApiEvent::ToolResult {
                     name,
                     duration_ms,
                     success,
+                    output,
                     preview,
                 } => {
                     // P4 可见性：Codex 式工具 cell——工具输出此前在 TUI 完全不可见
@@ -977,17 +1001,34 @@ impl App {
                     let mut cell = format!("• {} · {}ms {}", name, duration_ms, mark);
                     let trimmed = preview.trim();
                     if !trimmed.is_empty() {
-                        let shown = if trimmed.chars().count() > 180 {
-                            let head: String = trimmed.chars().take(180).collect();
-                            format!("{head}…")
+                        let lines: Vec<&str> = trimmed.lines().collect();
+                        let head = 6;
+                        let tail = 4;
+                        let shown = if lines.len() > head + tail {
+                            let mut kept: Vec<String> = lines[..head]
+                                .iter()
+                                .map(|line| (*line).to_string())
+                                .collect();
+                            kept.push(format!("… +{} lines", lines.len() - head - tail));
+                            kept.extend(lines[lines.len() - tail..].iter().map(|line| line.to_string()));
+                            let mut text = kept.join("\n");
+                            let max_chars = 400;
+                            if text.chars().count() > max_chars {
+                                let head_chars: String = text.chars().take(max_chars).collect();
+                                text = format!("{head_chars}…");
+                            }
+                            text
                         } else {
                             trimmed.to_string()
                         };
                         cell.push_str(&format!("\n└ {shown}"));
                     }
-                    self.messages.push(Message::system(&cell));
-                    // 内容有变化 → 自动滑到最底部
-                    self.scroll_offset = 0;
+                    let mut message = Message::system(&cell);
+                    message.tool_output = Some(output);
+                    self.messages.push(message);
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                 }
                 ApiEvent::Error(err) => {
                     if let Some(ref d) = self.debug {
@@ -1211,6 +1252,18 @@ impl App {
                     .push(Message::system("⏳ 压缩指令已发送（下轮请求会自动触发）"));
                 true
             }
+            "/acp" if rest.is_empty() => {
+                let status = self
+                    .context
+                    .as_ref()
+                    .map(|context| context.fold_status())
+                    .or_else(|| {
+                        crate::core::with_global_context_read(|context| context.fold_status())
+                    })
+                .unwrap_or_else(|| "Context 未初始化（尚未发起会话请求）".into());
+                self.messages.push(Message::system(status));
+                true
+            }
             // 知识库学习模式（非 router 模式下的本地处理）
             "/stop" if rest.is_empty() => {
                 match self.handle_stop_learn() {
@@ -1321,6 +1374,7 @@ impl App {
                 self.streaming_buffer = String::new();
                 // 新一轮对话开始 → 回到底部（原滚动位置会让用户看不到新回复）
                 self.scroll_offset = 0;
+                self.user_scrolled = false;
                 self.messages.push(Message::system("⏳ 发送请求中..."));
             } else {
                 self.messages.push(Message::system("⚠ 通道未挂接"));
@@ -1883,6 +1937,7 @@ impl App {
             // Palette 预留位保持与 Normal 一致的行为
             InputMode::Normal | InputMode::Palette => self.handle_key_normal(key),
             InputMode::Selection => self.handle_key_selection(key),
+            InputMode::Transcript => self.handle_key_transcript(key),
         }
     }
 
@@ -1972,6 +2027,53 @@ impl App {
         self.input_mode = InputMode::Normal;
     }
 
+    /// P4 完整会话记录弹窗按键：↑↓ 滚动，PageUp/Home 顶部，PageDown/End 底部。
+    fn handle_key_transcript(&mut self, key: KeyEvent) {
+        if self.transcript.is_none() {
+            self.input_mode = InputMode::Normal;
+            return;
+        }
+        match key.code {
+            KeyCode::Up => {
+                if let Some(popup) = self.transcript.as_mut() {
+                    popup.scroll_up();
+                }
+            }
+            KeyCode::Down => {
+                if let Some(popup) = self.transcript.as_mut() {
+                    popup.scroll_down();
+                }
+            }
+            KeyCode::PageUp | KeyCode::Home => {
+                if let Some(popup) = self.transcript.as_mut() {
+                    popup.scroll_top();
+                }
+            }
+            KeyCode::PageDown | KeyCode::End => {
+                if let Some(popup) = self.transcript.as_mut() {
+                    popup.scroll_bottom();
+                }
+            }
+            KeyCode::Esc => self.close_transcript(),
+            KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.close_transcript();
+            }
+            _ => {}
+        }
+    }
+
+    /// 打开完整会话记录弹窗并持有当前消息快照。
+    fn open_transcript(&mut self) {
+        self.transcript = Some(TranscriptPopup::from_messages(&self.messages));
+        self.input_mode = InputMode::Transcript;
+    }
+
+    /// 关闭完整会话记录弹窗。
+    fn close_transcript(&mut self) {
+        self.transcript = None;
+        self.input_mode = InputMode::Normal;
+    }
+
     /// Normal 模式按键处理（P2：单行 input → 多行 composer；历史浏览语义保持）
     fn handle_key_normal(&mut self, key: KeyEvent) {
         match key.code {
@@ -1979,6 +2081,11 @@ impl App {
                 self.archive_session();
                 self.save_session();
                 self.should_quit = true;
+            }
+
+            // ---- Ctrl+T：完整会话记录弹窗（P4） ----
+            KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.open_transcript();
             }
 
             // ---- Shift+Enter：换行（多行输入） ----
@@ -2061,8 +2168,16 @@ impl App {
                 }
             }
             // PageUp/Down：滚动对话
-            KeyCode::PageUp => self.scroll_offset += 10,
-            KeyCode::PageDown => self.scroll_offset = self.scroll_offset.saturating_sub(10),
+            KeyCode::PageUp => {
+                self.scroll_offset += 10;
+                self.user_scrolled = true;
+            }
+            KeyCode::PageDown => {
+                self.scroll_offset = self.scroll_offset.saturating_sub(10);
+                if self.scroll_offset == 0 {
+                    self.user_scrolled = false;
+                }
+            }
 
             // ---- 光标移动（按字符，非字节） ----
             KeyCode::Left => self.composer.left(),
@@ -2238,6 +2353,7 @@ impl App {
                 Constraint::Length(1),
                 Constraint::Min(1),
                 Constraint::Length(2),
+                Constraint::Length(1),
                 Constraint::Length(composer_h),
             ])
             .split(area);
@@ -2245,15 +2361,55 @@ impl App {
         self.render_title_bar(frame, chunks[0]);
         self.render_main_panel(frame, chunks[1]);
         self.render_stats_bar(frame, chunks[2]);
+        self.render_footer(frame, chunks[3]);
         // 命令面板弹窗（P3 Codex 风格，锚定输入栏上方；宽高由弹窗内部计算）
         if !self.cmd_suggestions.is_empty() {
-            self.render_suggestion_popup(frame, chunks[3]);
+            self.render_suggestion_popup(frame, chunks[4]);
         }
-        self.render_input_bar(frame, chunks[3]);
+        self.render_input_bar(frame, chunks[4]);
         // P3：通用选择弹窗（/model use 等）最后渲染，Clear 清背景压在最上层
         if let Some(popup) = &self.selection {
-            popup.render(frame, chunks[3]);
+            popup.render(frame, chunks[4]);
         }
+        // P4：完整记录弹窗最后渲染，全屏覆盖
+        if let Some(popup) = self.transcript.as_mut() {
+            popup.render(frame, area);
+        }
+    }
+
+    /// P4 底部快捷键 + Context 余量提示。
+    fn render_footer(&self, frame: &mut Frame, area: Rect) {
+        // Router/session 模式下活跃 Context 在全局句柄；本地 fallback 仍读 self.context。
+        let estimated_tokens = crate::core::with_global_context_read(|context| {
+            context.estimated_tokens()
+        })
+        .or_else(|| {
+            self.context
+                .as_ref()
+                .map(|context| context.estimated_tokens())
+        })
+        .unwrap_or(0);
+        let window_tokens = self
+            .current_config
+            .as_ref()
+            .map(|config| config.context.window_tokens)
+            .unwrap_or(0);
+        let context_text = if window_tokens > 0 {
+            format!("{estimated_tokens} / {window_tokens} tokens")
+        } else {
+            format!("~{estimated_tokens} tokens")
+        };
+        let footer = Paragraph::new(Line::from(vec![
+            Span::styled("? 快捷键", Style::default().fg(Color::DarkGray)),
+            Span::raw(" · "),
+            Span::styled("Ctrl+T 记录", Style::default().fg(Color::DarkGray)),
+            Span::raw(" · "),
+            Span::styled("Shift+Enter 换行", Style::default().fg(Color::DarkGray)),
+            Span::raw(" · "),
+            Span::styled(format!("折叠预算 {context_text}"), Style::default().fg(Color::DarkGray)),
+        ]))
+        .style(Style::default().bg(Color::Black));
+        frame.render_widget(footer, area);
     }
 
     fn render_title_bar(&self, frame: &mut Frame, area: Rect) {
@@ -2582,6 +2738,11 @@ impl App {
         } else {
             self.last_response_secs
         };
+        let timer_text = if timer_secs >= 60 {
+            format!("{}m {:02}s", timer_secs / 60, timer_secs % 60)
+        } else {
+            format!("{timer_secs}s")
+        };
         let status_icon = if self.running && !self.streaming_buffer.is_empty() {
             "⏳"
         } else if self.running {
@@ -2593,7 +2754,7 @@ impl App {
         let mut parts = vec![
             // 响应时间 & 状态（最前面）
             Span::styled(
-                format!(" ⏱ {}s ", timer_secs),
+                format!(" ⏱ {timer_text} "),
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -2835,7 +2996,9 @@ impl App {
                 if !text.is_empty() {
                     tracing::debug!("[tui] 出站消息上屏: {:.60}", text);
                     self.messages.push(Message::assistant(&text));
-                    self.scroll_offset = 0;
+                    if !self.user_scrolled {
+                        self.scroll_offset = 0;
+                    }
                     got = true;
                 }
             }
@@ -3351,6 +3514,7 @@ mod tests {
             name: "run_command".into(),
             duration_ms: 42,
             success: true,
+            output: "cargo test\nok. 3 passed".into(),
             preview: "cargo test\nok. 3 passed".into(),
         })
         .unwrap();
@@ -3374,18 +3538,36 @@ mod tests {
         let mut app = test_app();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
         app.event_rx = rx;
-        let long = "x".repeat(300);
+        let multi_line = (1..=15)
+            .map(|i| format!("line-{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         tx.send(ApiEvent::ToolResult {
             name: "read_file".into(),
             duration_ms: 7,
             success: false,
-            preview: long,
+            output: multi_line.clone(),
+            preview: multi_line.clone(),
         })
         .unwrap();
         app.handle_api_events();
         let last = app.messages.last().expect("应有工具 cell");
         assert!(last.content.contains("✗"), "失败应显示 ✗");
         assert!(last.content.contains('…'), "超长预览应截断");
+        assert!(
+            last.content.contains("+5 lines"),
+            "head+tail 截断应提示省略行数: {}",
+            last.content
+        );
+        assert!(
+            last.content.contains("line-15"),
+            "尾部行应保留供诊断: {}",
+            last.content
+        );
+        assert!(
+            last.tool_output.as_deref() == Some(multi_line.as_str()),
+            "完整输出应随消息保存"
+        );
     }
 
     /// ToolCalls 开始消息：超长参数截 80 字符（原"完整展示"会整段刷屏）
@@ -3531,6 +3713,41 @@ mod tests {
         assert_eq!(app.show_thinking, !before, "/thinking 应翻转展示开关");
     }
 
+    #[test]
+    fn test_scrolled_up_keeps_viewport_on_new_content() {
+        let mut app = test_app();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        app.running = true;
+        app.scroll_offset = 12;
+        app.user_scrolled = true;
+
+        tx.send(ApiEvent::StreamChunk("新回复".into())).unwrap();
+        app.handle_api_events();
+        assert_eq!(app.scroll_offset, 12, "用户滚动后视口应保持不变");
+
+        app.scroll_offset = 0;
+        app.user_scrolled = false;
+        tx.send(ApiEvent::StreamChunk("继续输出".into())).unwrap();
+        app.handle_api_events();
+        assert_eq!(app.scroll_offset, 0, "贴底时应继续自动跟随");
+    }
+
+    #[test]
+    fn test_scrolling_to_bottom_reenables_autoscroll() {
+        let mut app = test_app();
+        app.user_scrolled = true;
+        app.scroll_offset = 15;
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.scroll_offset, 5);
+        assert!(app.user_scrolled, "未到底前仍应视为用户阅读模式");
+
+        app.scroll_offset = 5;
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.scroll_offset, 0);
+        assert!(!app.user_scrolled, "回到贴底应恢复自动跟随");
+    }
+
     // ---- P2 新增测试：多行 composer 键位 / 粘贴 / 历史 ----
 
     #[test]
@@ -3644,7 +3861,8 @@ mod tests {
     /// 返回 TempDir 句柄：测试函数持有它防止目录提前清理。
     fn test_selection_app_with_providers()
     -> (App, tokio::sync::mpsc::UnboundedReceiver<InboundMessage>, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(".tmp-tests").unwrap();
+        let dir = tempfile::tempdir_in(".tmp-tests").unwrap();
         write_test_config(dir.path());
         let (mut app, rx) = test_router_app();
         app.config_path = dir.path().join("config.toml");
@@ -3761,7 +3979,8 @@ mod tests {
     #[test]
     fn test_model_use_degrades_to_router_forwarding_when_no_providers() {
         // providers 全无 key（非 ollama/lmstudio）→ 不弹窗，照旧走 Router 转发
-        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(".tmp-tests").unwrap();
+        let dir = tempfile::tempdir_in(".tmp-tests").unwrap();
         std::fs::write(
             dir.path().join("config.toml"),
             "[providers.nokey]\nmodel = \"m\"\n",
@@ -3892,5 +4111,98 @@ mod tests {
         // 选择弹窗最后渲染，标题仍在（压在面板之上）
         assert!(text.contains("选择提供商"));
         assert!(text.contains("命令"));
+    }
+
+    #[test]
+    fn test_ctrl_t_opens_and_esc_closes_transcript() {
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        app.messages.push(Message::user("完整记录测试"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(app.input_mode, InputMode::Transcript);
+        assert!(app.transcript.is_some());
+
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.transcript.is_none());
+    }
+
+    #[test]
+    fn test_transcript_popup_renders_full_snapshot() {
+        use ratatui::backend::TestBackend;
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        app.messages.push(Message::user("第一"));
+        app.messages.push(Message::assistant("第二"));
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("会话记录"));
+        assert!(text.contains("第一"));
+        assert!(text.contains("第二"));
+    }
+
+    #[test]
+    fn test_transcript_shows_full_tool_output() {
+        use ratatui::backend::TestBackend;
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ApiEvent>();
+        app.event_rx = rx;
+        tx.send(ApiEvent::ToolResult {
+            name: "run_command".into(),
+            duration_ms: 5,
+            success: false,
+            output: "short head\n...\nerror tail".into(),
+            preview: "short head\n...\nerror tail".into(),
+        })
+        .unwrap();
+        app.handle_api_events();
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("完整工具输出"));
+        assert!(text.contains("error tail"));
+    }
+
+    #[test]
+    fn test_render_footer_contains_context_and_shortcuts() {
+        use ratatui::backend::TestBackend;
+        let (mut app, _rx, _dir) = test_selection_app_with_providers();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("Ctrl+T 记录"));
+        assert!(text.contains("折叠预算"));
+    }
+
+    #[test]
+    fn test_footer_uses_active_global_context_estimate() {
+        let mut app = test_app();
+        app.context = None;
+        crate::core::set_global_context(Arc::new(Mutex::new(
+            crate::core::Context::new("global footer"),
+        )));
+        assert!(
+            crate::core::with_global_context_read(|context| context.estimated_tokens())
+                .is_some_and(|tokens| tokens > 0),
+            "活跃全局 Context 应提供非零估算"
+        );
+        crate::core::clear_global_context();
+    }
+
+    #[test]
+    fn test_acp_command_shows_fold_status() {
+        let mut app = test_app();
+        app.context = Some(crate::core::Context::new("acp status"));
+        app.composer.set_text("/acp");
+        submit(&mut app);
+
+        let last = app.messages.last().expect("/acp 应上屏账本状态");
+        assert!(last.content.contains("折叠账本状态"), "got: {}", last.content);
+        assert!(last.content.contains("估算 token"), "got: {}", last.content);
     }
 }
