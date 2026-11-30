@@ -51,6 +51,7 @@
   - inline / subagent 两种运行模式
   - 使用次数、成功率、平均耗时统计
   - 进化建议：基于使用数据自动优化
+  - **技能资源目录**：与 .md 同级同名子目录存放脚本/数据；加载自动检测、执行注入路径、删除/归档同步跟随；`skill_create` 的 `scripts` 参数一键写入
   - UsageTelemetry sidecar（`.usage.json` 与 `.md` 同目录）
   - 技能创建、更新、搜索、列举
   - 技能补丁/维护功能（`create` / `create_with_category` / `update_skill` / `delete` / `record_patch`）
@@ -222,6 +223,7 @@
 | `search_content` | 搜索文件内容（正则表达式，支持目录递归） | `src/tools/builtin.rs` |
 | `glob` | 使用 glob 模式查找文件 | `src/tools/builtin.rs` |
 | `run_command` | 执行 shell 命令（受沙箱限制，危险命令检测黑名单 70+ 模式） | `src/tools/builtin.rs` |
+| **AI 自装工具** | `home/bin` 统一目录；`run_command` 子进程 PATH 前缀；启动默认预装 `uv` / `node.exe` / `npm.cmd` / `npx.cmd`（`agent.bootstrap_tools` 控制） | `src/core/path.rs` / `src/core/tool_bootstrap.rs` / `src/tools/builtin.rs` |
 | `get_current_time` | 获取当前时间（可指定时区） | `src/tools/builtin.rs` |
 | `web_search` | 搜索引擎搜索（多引擎：Bing/DuckDuckGo/SearXNG/Serper/百度） | `src/tools/builtin.rs` |
 | `web_fetch` | 获取网页 HTML 内容并提取文本 | `src/tools/builtin.rs` |

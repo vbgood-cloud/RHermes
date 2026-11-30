@@ -149,6 +149,7 @@ models = ["deepseek-v4-flash"]
 [agent]
 workspace = "/your/projects"     # 文件操作只允许在这个目录下
 command_allowed_prefixes = ["git", "ls", "cat", "cargo", "python"]
+bootstrap_tools = true           # 启动预装 uv/Node.js/npm/npx 到 home/bin，并作为 run_command PATH 前缀
 # 不配白名单 = 所有命令都能跑，但不建议
 
 [jev]                            # D18 判断层（可选，纯增益）

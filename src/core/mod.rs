@@ -38,6 +38,7 @@ pub use context_fold::with_global_context_read;
 pub use context_fold::FoldStore;
 pub use path::PathManager;
 pub use prefix_cache::PrefixCacheManager;
+pub use tool_bootstrap::{ensure_tools, tool_path, BootstrapTool};
 
 mod archive;
 mod config;
@@ -46,3 +47,4 @@ mod context_fold;
 pub mod http_client;
 mod path;
 mod prefix_cache;
+mod tool_bootstrap;

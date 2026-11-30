@@ -911,6 +911,10 @@ pub struct AgentConfig {
     /// 窗口内允许的最大重复次数（默认 3）
     #[serde(default = "default_guardrails_storm_max_repeats")]
     pub guardrails_storm_max_repeats: u32,
+
+    /// AI 自装工具自动预检 uv / nodejs（默认 true；安装到 home/bin，不改系统 PATH）
+    #[serde(default = "default_bootstrap_tools")]
+    pub bootstrap_tools: bool,
 }
 
 impl Default for AgentConfig {
@@ -928,6 +932,7 @@ impl Default for AgentConfig {
             guardrails_max_retries: default_guardrails_max_retries(),
             guardrails_storm_window_secs: default_guardrails_storm_window(),
             guardrails_storm_max_repeats: default_guardrails_storm_max_repeats(),
+            bootstrap_tools: default_bootstrap_tools(),
         }
     }
 }
@@ -955,6 +960,9 @@ fn default_guardrails_storm_window() -> u64 {
 }
 fn default_guardrails_storm_max_repeats() -> u32 {
     3
+}
+fn default_bootstrap_tools() -> bool {
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,6 +1463,11 @@ impl Config {
         s.push_str(&format!(
             "command_require_confirm = {}\n",
             d.agent.command_require_confirm
+        ));
+        s.push_str("# 启动时把 uv/Node.js 预装到 home/bin，并加入 run_command 子进程 PATH\n");
+        s.push_str(&format!(
+            "bootstrap_tools = {}\n\n",
+            d.agent.bootstrap_tools
         ));
         s.push('\n');
 
@@ -2064,6 +2077,7 @@ mod tests {
                 guardrails_max_retries: 3,
                 guardrails_storm_window_secs: 60,
                 guardrails_storm_max_repeats: 3,
+                bootstrap_tools: true,
             },
             provider_pool: ProviderPoolConfig::default(),
             channels: ChannelsConfig::default(),

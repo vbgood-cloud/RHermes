@@ -148,6 +148,11 @@ impl PathManager {
         self.data_root.join("workspace")
     }
 
+    /// AI 自装工具目录（`home/bin`）；自动加入子进程 PATH 前缀
+    pub fn tools_bin_dir(&self) -> PathBuf {
+        self.data_root.join("bin")
+    }
+
     // ---- 目录创建 ----
 
     /// 确保所有标准子目录存在
@@ -155,6 +160,7 @@ impl PathManager {
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         let dirs = [
             self.data_root().to_path_buf(),
+            self.tools_bin_dir(),
             self.skills_dir(),
             self.sessions_dir(),
             self.logs_dir(),
@@ -229,6 +235,7 @@ mod tests {
         assert_eq!(pm.sessions_dir(), root.join("home").join("sessions"));
         assert_eq!(pm.logs_dir(), root.join("home").join("logs"));
         assert_eq!(pm.cache_dir(), root.join("home").join("cache"));
+        assert_eq!(pm.tools_bin_dir(), root.join("home").join("bin"));
     }
 
     #[test]

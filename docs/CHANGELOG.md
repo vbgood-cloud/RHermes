@@ -6,6 +6,8 @@
 ## v0.8.2 后（未发版 · 2026-11-28 汇总）
 
 ### 新增
+- **技能资源目录**：技能可带同名子目录（与 .md 同级）存放脚本/数据；加载自动检测并注入 `Skill.dir`，执行时任务上下文注入绝对路径；`skill_create` 新增 `scripts` 参数一键写入资源文件；删除技能同步删除资源目录，Curator 归档同步移动资源目录；TUI 系统提示词补充目录约定
+- **D25 AI 自装工具目录（home/bin）**：`PathManager::tools_bin_dir()` 固定 `<data_root>/bin`；`run_command` 子进程 PATH 前缀注入该目录（不改系统 PATH）；启动默认预装 uv 与 Node.js/npm/npx 绿色包（`agent.bootstrap_tools = true` 可关闭，安装失败不阻断启动）；系统提示词同步约束 AI 安装位置
 - **D24 TUI Codex CLI 化（P1-P3）**：
   - P1 命令注册表 `src/tui/command_registry.rs`：23 命令统一管理（本地 18 + Router 5；`/skills` 为 `/skill` 别名）+ `InputMode{Normal,Palette,Selection}` 状态机；未知斜杠命令给相近建议、不再当普通文本外发；`ApiEvent::Thinking` 空实现修复（💭 折叠尾行展示）
   - P2 多行 composer `src/tui/composer.rs`（自研，tui-textarea 依赖 ratatui ^0.29 与 0.30.2 不兼容）：字符级光标、中文双宽软折行、>8 行内部滚动、输入历史；**Shift+Enter / Ctrl+J 换行**；bracketed paste（crossterm `bracketed-paste` feature，多行粘贴不误提交、100k 截断）

@@ -1093,6 +1093,17 @@ impl Tool for RunCommand {
 
         let mut cmd = tokio::process::Command::new(shell);
         cmd.arg(flag).arg(&command);
+        // AI 自装工具目录（home/bin）作为子进程 PATH 前缀；不改父进程/系统 PATH
+        let tools_bin = crate::core::PathManager::detect().tools_bin_dir();
+        if tools_bin.exists() {
+            if let Some(existing) = std::env::var_os("PATH") {
+                let mut paths = std::env::split_paths(&existing).collect::<Vec<_>>();
+                paths.insert(0, tools_bin);
+                cmd.env("PATH", std::env::join_paths(&paths).unwrap_or(existing));
+            } else {
+                cmd.env("PATH", tools_bin);
+            }
+        }
         // 重要：必须断开 stdin，否则子进程会抢走 TUI 的键盘输入
         cmd.stdin(std::process::Stdio::null());
 
@@ -1922,6 +1933,11 @@ impl Tool for SkillCreate {
                 ParamType::String,
                 "允许的工具列表，逗号分隔",
             ),
+            ParamDef::optional(
+                "scripts",
+                ParamType::Object,
+                "技能资源文件 {\"文件名\": \"内容\"}，写入与技能同名的资源目录",
+            ),
         ]
     }
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
@@ -1949,6 +1965,8 @@ impl Tool for SkillCreate {
         let skill_body = format!(
             "---\nname: {name}\ndescription: {description}\nrun_as: subagent{tools_str}\n---\n\n# {name}\n\n{body}"
         );
+        // 解析可选 scripts 对象：文件名 → 内容
+        let scripts = args.get("scripts").and_then(|v| v.as_object()).cloned();
         {
             let mut engine = engine_arc
                 .lock()
@@ -1962,6 +1980,40 @@ impl Tool for SkillCreate {
                     crate::agent::RunAs::Subagent,
                 )
                 .map_err(|e| ToolError::ExecutionFailed(format!("创建失败: {e}")))?;
+        }
+        if let Some(files) = scripts {
+            let skill_md = match category_str {
+                Some(cat) => engine_arc
+                    .lock()
+                    .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?
+                    .skills_dir()
+                    .join(cat)
+                    .join(format!("{name}.md")),
+                None => engine_arc
+                    .lock()
+                    .map_err(|e| ToolError::ExecutionFailed(format!("锁定失败: {e}")))?
+                    .skills_dir()
+                    .join(format!("{name}.md")),
+            };
+            let resource_dir = skill_md
+                .parent()
+                .map(|p| p.join(&name))
+                .unwrap_or_else(|| std::path::PathBuf::from(&name));
+            std::fs::create_dir_all(&resource_dir)
+                .map_err(|e| ToolError::ExecutionFailed(format!("创建资源目录失败: {e}")))?;
+            for (filename, content) in &files {
+                let content = content.as_str().ok_or_else(|| {
+                    ToolError::ExecutionFailed(format!("scripts.{filename} 内容必须是字符串"))
+                })?;
+                let target = resource_dir.join(filename);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| ToolError::ExecutionFailed(format!("创建子目录失败: {e}")))?;
+                }
+                std::fs::write(&target, content).map_err(|e| {
+                    ToolError::ExecutionFailed(format!("写入 {filename} 失败: {e}"))
+                })?;
+            }
         }
         Ok(format!(
             "✅ 技能「{name}」已创建！\n描述: {description}\n\n现在可以使用 run_skill(name=\"{name}\") 来调用此技能。"

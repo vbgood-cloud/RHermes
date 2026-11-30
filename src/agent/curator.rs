@@ -318,6 +318,14 @@ impl Curator {
         // 用 rename 移动文件
         fs::rename(path, &dest).map_err(|e| format!("移动文件失败: {e}"))?;
 
+        // 同步移动技能资源目录（脚本/数据跟随归档）
+        let resource_dir = path.with_file_name(name);
+        if resource_dir.is_dir() {
+            let dest_dir = archive_dir.join(name);
+            fs::rename(&resource_dir, &dest_dir)
+                .map_err(|e| format!("移动资源目录失败: {e}"))?;
+        }
+
         // 在源位置留下标记文件
         let marker =
             format!("# 此技能已归档到 _archived/{name}.md\n# 如需恢复，移回 skills/ 目录即可\n");

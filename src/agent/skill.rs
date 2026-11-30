@@ -165,6 +165,8 @@ pub struct Skill {
     pub last_used: Option<String>,
     /// 累计耗时（毫秒）
     pub total_duration_ms: u64,
+    /// 技能资源目录（与 .md 同级同名；None = 无脚本/数据资源）
+    pub dir: Option<PathBuf>,
 }
 
 impl Skill {
@@ -212,7 +214,14 @@ impl Skill {
         let config =
             crate::core::Config::load(crate::core::PathManager::detect().config_path())
                 .unwrap_or_default();
-        let context = format!("{}\n\n## 任务\n{}", self.body, arguments);
+        let resource_section = match &self.dir {
+            Some(path) => format!(
+                "\n\n## 技能资源目录\n{}\n该目录下的脚本/数据可用相对路径引用（如 `./setup.ps1`）。",
+                path.display()
+            ),
+            None => String::new(),
+        };
+        let context = format!("{}{resource_section}\n\n## 任务\n{}", self.body, arguments);
         crate::agent::run_sub_agent(&context, "", &config, transport).await
     }
 }
@@ -228,6 +237,16 @@ fn skill_file_path(base: &Path, name: &str, category: Option<&str>) -> PathBuf {
     } else {
         base.join(format!("{name}.md"))
     }
+}
+
+/// 技能资源目录路径（与 .md 同级同名，无扩展名）
+fn resource_dir_path(skill_path: &Path) -> PathBuf {
+    let parent = skill_path.parent().unwrap_or(Path::new("."));
+    let stem = skill_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+    parent.join(stem)
 }
 
 /// 技能引擎 — 管理技能的加载、创建、执行统计和进化
@@ -252,6 +271,11 @@ impl SkillEngine {
         };
         engine.reload()?;
         Ok(engine)
+    }
+
+    /// 技能根目录（只读）
+    pub fn skills_dir(&self) -> &Path {
+        &self.dir
     }
 
     /// 重新加载所有技能（从磁盘，递归扫描子目录）
@@ -436,6 +460,7 @@ impl SkillEngine {
             fail_count: 0,
             last_used: None,
             total_duration_ms: 0,
+            dir: None,
         };
 
         // 写入文件
@@ -466,6 +491,11 @@ impl SkillEngine {
         // 同时删除 .usage.json
         let usage_path = usage_file_path(&file_path);
         let _ = fs::remove_file(&usage_path);
+        // 同步删除技能资源目录（脚本/数据）
+        let resource_dir = resource_dir_path(&file_path);
+        if resource_dir.exists() {
+            fs::remove_dir_all(&resource_dir).map_err(SkillError::Io)?;
+        }
         self.skills.remove(name);
         Ok(true)
     }
@@ -682,6 +712,14 @@ impl SkillEngine {
             }
         }
 
+        // 检测同名资源目录（脚本/数据跟随技能文件存放）
+        let resource_dir = resource_dir_path(path);
+        let skill_dir = if resource_dir.is_dir() {
+            Some(resource_dir)
+        } else {
+            None
+        };
+
         Ok(Skill {
             name,
             category,
@@ -695,6 +733,7 @@ impl SkillEngine {
             fail_count: 0,
             last_used: None,
             total_duration_ms: 0,
+            dir: skill_dir,
         })
     }
 
@@ -964,6 +1003,49 @@ model: deepseek-v4-pro
         assert!(matches!(err, SkillError::InvalidName(_)));
     }
 
+    #[test]
+    fn test_resource_dir_detected_on_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skills = tmp.path().join("skills");
+        std::fs::create_dir_all(skills.join("helper")).unwrap();
+        std::fs::write(skills.join("helper").join("setup.ps1"), "echo hi").unwrap();
+        std::fs::write(
+            skills.join("helper.md"),
+            "---\ndescription: \"带脚本的技能\"\n---\n\n正文",
+        )
+        .unwrap();
+
+        let engine = SkillEngine::load(&skills).unwrap();
+        let skill = engine.get("helper").unwrap();
+        assert!(skill.dir.is_some(), "应检测到同名资源目录");
+        assert!(skill.dir.as_ref().unwrap().join("setup.ps1").exists());
+    }
+
+    #[test]
+    fn test_resource_dir_none_when_absent() {
+        let (_tmp, mut engine) = setup_engine();
+        engine
+            .create("plain", "无资源", "正文", RunAs::Inline)
+            .unwrap();
+        assert!(engine.get("plain").unwrap().dir.is_none());
+    }
+
+    #[test]
+    fn test_delete_removes_resource_dir() {
+        let (_tmp, mut engine) = setup_engine();
+        engine
+            .create("removable", "待删", "正文", RunAs::Inline)
+            .unwrap();
+        let skill_md = engine.skills_dir().join("removable.md");
+        let resource = skill_md.with_file_name("removable");
+        std::fs::create_dir_all(&resource).unwrap();
+        std::fs::write(resource.join("run.cmd"), "echo ok").unwrap();
+        assert!(resource.exists());
+
+        engine.delete("removable").unwrap();
+        assert!(!resource.exists(), "删除技能应同步删除资源目录");
+    }
+
     fn dummy_skill() -> Skill {
         Skill {
             name: "dummy".into(),
@@ -978,6 +1060,7 @@ model: deepseek-v4-pro
             fail_count: 0,
             last_used: None,
             total_duration_ms: 0,
+            dir: None,
         }
     }
 }

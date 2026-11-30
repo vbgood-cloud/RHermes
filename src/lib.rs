@@ -536,6 +536,13 @@ async fn run_code(resume: bool) {
         }
     };
 
+    // AI 自装工具目录（home/bin）；预装 uv / node，失败不阻断启动
+    if config.agent.bootstrap_tools {
+        let tools_bin = path_mgr.tools_bin_dir();
+        let report = crate::core::ensure_tools(&tools_bin, true).await;
+        tracing::info!("AI 自装工具预检: {report}");
+    }
+
     // 初始化 LiteParse 文档解析引擎
     crate::tools::liteparse::init_liteparse(&config.liteparse);
 
