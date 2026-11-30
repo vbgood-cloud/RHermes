@@ -1208,6 +1208,8 @@ impl App {
             "/clear" if rest.is_empty() => {
                 self.save_session();
                 self.messages.clear();
+                // 渲染缓存同步失效：内容指纹虽防错配，但清屏后旧条目纯占内存
+                self.render_cache.clear();
                 self.messages.push(Message::system("对话已清空"));
                 // 删除会话文件
                 let _ = std::fs::remove_file(&self.session_path);
