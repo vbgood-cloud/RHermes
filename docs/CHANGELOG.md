@@ -1,9 +1,8 @@
 # CHANGELOG
 
-> ⚠️ **发布状态（2026-11-28 核对）**：远端已发布 tag 仍为 **v0.7.27**；本地 `master`（`350a7de`）已于 2026-11-28 推送至 `origin/master`，两者同步。
-> v0.7.28 起全部为「本地开发、未打发布 tag」的提交；下列 **v0.8.2 后（未发版）** 一节汇总推送内容。
+> ✅ **发布状态（2026-12-03）**：**v0.8.3 已发布**（tag 已推送远端；同时补推了此前仅存本地的 v0.8.0–v0.8.2 tag）。
 
-## v0.8.2 后（未发版 · 2026-11-28 汇总）
+## v0.8.3 — 2026-12-03
 
 ### 新增
 - **技能资源目录**：技能可带同名子目录（与 .md 同级）存放脚本/数据；加载自动检测并注入 `Skill.dir`，执行时任务上下文注入绝对路径；`skill_create` 新增 `scripts` 参数一键写入资源文件；删除技能同步删除资源目录，Curator 归档同步移动资源目录；TUI 系统提示词补充目录约定
@@ -23,6 +22,7 @@
 - **TUI 日志盖屏**：`init_logging` 的 `MultiWriter{stderr+文件}` 对全模式统一生效，TUI 下 stderr 日志从光标处打印直接盖住输入框（ratatui diff 渲染不自动修复）。引入 `LogMode{Tui,Cli}`——TUI 仅写文件，CLI/向导/守护进程保持 stderr+文件；顺带 panic hook 先恢复终端再打印（`350a7de`）
 - **401/轮换故障**：`ProviderConfig.weight` serde default 吞掉主 provider 缺省 10 致 1:1:1 轮转 + `chat_stream` 单发单选无重试。weight 改 `Option<u32>`（主 10 / 备 1 缺省）；pool 引入**粘性调度**（sticky，选中保持直到失败）+ `chat_stream` 指数退避重试与故障转移（`79bf940`）
 - 单测非确定性根因（机器级临时区耗尽）、SSE 吞错限流告警、`HeaderValue` panic 转 `InvalidApiKey` 错误、Kahn 拓排悬空边 panic 兜底（P0 批次 `23f2bb8`）
+- **`/clear` 渲染缓存**：清屏时同步失效 `RenderCache`（补上 `clear()` 设计意图的调用点，消除 dead-code 警告；`c7007f3`）
 
 ### 文档
 - P3 文档事实性校正（测试数/规模统计/通道事实/CI 加固，`1000a57`）；D21/D22/D23/D24 决策文档；README/FEATURES/AGENTS 同步本轮全部改动

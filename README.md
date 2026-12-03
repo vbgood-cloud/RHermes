@@ -6,7 +6,7 @@
 
 [![Rust 2024](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.2-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
+[![Version](https://img.shields.io/badge/version-0.8.3-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
 
 不满足于"又一个 AI 助手"。DeepSeek 前缀缓存压到极限、工具并行调度榨干 IO、自进化技能让 Agent 越长越强、Jev 判断层给高频决策降本增效——用 Rust 写的，就该零妥协。
 
@@ -173,19 +173,19 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 | 指标 | 值 |
 |------|:---|
-| 版本 | v0.8.2（⚠️ 本地未发布；**最新已发布版为 v0.7.27**，见 [CHANGELOG](docs/CHANGELOG.md) 顶部发布状态） |
-| 代码规模 | 88 个 `.rs` 文件（45,737 行，纯 Rust，`wc -l` 口径） |
+| 版本 | **v0.8.3**（2026-12-03 发布；历史 v0.8.0–v0.8.2 tag 已一并补推远端） |
+| 代码规模 | 90 个 `.rs` 文件（44,594 行，`src/` 目录 wc -l 口径） |
 | 内置工具 | 37 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 实测 512 个通过（510 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 测试 | 实测 518 个通过（516 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
 | 顶层模块 | 13 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.8.2+）
+### 近期亮点（v0.7.9 → v0.8.3）
 
-- **v0.8.2 后（本地未发版提交）**
+- **v0.8.3（2026-12-03 发布）**
   - **D24 TUI Codex CLI 化 P1-P3**：23 命令统一注册表（`/skills` 为 `/skill` 别名）+ 未知命令建议、多行 composer（Shift+Enter 换行 / 粘贴 / 历史浏览 / 中文双宽软折行）、Codex 式命令面板、`/model use` 提供商选择弹窗、TUI 模式日志只写文件（修复盖屏）+ panic 自动恢复终端
   - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/acp_status 四工具 + 混合触发 + 缓存计量）
   - **`/model` 三合一**：`list`（★ 标当前）/ `use`（切换+熔断重置+粘性+持久化）/ `set`（换模型）；Provider 池**粘性调度**与流式重试、主备权重缺省修复（401 轮换故障根因）
