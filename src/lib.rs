@@ -10,6 +10,7 @@ pub mod api;
 pub mod channel;
 pub mod core;
 pub mod debug;
+pub mod acp;
 pub mod gateway;
 pub mod init;
 pub mod judge;
@@ -191,6 +192,8 @@ pub enum CommonCommands {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// 🔌 ACP Agent 模式（stdio JSON-RPC，被 Zed 等编辑器拉起）
+    Acp,
 }
 
 #[derive(Subcommand)]
@@ -331,6 +334,11 @@ async fn handle_common_command(
             if let Err(e) = init::run_init() {
                 eprintln!("[RHermes] 初始化失败: {e}");
                 std::process::exit(1);
+            }
+        }
+        CommonCommands::Acp => {
+            if let Err(e) = crate::acp::run().await {
+                eprintln!("[RHermes] ACP 会话结束: {e}");
             }
         }
         CommonCommands::Debug { command } => match command {
