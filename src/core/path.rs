@@ -269,8 +269,13 @@ mod tests {
         assert_eq!(pm.resolve_runtime_path("plugins"), root.join("plugins"));
 
         // 绝对路径 → 原样返回（Windows 与 Unix 各自的形态）
-        let abs_win = r"D:\deploy\rhermes\home\gateway.pid";
-        assert_eq!(pm.resolve_runtime_path(abs_win).to_str().unwrap(), abs_win);
+        // 注：`D:\...` 仅在 Windows 下为绝对路径；Unix 下会被当作相对名锚定到
+        //     exe_dir，故该断言加平台门控（否则 Linux/macOS CI 必失败）。
+        #[cfg(windows)]
+        {
+            let abs_win = r"D:\deploy\rhermes\home\gateway.pid";
+            assert_eq!(pm.resolve_runtime_path(abs_win).to_str().unwrap(), abs_win);
+        }
         let abs_unix = "/opt/rhermes/home/gateway.pid";
         assert!(pm.resolve_runtime_path(abs_unix).is_absolute());
 
