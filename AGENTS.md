@@ -34,7 +34,7 @@ src/
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    Context 折叠账本 (D23: prefix 冻结 + entries + FoldBlock 可逆折叠)
-│   ├── context_fold.rs  FoldStore 持久化 (blocks.jsonl) + acp 全局句柄
+│   ├── context_fold.rs  FoldStore 持久化 (blocks.jsonl) + bcp 全局句柄
 │   ├── archive.rs    上下文压缩事件归档 (compressions/YYYY-MM-DD.jsonl)
 │   ├── path.rs       PathManager (可移动模式)
 │   ├── prefix_cache.rs  前缀缓存管理器 (DeepSeek prefix cache)
@@ -55,7 +55,7 @@ src/
 ├── tools/            工具系统（共 37 个内置工具）
 │   ├── registry.rs   注册表 + Tool trait + 参数定义
 │   ├── builtin.rs    内置工具实现 + kb_* 知识库工具
-│   ├── acp_tools.rs  上下文折叠四工具 (D23: compress/decompress/search_context/acp_status)
+│   ├── bcp_tools.rs  上下文折叠四工具 (D23: compress/decompress/search_context/bcp_status)
 │   ├── dispatcher.rs 并行调度器 (parallel-safe vs serial, 按 call_id 对齐)
 │   ├── office/       Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml)
 │   ├── search/       多引擎搜索 (duckduckgo/searxng/baidu/bing/serper)
@@ -90,7 +90,7 @@ src/
 - **测试**: `#[cfg(test)] mod tests { ... }` 内联在文件底部；使用 `tempfile` 做 IO 测试
 - **模块导出**: `mod.rs` 统一 `pub use` 重导出，模块内 `mod` 声明
 - **数据目录**: 可移动模式 `home/`；所有路径通过 `PathManager` 获取
-- **全局状态**: `tools::set_global_*()` 函数设置单例（config/skill_engine/display_config）；Context 全局句柄 `core::set_global_context()`（D23，供 acp 四工具）
+- **全局状态**: `tools::set_global_*()` 函数设置单例（config/skill_engine/display_config）；Context 全局句柄 `core::set_global_context()`（D23，供 bcp 四工具）
 - **性能**: 大文件只读头部/尾部；`read_file` 受 `max_chars` 限制；Context 超窗自动折叠（D23 软 nudge + 硬兜底）
 - **临时诊断**: 诊断/探针脚本放系统临时目录（如 `%TEMP%`），**不放 `tests/`**——cargo 会把 `tests/` 下每个 `.rs` 编译为集成测试目标，临时文件的语法错误会阻断全量 `cargo test`
 - **敏感凭证**: 任何 API Key/Secret 不写入仓库文件（含测试、示例、日志）；临时验证走环境变量 + 运行时读取，用完即弃

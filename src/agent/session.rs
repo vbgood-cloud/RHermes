@@ -74,11 +74,11 @@ impl SessionConfig {
 /// 每个会话维护一个三段式 Context，独立处理消息。
 ///
 /// D23 §2.2/2.5：`context` 为 `Arc<Mutex<Context>>` —— 会话启动时注入
-/// `core::context::set_global_context` 全局句柄，供 acp 四工具
-/// （compress/decompress/search_context/acp_status）在 dispatcher 内访问。
+/// `core::context::set_global_context` 全局句柄，供 bcp 四工具
+/// （compress/decompress/search_context/bcp_status）在 dispatcher 内访问。
 pub struct AgentSession {
     session_id: String,
-    /// D23：Context 全局共享句柄（acp 四工具经全局单例访问同一份）
+    /// D23：Context 全局共享句柄（bcp 四工具经全局单例访问同一份）
     ///
     /// 锁纪律（防死锁，见 `lock_context`）：绝不跨 await 持锁。
     context: Arc<Mutex<Context>>,
@@ -114,20 +114,20 @@ impl AgentSession {
         config: SessionConfig,
         debug: Option<Arc<Mutex<crate::debug::SessionDebug>>>,
     ) -> Self {
-        // D23 §2.5：在冻结 Immutable Prefix 之前拼装 ACP 压缩哲学节
+        // D23 §2.5：在冻结 Immutable Prefix 之前拼装 BCP 压缩哲学节
         // （必须在 Context::new 冻结前追加，否则破坏前缀缓存——升级后首请求
         // 一次性失效，之后整段稳定命中）。
         let system_prompt = format!(
             "{system_prompt}\n\n{}",
-            crate::tools::acp_prompt_section()
+            crate::tools::bcp_prompt_section()
         );
         let mut context = Context::new(system_prompt);
         // D23 §2.8：折叠块持久化（home/sessions/<id>/blocks.jsonl，D22 铁律：
         // 路径由 PathManager 运行时解析；初始化失败仅告警，折叠走内存缓存）
         context.set_fold_store(&session_id);
         let context = Arc::new(Mutex::new(context));
-        // D23 §2.2：注入全局句柄，供 acp 四工具（compress/decompress/
-        // search_context/acp_status）经 with_global_context 访问。
+        // D23 §2.2：注入全局句柄，供 bcp 四工具（compress/decompress/
+        // search_context/bcp_status）经 with_global_context 访问。
         // 注意：router 多会话并发时后建覆盖先建——当前单例指向最后创建的
         // 会话，多会话指向问题由 lead 裁决（D23 2.2 契约遗留），联调时确认。
         crate::core::set_global_context(Arc::clone(&context));
@@ -165,7 +165,7 @@ impl AgentSession {
     /// Context 为纯数据结构（无内部锁/不变量），持锁 panic 不破坏数据一致性，
     /// 直接从 PoisonError 取回 guard 继续，避免一次工具 panic 永久毒化会话。
     ///
-    /// 纪律：**绝不跨 await 持锁** —— acp 四工具经全局句柄在 dispatcher 内
+    /// 纪律：**绝不跨 await 持锁** —— bcp 四工具经全局句柄在 dispatcher 内
     /// lock 同一把 Mutex；handle_message 若跨 await 持锁会与其互等死锁。
     /// 需要异步操作时：先在锁内 clone 出所需数据（guard 作用域结束即释放），
     /// 再 await。
@@ -215,7 +215,7 @@ impl AgentSession {
     /// 包含多轮工具调用、上下文压缩、记忆召回/写入、技能提炼等全部能力。
     pub async fn handle_message(&mut self, user_msg: &str) {
         // D23 §2.2：回合开始刷新全局句柄（多会话单例覆盖的缓解措施）——
-        // router/gateway 多会话并发时每回合把单例指回本会话，把 acp 工具
+        // router/gateway 多会话并发时每回合把单例指回本会话，把 bcp 工具
         // 误操作他人 Context 的窗口收窄到「并发回合同时执行」的场景；
         // 彻底方案（按 session_id 路由句柄）为 D23 后续项。
         crate::core::set_global_context(Arc::clone(&self.context));
@@ -1753,7 +1753,7 @@ mod context_fold_tests {
             ));
         }
 
-        // 动态定窗口（prefix 含 acp 压缩哲学节，大小随文案变化，不可写死）：
+        // 动态定窗口（prefix 含 bcp 压缩哲学节，大小随文案变化，不可写死）：
         //   0.6×window = 0.9×est_base < est_base（稳定触发 nudge）
         //   0.9×window = 1.35×est_base > est_base + 增长（2 次 nudge + 4 轮
         //   对话的 est 增量 ~400 token，不触发硬兜底）

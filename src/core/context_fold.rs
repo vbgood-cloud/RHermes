@@ -10,7 +10,7 @@
 //! 锚定（可移动模式下为 exe 旁 `home/`），绝不把绝对路径烙进任何
 //! 配置或存储字段。
 //!
-//! 全局句柄供 tools 层（如 acp_* / context 状态查询工具）在无
+//! 全局句柄供 tools 层（如 bcp_* / context 状态查询工具）在无
 //! session 直接引用的场景操作当前 Context：session 启动时
 //! `set_global_context` 注入，工具经 `with_global_context` 闭包式
 //! 访问，返回 `Option<R>`（未注入时 None）。

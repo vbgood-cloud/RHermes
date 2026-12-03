@@ -35,7 +35,7 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 | `agent/` | 核心大脑：AgentSession（Agent Loop，TUI/Gateway 共用）、MemorySystem、SkillEngine、SessionRouter、Curator、RepairPipeline、Guardrails |
 | `api/` | LLM API 客户端（OpenAI 兼容格式） |
 | `provider/` | Provider Pool + 熔断器 + 加权轮询 |
-| `tools/` | 37 个内置工具 + ToolDispatcher 并行调度（含 `acp_tools.rs` 上下文折叠四工具：compress / decompress / search_context / acp_status） |
+| `tools/` | 37 个内置工具 + ToolDispatcher 并行调度（含 `bcp_tools.rs` 上下文折叠四工具：compress / decompress / search_context / bcp_status） |
 | `tools/office/` | Office 文档处理：Excel(calamine+rust_xlsxwriter) / Word(docx-rs) / PPTX(zip+quick-xml) |
 | `tools/search/` | 多引擎网页搜索：duckduckgo / searxng / baidu / bing / serper |
 | `knowledge/` | 知识库学习系统（kb_* 工具组、SM-2 间隔复习、图谱 SVG、bento 战绩面板） |

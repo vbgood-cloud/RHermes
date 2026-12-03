@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 未发版（v0.8.3 后）
+
+### 变更
+- **内部命名 ACP → BCP**：把 "ACP" 之名让位给即将实现的 Agent Client Protocol（Zed 主导的编辑器↔Agent 协议，官方 Rust crate `agent-client-protocol`）。上下文折叠四工具 `acp_status` → `bcp_status`（compress / decompress / search_context 不变）；`src/tools/acp_tools.rs` → `bcp_tools.rs`（结构体 `BcpCompress` / `BcpDecompress` / `BcpSearchContext` / `BcpStatus`、`bcp_prompt_section()`）；TUI 命令 `/acp` → `/bcp`。历史章节与 D24 决策文档中的 `/acp` / `acp_status` 为发布时原貌，保留不改。
+
 > ✅ **发布状态（2026-12-03）**：**v0.8.3 已发布**（tag 已推送远端；同时补推了此前仅存本地的 v0.8.0–v0.8.2 tag）。
 
 ## v0.8.3 — 2026-12-03

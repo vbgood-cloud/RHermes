@@ -2529,11 +2529,11 @@ pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
         ))
         .register(crate::tools::KbList)
         .register(crate::tools::KbReset)
-        // ACP 上下文折叠工具组（D23 P1：经全局 Context 句柄操作，均串行执行）
-        .register(crate::tools::acp_tools::AcpCompress)
-        .register(crate::tools::acp_tools::AcpDecompress)
-        .register(crate::tools::acp_tools::AcpSearchContext)
-        .register(crate::tools::acp_tools::AcpStatus)
+        // BCP 上下文折叠工具组（D23 P1：经全局 Context 句柄操作，均串行执行）
+        .register(crate::tools::bcp_tools::BcpCompress)
+        .register(crate::tools::bcp_tools::BcpDecompress)
+        .register(crate::tools::bcp_tools::BcpSearchContext)
+        .register(crate::tools::bcp_tools::BcpStatus)
 }
 
 // ---------------------------------------------------------------------------
@@ -3569,7 +3569,7 @@ mod tests {
     #[test]
     fn test_builtin_registry() {
         let reg = builtin_registry(&crate::core::Config::default());
-        // 33 内置 + 4 个 ACP 上下文折叠工具（D23 P1）
+        // 33 内置 + 4 个 BCP 上下文折叠工具（D23 P1）
         assert_eq!(reg.len(), 37);
         assert!(reg.get("kb_create").is_some());
         assert!(reg.get("kb_append").is_some());
@@ -3601,11 +3601,11 @@ mod tests {
         assert!(reg.get("web_search").is_some());
         assert!(reg.get("web_fetch").is_some());
         assert!(reg.get("delegate_task").is_some());
-        // ACP 上下文折叠工具组（D23 P1）
+        // BCP 上下文折叠工具组（D23 P1）
         assert!(reg.get("compress").is_some());
         assert!(reg.get("decompress").is_some());
         assert!(reg.get("search_context").is_some());
-        assert!(reg.get("acp_status").is_some());
+        assert!(reg.get("bcp_status").is_some());
     }
 
     #[test]

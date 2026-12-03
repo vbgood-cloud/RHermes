@@ -1,7 +1,7 @@
-//! ACP 上下文折叠工具组（D23 P1）
+//! BCP 上下文折叠工具组（D23 P1）
 //!
 //! 四个内置工具（均 `parallel_safe = false`，串行执行 —— 全部经全局
-//! Context 句柄操作共享状态，即使只读的 acp_status 也统一走串行队列，
+//! Context 句柄操作共享状态，即使只读的 bcp_status 也统一走串行队列，
 //! 避免与折叠写操作在 dispatcher 并行批次里交错）：
 //!
 //! | 工具 | 参数 | 行为 |
@@ -9,12 +9,12 @@
 //! | `compress` | `{from_seq, to_seq, content}` | 模型自写摘要 → `fold_range`，回报节省 token |
 //! | `decompress` | `{block_id, full}` | `decompress_block` 恢复原文 |
 //! | `search_context` | `{query, limit}` | `search_summaries` 关键词检索 |
-//! | `acp_status` | `{}` | `fold_status` 账本状态全文 |
+//! | `bcp_status` | `{}` | `fold_status` 账本状态全文 |
 //!
 //! 工具经 `crate::core::with_global_context` 全局句柄操作 Context
 //! （session 启动时注入，契约见 docs/decisions/D23-context-fold.md 2.2；
 //! 符号由 ctx-ledger 落地）。
-//! 另提供 `acp_prompt_section()`：拼进系统提示词的「压缩哲学」节
+//! 另提供 `bcp_prompt_section()`：拼进系统提示词的「压缩哲学」节
 //! （自写文案，不逐字搬运外部项目提示词，规避署名条款）。
 
 use async_trait::async_trait;
@@ -55,7 +55,7 @@ fn map_outcome(
     }
 }
 
-/// 统一处理 `Option<String>` 两态（search_context/acp_status 用）
+/// 统一处理 `Option<String>` 两态（search_context/bcp_status 用）
 fn map_plain(outcome: Option<String>) -> Result<String, ToolError> {
     match outcome {
         None => Err(ToolError::ExecutionFailed(ERR_CTX_UNINIT.into())),
@@ -141,7 +141,7 @@ const MIN_SUMMARY_CHARS: usize = 50;
 // ---------------------------------------------------------------------------
 
 /// compress 工具：把 `[from_seq, to_seq]` 的历史折叠为模型自写的摘要
-pub struct AcpCompress;
+pub struct BcpCompress;
 
 /// compress 核心逻辑（独立于全局句柄，便于直接对本地 Context 单测）
 ///
@@ -166,13 +166,13 @@ fn compress_core(
 }
 
 #[async_trait]
-impl Tool for AcpCompress {
+impl Tool for BcpCompress {
     fn name(&self) -> String {
         "compress".into()
     }
     fn description(&self) -> String {
         "上下文折叠（可逆压缩）: 把一段已消化、不再需要逐字细节的对话历史折叠为摘要块，\
-         节省上下文 token。参数: from_seq/to_seq(消息序号区间，含端点；先用 acp_status 查\
+         节省上下文 token。参数: from_seq/to_seq(消息序号区间，含端点；先用 bcp_status 查\
          可折叠区间，最新保护尾部不可折叠)，content(你自己写的自包含摘要，≥50字符，必须\
          保留路径带行号/函数签名/错误原文/决策理由/开放目标)。需要原文细节时用 decompress 恢复。"
             .into()
@@ -205,13 +205,13 @@ impl Tool for AcpCompress {
         }
         if from_seq > to_seq {
             return Err(ToolError::InvalidParam(format!(
-                "区间无效: from_seq({from_seq}) > to_seq({to_seq})。请调 acp_status 查看可折叠区间后重试"
+                "区间无效: from_seq({from_seq}) > to_seq({to_seq})。请调 bcp_status 查看可折叠区间后重试"
             )));
         }
 
         map_outcome(
             with_ctx(|ctx| compress_core(ctx, from_seq, to_seq, content)),
-            "折叠失败（请调 acp_status 查看当前可折叠区间——最新保护尾部不可折叠，\
+            "折叠失败（请调 bcp_status 查看当前可折叠区间——最新保护尾部不可折叠，\
              调整 from_seq/to_seq 后重试）",
         )
     }
@@ -222,7 +222,7 @@ impl Tool for AcpCompress {
 // ---------------------------------------------------------------------------
 
 /// decompress 工具：把折叠块的原文恢复回上下文
-pub struct AcpDecompress;
+pub struct BcpDecompress;
 
 /// decompress 核心逻辑（独立于全局句柄，便于直接对本地 Context 单测）
 fn decompress_core(ctx: &mut Context, block_id: &str, full: bool) -> Result<String, String> {
@@ -235,7 +235,7 @@ fn decompress_core(ctx: &mut Context, block_id: &str, full: bool) -> Result<Stri
 }
 
 #[async_trait]
-impl Tool for AcpDecompress {
+impl Tool for BcpDecompress {
     fn name(&self) -> String {
         "decompress".into()
     }
@@ -278,7 +278,7 @@ impl Tool for AcpDecompress {
 // ---------------------------------------------------------------------------
 
 /// search_context 工具：关键词定位历史内容所在的折叠块/消息
-pub struct AcpSearchContext;
+pub struct BcpSearchContext;
 
 /// search_context 核心逻辑（独立于全局句柄，便于直接对本地 Context 单测）
 fn search_core(ctx: &Context, query: &str, limit: usize) -> String {
@@ -300,7 +300,7 @@ fn search_core(ctx: &Context, query: &str, limit: usize) -> String {
 }
 
 #[async_trait]
-impl Tool for AcpSearchContext {
+impl Tool for BcpSearchContext {
     fn name(&self) -> String {
         "search_context".into()
     }
@@ -335,16 +335,16 @@ impl Tool for AcpSearchContext {
 }
 
 // ---------------------------------------------------------------------------
-// acp_status — 折叠账本状态
+// bcp_status — 折叠账本状态
 // ---------------------------------------------------------------------------
 
-/// acp_status 工具：查看上下文折叠账本状态
-pub struct AcpStatus;
+/// bcp_status 工具：查看上下文折叠账本状态
+pub struct BcpStatus;
 
 #[async_trait]
-impl Tool for AcpStatus {
+impl Tool for BcpStatus {
     fn name(&self) -> String {
-        "acp_status".into()
+        "bcp_status".into()
     }
     fn description(&self) -> String {
         "查看上下文折叠账本状态: 估算 token 用量、折叠块统计（数量与层级）、未折叠消息数、可折叠区间\
@@ -372,13 +372,13 @@ impl Tool for AcpStatus {
 /// 自写文案（不逐字搬运外部项目提示词，规避其署名条款）。
 /// 内容: 何时折叠、摘要保真铁律、逐字/提炼取舍、何时恢复、
 /// 先检索后恢复的习惯、用量自查。
-pub fn acp_prompt_section() -> &'static str {
-    ACP_PROMPT_SECTION
+pub fn bcp_prompt_section() -> &'static str {
+    BCP_PROMPT_SECTION
 }
 
 /// 提示词正文（const 零开销引用）
-const ACP_PROMPT_SECTION: &str = r#"
-## 上下文折叠: compress / decompress / search_context / acp_status
+const BCP_PROMPT_SECTION: &str = r#"
+## 上下文折叠: compress / decompress / search_context / bcp_status
 
 上下文容量是稀缺资源。已消化的历史可以折叠成摘要块释放空间，原文保留在
 账本中，需要时可逆恢复。折叠由你主动发起，不要被动等待系统兜底。
@@ -386,7 +386,7 @@ const ACP_PROMPT_SECTION: &str = r#"
 ### 何时 compress
 - 某段工作已经完结: 问题已定位、决策已做出、代码已交付，后续只需要结论;
 - 大块探索输出（搜索结果、构建日志、失败尝试）已经提炼出结论之后;
-- 动手前先调 acp_status 查可折叠区间，不要凭记忆猜序号。
+- 动手前先调 bcp_status 查可折叠区间，不要凭记忆猜序号。
 不要折叠: 正在依赖的过程细节、用户最新指令、尚未解决的问题现场。
 
 ### 摘要保真铁律（写给没看过原文的自己）
@@ -406,7 +406,7 @@ const ACP_PROMPT_SECTION: &str = r#"
 - 恢复后必须基于原文继续工作，不得凭摘要记忆编造细节。
 
 ### 用量自查
-acp_status 随时可调: 估算 token、块数统计、可折叠区间。发起折叠前看一眼，
+bcp_status 随时可调: 估算 token、块数统计、可折叠区间。发起折叠前看一眼，
 规划长任务前也看一眼。
 "#;
 
@@ -476,7 +476,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_compress_missing_from_seq() {
-        let err = AcpCompress
+        let err = BcpCompress
             .execute(json!({"to_seq": 5, "content": valid_summary("缺字段")}))
             .await
             .unwrap_err();
@@ -488,7 +488,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_compress_type_error_carries_fields_hint() {
-        let err = AcpCompress
+        let err = BcpCompress
             .execute(json!({
                 "from_seq": "one",
                 "to_seq": 5,
@@ -507,7 +507,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_compress_rejects_short_summary() {
-        let err = AcpCompress
+        let err = BcpCompress
             .execute(json!({"from_seq": 1, "to_seq": 2, "content": "太短"}))
             .await
             .unwrap_err();
@@ -519,7 +519,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_compress_rejects_reversed_range() {
-        let err = AcpCompress
+        let err = BcpCompress
             .execute(json!({
                 "from_seq": 9,
                 "to_seq": 3,
@@ -535,7 +535,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_decompress_missing_block_id() {
-        let err = AcpDecompress
+        let err = BcpDecompress
             .execute(json!({"full": true}))
             .await
             .unwrap_err();
@@ -547,7 +547,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_decompress_blank_block_id() {
-        let err = AcpDecompress
+        let err = BcpDecompress
             .execute(json!({"block_id": "   "}))
             .await
             .unwrap_err();
@@ -578,7 +578,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_search_rejects_empty_query() {
-        let err = AcpSearchContext
+        let err = BcpSearchContext
             .execute(json!({"query": "   "}))
             .await
             .unwrap_err();
@@ -630,8 +630,8 @@ mod tests {
 
     #[test]
     fn test_prompt_section_covers_required_topics() {
-        let s = acp_prompt_section();
-        for tool in ["compress", "decompress", "search_context", "acp_status"] {
+        let s = bcp_prompt_section();
+        for tool in ["compress", "decompress", "search_context", "bcp_status"] {
             assert!(s.contains(tool), "提示词应提及 {tool}");
         }
         assert!(s.contains("行号"), "铁律应要求路径带行号");
@@ -747,16 +747,16 @@ mod tests {
         // 消除与 core 层句柄测试（set→clear）并行时的时序抖动
         let ctx = Arc::new(StdMutex::new(build_ctx(20)));
 
-        // acp_status 触达 Context 层（句柄就绪，非「未初始化」）
-        let status = exec_guarded(&ctx, &AcpStatus, json!({}))
+        // bcp_status 触达 Context 层（句柄就绪，非「未初始化」）
+        let status = exec_guarded(&ctx, &BcpStatus, json!({}))
             .await
-            .expect("acp_status 应成功（句柄已注入）");
+            .expect("bcp_status 应成功（句柄已注入）");
         assert!(!status.trim().is_empty(), "状态输出不应为空: {status}");
 
         // compress 走到 Context 层: 越界区间报「折叠失败」而非「未初始化」
         let err = exec_guarded(
             &ctx,
-            &AcpCompress,
+            &BcpCompress,
             json!({
                 "from_seq": 999_999,
                 "to_seq": 999_999,
@@ -776,7 +776,7 @@ mod tests {
         );
 
         // decompress 走到 Context 层: 未知块报「恢复失败」（错误详情列出现有块）
-        let err = exec_guarded(&ctx, &AcpDecompress, json!({"block_id": "b404"}))
+        let err = exec_guarded(&ctx, &BcpDecompress, json!({"block_id": "b404"}))
             .await
             .expect_err("未知块应失败");
         assert!(
@@ -794,7 +794,7 @@ mod tests {
 
         let out = exec_guarded(
             &ctx,
-            &AcpCompress,
+            &BcpCompress,
             json!({
                 "from_seq": from,
                 "to_seq": to,
@@ -815,21 +815,21 @@ mod tests {
             .to_string();
         assert!(block_id.starts_with('b'), "应能从输出解析块 id: {out}");
 
-        // 折叠后（块仍存在时）acp_status 应报告块数统计
+        // 折叠后（块仍存在时）bcp_status 应报告块数统计
         // （D23 2.2: fold_status 是统计口径——块数/层级，无逐块 id；
         //   块 id 经 search_context 命中行前缀 [bN] 与 decompress 错误文本发现）
-        let status2 = exec_guarded(&ctx, &AcpStatus, json!({}))
+        let status2 = exec_guarded(&ctx, &BcpStatus, json!({}))
             .await
-            .expect("acp_status 应成功");
+            .expect("bcp_status 应成功");
         assert!(
             status2.contains("折叠块: 1"),
-            "折叠后 acp_status 应报告 1 个块: {status2}"
+            "折叠后 bcp_status 应报告 1 个块: {status2}"
         );
 
         // decompress full=true 恢复原文
         let out2 = exec_guarded(
             &ctx,
-            &AcpDecompress,
+            &BcpDecompress,
             json!({"block_id": block_id, "full": true}),
         )
         .await
@@ -838,7 +838,7 @@ mod tests {
         assert!(out2.contains("原文"), "应提示原文已回到上下文: {out2}");
 
         // 尾部消息仍可检索
-        let out3 = exec_guarded(&ctx, &AcpSearchContext, json!({"query": "alpha"}))
+        let out3 = exec_guarded(&ctx, &BcpSearchContext, json!({"query": "alpha"}))
             .await
             .expect("search_context 应成功");
         assert!(out3.contains("命中"), "尾部消息关键词应命中: {out3}");

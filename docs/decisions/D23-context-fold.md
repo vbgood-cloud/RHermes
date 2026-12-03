@@ -2,6 +2,7 @@
 
 > 状态：已实施（2026-11-27 立项，2026-11-28 三路完工+收口）。测试 438 通过（436 单测 + 2 集成，3 个 jev 凭证测试默认忽略），实现偏差见 §6。
 > 背景讨论：与 billion-context（github.com/ranxianglei/billion-context，MIT+署名条款）对比后决定**仅借鉴机制、自写实现与提示词**（不逐字搬运其代码/提示词，规避署名义务）。
+> 更名（2026-12-03）：四工具原以「ACP」命名，现更名 **BCP**（Billion-Context Protocol），把 "ACP" 之名让位给 Agent Client Protocol（编辑器↔Agent 协议）；本文其余历史表述同步更新。
 
 ## 1. 动机
 
@@ -46,7 +47,7 @@ impl Context {
     pub fn decompress_block(&mut self, block_id: &str, full: bool) -> Result<usize, String>;
     /// 关键词检索块摘要 + 尾部消息（P1 先 contains 匹配，FTS5 为进阶可选项）
     pub fn search_summaries(&self, query: &str, limit: usize) -> Vec<String>;
-    /// acp_status 输出：估算 token、块数、未折叠条数、可折叠范围（seq 区间+估算 token）、命中率
+    /// bcp_status 输出：估算 token、块数、未折叠条数、可折叠范围（seq 区间+估算 token）、命中率
     pub fn fold_status(&self) -> String;
     /// 供 nudge：列出最大可折叠范围（不含保护尾部）
     pub fn compressible_ranges(&self) -> Vec<(u64, u64, usize)>;
@@ -66,16 +67,16 @@ pub fn with_global_context<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R>;
 
 `build_request_body()` / `get_messages()`：immutable_prefix → 按块（每块一条 system 消息 `【折叠摘要 {id} m{seq_start}–m{seq_end}】\n{summary}`）→ 未折叠 entries 按 seq 序。**prefix 冻结逻辑不动**。
 
-### 2.5 四个内置工具（acp-tools 落地，均 parallel_safe=false）
+### 2.5 四个内置工具（bcp-tools 落地，均 parallel_safe=false）
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `compress` | `{from_seq: u64, to_seq: u64, content: string}` | 模型自写摘要 → `fold_range`；结果回报省了多少 token |
 | `decompress` | `{block_id: string, full: bool}` | `decompress_block` |
 | `search_context` | `{query: string, limit: number=5}` | `search_summaries` |
-| `acp_status` | `{}` | `fold_status` |
+| `bcp_status` | `{}` | `fold_status` |
 
-工具经 `with_global_context` 操作 Context。系统提示词新增「压缩哲学」一节（acp-tools 提供 `pub fn acp_prompt_section() -> &'static str` 常量，session 层拼装）：何时压、保真铁律（路径带行号、函数签名、错误原文、决策 rationale、开放目标必须逐字保留）。
+工具经 `with_global_context` 操作 Context。系统提示词新增「压缩哲学」一节（bcp-tools 提供 `pub fn bcp_prompt_section() -> &'static str` 常量，session 层拼装）：何时压、保真铁律（路径带行号、函数签名、错误原文、决策 rationale、开放目标必须逐字保留）。
 
 ### 2.6 触发（P2，session-integration）
 
@@ -88,7 +89,7 @@ pub fn with_global_context<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R>;
 
 - api 层解析 DeepSeek usage 扩展字段 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`（serde default，缺省 0）；
 - `record_usage` 滚动校准 bytes→token 比率（初始 2 bytes/token，中英混合自动收敛）；
-- acp_status 报告最近 20 请求命中率 + 每折经济学（折叠省的 token vs 缓存从折叠点失效的代价估算）。
+- bcp_status 报告最近 20 请求命中率 + 每折经济学（折叠省的 token vs 缓存从折叠点失效的代价估算）。
 
 ### 2.8 持久化（FoldStore）
 
@@ -99,7 +100,7 @@ pub fn with_global_context<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R>;
 | 队友 | 写域 | 职责 |
 |---|---|---|
 | ctx-ledger | `src/core/context.rs`、`src/core/context_fold.rs`(新)、`src/core/archive.rs`、`src/core/mod.rs` | P0 全部 + 契约 API + 测试 |
-| acp-tools | `src/tools/acp_tools.rs`(新)、`src/tools/builtin.rs`(仅注册行)、`src/tools/mod.rs` | P1 四工具 + 提示词节 + 测试 |
+| bcp-tools | `src/tools/bcp_tools.rs`(新)、`src/tools/builtin.rs`(仅注册行)、`src/tools/mod.rs` | P1 四工具 + 提示词节 + 测试 |
 | session-integration | `src/agent/session.rs`、`src/core/config.rs`、`src/core/prefix_cache.rs`、`src/api/`(usage 字段) | P2 触发/校准 + P3 台账 + 全局句柄接线 + 测试 |
 | Lead | `docs/decisions/D23-*.md`、集成缝合、全量测试、release 构建部署（e:\ai\new）、git 统一提交 | 审查与收口 |
 

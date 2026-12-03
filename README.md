@@ -187,7 +187,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 - **v0.8.3（2026-12-03 发布）**
   - **D24 TUI Codex CLI 化 P1-P3**：23 命令统一注册表（`/skills` 为 `/skill` 别名）+ 未知命令建议、多行 composer（Shift+Enter 换行 / 粘贴 / 历史浏览 / 中文双宽软折行）、Codex 式命令面板、`/model use` 提供商选择弹窗、TUI 模式日志只写文件（修复盖屏）+ panic 自动恢复终端
-  - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/acp_status 四工具 + 混合触发 + 缓存计量）
+  - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/bcp_status 四工具 + 混合触发 + 缓存计量）
   - **`/model` 三合一**：`list`（★ 标当前）/ `use`（切换+熔断重置+粘性+持久化）/ `set`（换模型）；Provider 池**粘性调度**与流式重试、主备权重缺省修复（401 轮换故障根因）
   - D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（setup 向导 + 配置模板 + 状态上报）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
 - **v0.8.1–v0.8.2** 移除 GUI（v0.8.1）与 Web 通道（v0.8.2，不可用半成品、全仓库无调用方）

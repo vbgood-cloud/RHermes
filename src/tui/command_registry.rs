@@ -115,7 +115,7 @@ static REGISTRY: &[CommandEntry] = &[
         source: CommandSource::Local,
     },
     CommandEntry {
-        name: "/acp",
+        name: "/bcp",
         aliases: &[],
         description: "查看 Context 折叠账本状态",
         source: CommandSource::Local,
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn test_registry_shape() {
         let cmds = commands();
-        // Local 19 + Router 5 = 24 项（/skills 是 /skill 别名，/acp 查折叠状态）
+        // Local 19 + Router 5 = 24 项（/skills 是 /skill 别名，/bcp 查折叠状态）
         assert_eq!(cmds.len(), 24);
         let local = cmds
             .iter()

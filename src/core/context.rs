@@ -564,7 +564,7 @@ impl Context {
         hits
     }
 
-    /// 折叠账本状态（acp_status 输出用）：
+    /// 折叠账本状态（bcp_status 输出用）：
     /// 估算 token、块数（各 tier）、未折叠条数、可折叠范围、缓存命中率
     pub fn fold_status(&self) -> String {
         let tier1 = self.blocks.iter().filter(|b| b.tier == 1).count();

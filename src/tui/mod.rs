@@ -1259,7 +1259,7 @@ impl App {
                     .push(Message::system("⏳ 压缩指令已发送（下轮请求会自动触发）"));
                 true
             }
-            "/acp" if rest.is_empty() => {
+            "/bcp" if rest.is_empty() => {
                 let status = self
                     .context
                     .as_ref()
@@ -4202,13 +4202,13 @@ mod tests {
     }
 
     #[test]
-    fn test_acp_command_shows_fold_status() {
+    fn test_bcp_command_shows_fold_status() {
         let mut app = test_app();
-        app.context = Some(crate::core::Context::new("acp status"));
-        app.composer.set_text("/acp");
+        app.context = Some(crate::core::Context::new("bcp status"));
+        app.composer.set_text("/bcp");
         submit(&mut app);
 
-        let last = app.messages.last().expect("/acp 应上屏账本状态");
+        let last = app.messages.last().expect("/bcp 应上屏账本状态");
         assert!(last.content.contains("折叠账本状态"), "got: {}", last.content);
         assert!(last.content.contains("估算 token"), "got: {}", last.content);
     }
