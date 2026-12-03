@@ -3,7 +3,7 @@
 ## v0.8.4 — 2026-12-03
 
 ### 修复
-- **修复 Linux/macOS CI 长期红灯（阻断 v0.8.0 起全部 Release）**：`core/path.rs` 的 `test_resolve_runtime_path` 里，Windows 形态绝对路径 `D:\...` 被断言“原样返回”，但该形态**仅在 Windows 下是绝对路径**；Unix 下会被当作相对名锚定到 `exe_dir`，断言随即失败。改为 `#[cfg(windows)]` 门控后，Linux/macOS 亦可正常 `cargo test`。
+- **修复 Linux/macOS CI 长期红灯（自 11-28 起，阻断 v0.8.0 之后全部 Release）**：三处**只在 Windows 成立**的路径断言补平台门控 —— `core/path.rs::test_resolve_runtime_path`（`D:\...` 仅 Windows 是绝对路径，Unix 下会被当作相对名锚定到 `exe_dir`）；`tools/builtin.rs::test_lexical_normalize_cannot_escape_root`（`C:` 仅 Windows 是盘符根前缀，Unix 下是普通段、可被 `..` 弹出）；`tools/builtin.rs::test_resolve_within_workspace_rejects_absolute_outside`（`C:/...` 仅 Windows 是绝对路径，Unix 下会被拼进工作区）。改后 Unix 亦可正常 `cargo test --lib`。
 
 ### 变更
 - **内部命名 ACP → BCP**：把 "ACP" 之名让位给即将实现的 Agent Client Protocol（Zed 主导的编辑器↔Agent 协议，官方 Rust crate `agent-client-protocol`）。上下文折叠四工具 `acp_status` → `bcp_status`（compress / decompress / search_context 不变）；`src/tools/acp_tools.rs` → `bcp_tools.rs`（结构体 `BcpCompress` / `BcpDecompress` / `BcpSearchContext` / `BcpStatus`、`bcp_prompt_section()`）；TUI 命令 `/acp` → `/bcp`。历史章节与 D24 决策文档中的 `/acp` / `acp_status` 为发布时原貌，保留不改。

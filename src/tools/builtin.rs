@@ -3437,9 +3437,17 @@ mod tests {
 
     #[test]
     fn test_lexical_normalize_cannot_escape_root() {
-        // 连续 `..` 不得弹到根之上
-        let p = lexical_normalize(Path::new("C:/../../etc/passwd"));
-        assert_eq!(p, PathBuf::from("C:/etc/passwd"));
+        // 连续 `..` 不得弹到根之上（各平台用各自形态的根：Windows 盘符 / Unix `/`）
+        #[cfg(windows)]
+        {
+            let p = lexical_normalize(Path::new("C:/../../etc/passwd"));
+            assert_eq!(p, PathBuf::from("C:/etc/passwd"));
+        }
+        #[cfg(unix)]
+        {
+            let p = lexical_normalize(Path::new("/../../etc/passwd"));
+            assert_eq!(p, PathBuf::from("/etc/passwd"));
+        }
     }
 
     #[test]
@@ -3481,8 +3489,13 @@ mod tests {
 
     #[test]
     fn test_resolve_within_workspace_rejects_absolute_outside() {
-        // data_root(home/) 之外的系统目录
+        // data_root(home/) 之外的系统目录。
+        // 注意 `C:/...` 仅在 Windows 下是绝对路径，Unix 下会被当作相对名拼进工作区，
+        // 因此各平台用各自形态的“绝对且在工作区外”路径。
+        #[cfg(windows)]
         assert!(resolve_within_workspace("C:/Windows/System32/drivers/etc/hosts").is_err());
+        #[cfg(unix)]
+        assert!(resolve_within_workspace("/etc/passwd").is_err());
     }
 
     #[tokio::test]
