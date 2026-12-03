@@ -1,7 +1,7 @@
 # D26: ACP Agent 模式 — 完整 Agent Client Protocol 支持
 
 日期：2026-12-03
-状态：**已规划（四项架构决策已拍板，待实施）**
+状态：**实施中** — P0 已落地（`rhermes acp` 骨架 + initialize/session/new/prompt/cancel + 流式映射，冒烟全通）；P1 fs/terminal 代理 + 权限闸门已落地（回退路径闸门化冒烟通过）；待 P1 收尾 mcpServers 接入，P2/P3 按计划。
 
 ## 0. 背景与调研结论
 

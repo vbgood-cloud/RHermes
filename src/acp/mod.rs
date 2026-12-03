@@ -14,6 +14,7 @@
 //! - `session/new` 的 mcpServers 暂不接入（P1）
 //! - 未知 session 的 prompt 以 EndTurn 兜底响应（P1 改错误响应）
 
+mod proxy;
 mod sink;
 
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::agent::{AgentSession, SessionConfig};
 use crate::tools::{ToolDispatcher, ToolRegistry};
+use proxy::{build_session_registry, ClientCaps, PermissionGate};
 use sink::AcpSink;
 
 // ---------------------------------------------------------------------------
@@ -47,7 +49,10 @@ struct AcpSession {
 
 /// 服务器共享上下文（引导阶段装配一次，各协议处理器共享）
 struct AppContext {
-    dispatcher: Option<ToolDispatcher>,
+    /// 基础工具注册表（每会话按客户端能力重建代理注册表）
+    base_registry: ToolRegistry,
+    /// initialize 捕获的客户端能力（fs/terminal）——new_session 时消费
+    client_caps: Mutex<ClientCaps>,
     system_prompt: String,
     memory: Option<Arc<Mutex<crate::agent::MemorySystem>>>,
     skill_engine: Option<Arc<Mutex<crate::agent::SkillEngine>>>,
@@ -116,13 +121,13 @@ async fn bootstrap() -> Result<AppContext, String> {
         None
     };
 
-    // 工具注册表 + 派发器（进程级一份，各会话共享 Clone）
+    // 基础工具注册表（进程级一份；每会话按客户端能力重建代理注册表）
     let (registry, _mcp_report) = crate::tools::full_registry(&config.mcp).await;
     let system_prompt = build_system_prompt(&registry);
-    let dispatcher = Some(ToolDispatcher::new(registry));
 
     Ok(AppContext {
-        dispatcher,
+        base_registry: registry,
+        client_caps: Mutex::new(ClientCaps::default()),
         system_prompt,
         memory,
         skill_engine,
@@ -185,10 +190,21 @@ async fn handle_new_session(
 
     let sid = gen_session_id();
     let sink = Arc::new(AcpSink::new(conn.clone(), sid.clone()));
+    // 每会话注册表：按客户端能力替换 fs/terminal 代理 + 权限闸门（D1/D2）
+    let caps = *ctx.client_caps.lock().unwrap_or_else(|e| e.into_inner());
+    let gate = Arc::new(PermissionGate::new(conn.clone(), sid.clone()));
+    let registry = build_session_registry(
+        &ctx.base_registry,
+        caps,
+        conn.clone(),
+        sid.clone(),
+        Arc::clone(&gate),
+    );
+    let dispatcher = Some(ToolDispatcher::new(registry));
     let mut agent = AgentSession::new(
         sid.clone(),
         ctx.system_prompt.clone(),
-        ctx.dispatcher.clone(),
+        dispatcher,
         ctx.memory.clone(),
         ctx.skill_engine.clone(),
         ctx.transport.clone(),
@@ -240,13 +256,29 @@ pub async fn run() -> Result<(), String> {
     Agent
         .v1()
         .name("rhermes")
-        // initialize：声明能力（P0 全关；P2 翻开 load_session 等）
+        // initialize：声明能力（P0 全关；P2 翻开 load_session 等）+ 捕获客户端能力
         .on_receive_request(
-            async move |req: InitializeRequest, responder, _conn| {
-                responder.respond(
-                    InitializeResponse::new(req.protocol_version)
-                        .agent_capabilities(AgentCapabilities::new()),
-                )
+            {
+                let ctx = Arc::clone(&ctx);
+                async move |req: InitializeRequest, responder, _conn| {
+                    let fs = req.client_capabilities.fs;
+                    let caps = ClientCaps {
+                        fs_read: fs.read_text_file,
+                        fs_write: fs.write_text_file,
+                        terminal: req.client_capabilities.terminal,
+                    };
+                    *ctx.client_caps.lock().unwrap_or_else(|e| e.into_inner()) = caps;
+                    tracing::info!(
+                        "ACP 客户端能力: fs_read={} fs_write={} terminal={}",
+                        caps.fs_read,
+                        caps.fs_write,
+                        caps.terminal
+                    );
+                    responder.respond(
+                        InitializeResponse::new(req.protocol_version)
+                            .agent_capabilities(AgentCapabilities::new()),
+                    )
+                }
             },
             agent_client_protocol::on_receive_request!(),
         )
