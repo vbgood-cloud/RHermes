@@ -24,7 +24,7 @@
 //!   协议允许多会话不同 cwd，编辑器场景几乎总是同 cwd，P1 收敛
 //! - `session/new` 的 mcpServers：stdio 传输接入为会话级工具（S1，`mcp_attach`）；
 //!   http/sse 暂不支持（warn + 跳过，Agent 能力未声明 mcp_capabilities）
-//! - 未知 session 的 prompt 以 EndTurn 兜底响应（P1 改错误响应）
+//! - 未知 session 的 prompt 回 `-32002 ResourceNotFound`（TCK 错误码需求）
 
 mod mcp_attach;
 mod proxy;
@@ -36,10 +36,11 @@ use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, AvailableCommand, AvailableCommandsUpdate, CancelNotification,
-    ContentBlock, ContentChunk, CurrentModeUpdate, InitializeRequest, InitializeResponse,
-    LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse,
-    PromptRequest, PromptResponse, SessionMode, SessionModeState, SessionNotification,
-    SessionUpdate, SetSessionModeRequest, SetSessionModeResponse, StopReason, TextContent,
+    ContentBlock, ContentChunk, CurrentModeUpdate, Implementation, InitializeRequest,
+    InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest,
+    NewSessionResponse, PromptRequest, PromptResponse, SessionMode, SessionModeState,
+    SessionNotification, SessionUpdate, SetSessionModeRequest, SetSessionModeResponse, StopReason,
+    TextContent,
 };
 use agent_client_protocol::{Agent, Client, Error as AcpError, ErrorCode as AcpErrorCode, Stdio};
 use tokio::sync::Mutex as AsyncMutex;
@@ -81,6 +82,14 @@ struct AppContext {
     session_config: SessionConfig,
     session_debug: Option<Arc<Mutex<crate::debug::SessionDebug>>>,
     sessions: Mutex<HashMap<String, Arc<AcpSession>>>,
+    /// 连接关闭（stdin EOF）广播：prompt worker 收到后立即中止本轮，保证快速排空退出
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+}
+
+/// 一轮 prompt 的结束方式（区分「正常完成」与「连接关闭中止」）
+enum TurnEnd {
+    Finished(Result<(), tokio::task::JoinError>),
+    Shutdown,
 }
 
 // ---------------------------------------------------------------------------
@@ -88,7 +97,7 @@ struct AppContext {
 // ---------------------------------------------------------------------------
 
 /// 引导：加载配置 + 初始化全局工具状态 + 公共组件
-async fn bootstrap() -> Result<AppContext, String> {
+async fn bootstrap(shutdown_rx: tokio::sync::watch::Receiver<bool>) -> Result<AppContext, String> {
     let config = crate::core::Config::load(
         &crate::core::PathManager::detect().config_path(),
     )
@@ -157,6 +166,7 @@ async fn bootstrap() -> Result<AppContext, String> {
         session_config: SessionConfig::from_config(&config),
         session_debug,
         sessions: Mutex::new(HashMap::new()),
+        shutdown_rx,
     })
 }
 
@@ -407,8 +417,24 @@ async fn handle_load_session(
     ctx: &AppContext,
     req: &LoadSessionRequest,
     conn: &agent_client_protocol::v1::ConnectionTo<Client>,
-) -> LoadSessionResponse {
+) -> Result<LoadSessionResponse, AcpError> {
     let sid = req.session_id.0.as_ref().to_string();
+    // 协议正确性：load 指向从未存在的会话 → -32002 + data.sessionId（TCK 错误码需求）。
+    // 「已知」= 本进程注册表中有，或持久化层（SQLite 精确/JSON 回退）留有该 sid 的历史。
+    let known = ctx
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&sid)
+        || !load_session_history(ctx, &sid).is_empty();
+    if !known {
+        tracing::warn!("ACP: load 指向未知会话 {sid}，回 ResourceNotFound");
+        return Err(AcpError::new(
+            agent_client_protocol::v1::schema::ErrorCode::ResourceNotFound,
+            format!("未知会话: {sid}"),
+        )
+        .data(serde_json::json!({ "sessionId": sid })));
+    }
     // 与 session/new 同一装配路径（cwd 落地 / 代理注册表 / 权限闸门 / MCP 接入）
     build_and_register_session(ctx, sid.clone(), &req.cwd, &req.mcp_servers, conn).await;
     tracing::info!("ACP 会话已加载: {sid} (cwd={})", req.cwd.display());
@@ -434,7 +460,7 @@ async fn handle_load_session(
         }
     }
     tracing::info!("ACP 会话历史回放完成: {sid} ({} 条消息)", history.len());
-    LoadSessionResponse::new()
+    Ok(LoadSessionResponse::new())
 }
 
 /// 提取 prompt 文本（P0：仅 Text 块，其余类型标注忽略）
@@ -458,12 +484,22 @@ fn extract_text(prompt: &[ContentBlock]) -> String {
 
 /// `rhermes acp` 入口：引导 + Agent.v1() 协议循环
 pub async fn run() -> Result<(), String> {
-    let ctx = Arc::new(bootstrap().await?);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let ctx = Arc::new(bootstrap(shutdown_rx).await?);
     tracing::info!("ACP Agent 模式已启动（stdio，协议 v1）");
 
     let conn_result = Agent
         .v1()
         .name("rhermes")
+        // 连接关闭（stdin EOF）：广播 shutdown → 各 prompt worker 立即中止本轮，
+        // 排空瞬间完成，进程秒退（TCK 拆解宽限期 2s 内必须退出，否则其 Windows
+        // 拆解路径会踩 os.killpg 缺失 bug 记 FAIL）
+        .on_close({
+            async move |_conn| {
+                let _ = shutdown_tx.send(true);
+                Ok(())
+            }
+        })
         // initialize：声明能力（P0 全关；P2 翻开 load_session 等）+ 捕获客户端能力
         .on_receive_request(
             {
@@ -493,7 +529,11 @@ pub async fn run() -> Result<(), String> {
                     responder.respond(
                         InitializeResponse::new(req.protocol_version)
                             // S2: 声明 load_session 能力——客户端据此才发 session/load
-                            .agent_capabilities(AgentCapabilities::new().load_session(true)),
+                            .agent_capabilities(AgentCapabilities::new().load_session(true))
+                            .agent_info(
+                                Implementation::new("RHermes", env!("CARGO_PKG_VERSION"))
+                                    .title("RHermes 终端 AI 编程 Agent"),
+                            ),
                     )
                 }
             },
@@ -516,8 +556,10 @@ pub async fn run() -> Result<(), String> {
             {
                 let ctx = Arc::clone(&ctx);
                 async move |req: LoadSessionRequest, responder, conn| {
-                    let resp = handle_load_session(&ctx, &req, &conn).await;
-                    responder.respond(resp)
+                    match handle_load_session(&ctx, &req, &conn).await {
+                        Ok(resp) => responder.respond(resp),
+                        Err(e) => responder.respond_with_error(e),
+                    }
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -538,9 +580,10 @@ pub async fn run() -> Result<(), String> {
                     if !known {
                         tracing::warn!("ACP: set_mode 指向未知会话 {sid}");
                         return responder.respond_with_error(AcpError::new(
-                            AcpErrorCode::INVALID_PARAMS,
+                            agent_client_protocol::v1::schema::ErrorCode::ResourceNotFound,
                             format!("未知会话: {sid}"),
-                        ));
+                        )
+                        .data(serde_json::json!({ "sessionId": sid })));
                     }
                     if ctx.transport.set_provider(&mode_id) {
                         tracing::info!("ACP 会话 {sid} 模式切换: {mode_id}");
@@ -575,21 +618,40 @@ pub async fn run() -> Result<(), String> {
                         sessions.get(&sid).cloned()
                     };
                     let Some(sess) = sess else {
-                        tracing::warn!("ACP: prompt 指向未知会话 {sid}，以 EndTurn 兜底");
-                        return responder.respond(PromptResponse::new(StopReason::EndTurn));
+                        // 协议正确性：未知会话必须返回 -32002 + data.sessionId（TCK 错误码需求）
+                        tracing::warn!("ACP: prompt 指向未知会话 {sid}，回 ResourceNotFound");
+                        return responder.respond_with_error(AcpError::new(
+                            agent_client_protocol::v1::schema::ErrorCode::ResourceNotFound,
+                            format!("未知会话: {sid}"),
+                        )
+                        .data(serde_json::json!({ "sessionId": sid })));
                     };
                     let text = extract_text(&req.prompt);
                     sess.cancelled.store(false, Ordering::SeqCst);
                     let agent = Arc::clone(&sess.agent);
-                    let handle = tokio::spawn(async move {
+                    let mut handle = tokio::spawn(async move {
                         let mut guard = agent.lock().await;
                         guard.handle_message(&text).await;
                     });
                     *sess.worker.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(handle.abort_handle());
-                    let join = handle.await;
-                    let cancelled =
-                        sess.cancelled.load(Ordering::SeqCst) || join.is_err();
+                    // 连接关闭（stdin EOF）→ 立即中止本轮，保证快速排空退出（TCK 宽限期 2s）
+                    let mut shutdown_rx = ctx.shutdown_rx.clone();
+                    let end = if *shutdown_rx.borrow() {
+                        handle.abort();
+                        TurnEnd::Shutdown
+                    } else {
+                        tokio::select! {
+                            res = &mut handle => TurnEnd::Finished(res),
+                            _ = shutdown_rx.changed() => {
+                                handle.abort();
+                                TurnEnd::Shutdown
+                            }
+                        }
+                    };
+                    let cancelled = sess.cancelled.load(Ordering::SeqCst)
+                        || matches!(end, TurnEnd::Shutdown)
+                        || matches!(end, TurnEnd::Finished(Err(_)));
                     tracing::info!("ACP prompt 完成: {sid} (cancelled={cancelled})");
                     responder.respond(PromptResponse::new(if cancelled {
                         StopReason::Cancelled

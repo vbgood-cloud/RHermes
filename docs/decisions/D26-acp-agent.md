@@ -1,7 +1,50 @@
 # D26: ACP Agent 模式 — 完整 Agent Client Protocol 支持
 
 日期：2026-12-03
-状态：**实施中** — P0 已落地（`rhermes acp` 骨架 + initialize/session/new/prompt/cancel + 流式映射，冒烟全通）；P1 fs/terminal 代理 + 权限闸门已落地（回退路径闸门化冒烟通过）；待 P1 收尾 mcpServers 接入，P2/P3 按计划。
+状态：**实施中** — P0/P1/P2 已落地并验证（详见 §6 检查点）；待 P3：TCK + Zed 实测 + 发版 v0.8.4。
+
+## §7 Zed 实测指引（人工验证清单）
+
+**接入**：Zed ≥ 某版本内置 ACP 支持（官方文档 agentclientprotocol.com/clients/zed）。settings.json 中把自定义 agent 指向本仓库部署产物（以官方文档为准的配置形状）：
+
+```jsonc
+// Zed settings.json（形状示意，字段以 Zed 当版文档为准）
+{
+  "agent": {
+    "agents": {
+      "RHermes": {
+        "command": "E:\\ai\\new\\rhermes.exe",
+        "args": ["acp"]
+      }
+    }
+  }
+}
+```
+
+**清单**（每项过=✓）：
+1. Agent 面板出现 RHermes，初始化无错（stderr 无协议污染）
+2. 发消息：回复流式上屏（agent_message_chunk）
+3. 让它改一个文件：编辑器弹 diff → Apply 后文件落盘（fs/write_text_file 代理）
+4. 让它跑命令：权限弹窗出现 → Allow once / Always → 内置终端可见执行（terminal 代理；无 terminal 能力的客户端走内置回退+闸门）
+5. 拒绝一次权限：模型收到拒绝并改道
+6. 中断按钮：进行中的回合被取消，`stopReason=cancelled` 不报错
+7. 会话恢复：重启后再 load 历史回放（load_session 已声明）
+8. `/model` 类模式：modes 下拉出现 provider 列表，切换生效
+9. 折叠长会话：compaction_update 事件在客户端可见（需客户端声明 session.compaction）
+
+## §6 检查点（2026-12-04，跨轮接续用）
+
+- **目标**：RHermes 完整支持 ACP 协议（Agent 角色），四项决策 D1-D4 已拍板。
+- **完成条件**：P0-P2 全部落地（✓）+ TCK 兼容全绿 + Zed 实测清单过 + 文档同步 + 发版 v0.8.4（tag+部署）。
+- **已完成并验证**（提交 28aa968 / 1705358 / 0dadb6d）：`rhermes acp` stdio 服务器（initialize/session/new/prompt/cancel/load/set_mode）；流式映射 AcpSink；fs/terminal 代理 + request_permission 分级闸门（allow_always 会话记忆）；mcpServers 会话级接入（stdio，复用 McpAdapter）；命令宣告；compaction_update（能力闸门）；modes 宣告与切换。冒烟：握手/建会话/prompt 真实流式回包/权限环/命令宣告/modes 全通过；全量回归 516/516。
+- **决策与教训**：① PS 5.1 改写含中文文件会 ANSI 化——中文文件只用 read/edit 工具；② SDK 连接上下文是 counterpart 视角（Agent 拿 `ConnectionTo<Client>`）；③ ConnectionTo 有 root/v1 两个同名类型，统一用 v1；④ 本会话测试环境对「孙进程管道 spawn」有限制——run_command 冒烟在生产语义下才完整，工具层未挂起是环境假象；⑤ 会话压缩服务本会话不可用，全部状态以本文档为锚。
+- **已知边界（挂账）**：a) 软 nudge→compress 工具路径未接 on_compaction（硬兜底已覆盖）；b) 会话级 MCP 工具不在 LLM tools 白名单（volatile 注记桥接）；c) session/load 只回放 UI 不回灌 AgentSession 上下文；d) mcpServers http/sse 形态暂跳过；e) run_command 代理的 P1 冒烟受 ④ 限制未走完真实终端链路。
+
+### TCK 实测记录（v1 套件，uvx 官方 acp-tck）
+- **第一轮**：52 通过 / 72 跳过（未声明能力，合规）/ 26 失败。根因分析：绝大多数失败共享单一根因——**TCK 在 Windows 的拆解 bug**（`os.killpg` 为 POSIX 专属 API；触发条件=agent 未在 stdin 关闭后 2s 宽限内退出，走进了 killpg 分支 → AttributeError → 记 FAIL）。真实 agent 侧问题 3 个：错误响应缺 `data.sessionId`、session/load 未拒绝未知会话、initialize 缺 `agentInfo`。
+- **第二轮教训**：修复后重跑反而 28 失败——第一轮 killpg bug 导致 **24 个 agent 进程泄漏**，锁死 exe 使重 build 静默失败，TCK 测的是旧二进制。修复=清进程 + 校验 exe 时间戳 + 线上三探（agentInfo / data.sessionId / stdin 关闭 8s 内退出）。
+- **第三轮**：EOF 快速退出修复后重跑（结果见 §6 更新）。EOF 快退本身也是产品改进：编辑器关闭会话时进程不再滞留到回合结束。
+- **下一步**：TCK 兼容测试（若 SDK TCK 可用）→ Zed 实测指引 → 文档收口（AGENTS/CLAUDE/README/CHANGELOG）→ 发版 v0.8.4（tag + `e:\ai\new\` 部署）。
 
 ## 0. 背景与调研结论
 
