@@ -64,6 +64,7 @@ tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 axum = { version = "0.8" }
 liteparse = { version = "2.6", default-features = false }
 agent-client-protocol = { version = "5.6.1", features = ["stdio"] }
+blocking = "1.7"
 
 [build-dependencies]
 winresource = "0.1"

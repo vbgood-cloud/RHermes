@@ -42,7 +42,8 @@ use agent_client_protocol::v1::schema::{
     SessionNotification, SessionUpdate, SetSessionModeRequest, SetSessionModeResponse, StopReason,
     TextContent,
 };
-use agent_client_protocol::{Agent, Client, Error as AcpError, ErrorCode as AcpErrorCode, Stdio};
+use agent_client_protocol::{Agent, ByteStreams, Client, Error as AcpError, ErrorCode as AcpErrorCode};
+use blocking::Unblock;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::agent::{AgentSession, SessionConfig};
@@ -90,6 +91,30 @@ struct AppContext {
 enum TurnEnd {
     Finished(Result<(), tokio::task::JoinError>),
     Shutdown,
+}
+
+/// stdin EOF 监视器：SDK 的 `incoming_closed()` 要等出队排空才完成，而排空又在等
+/// 「收到 EOF 才会中止并回响应」的在途 prompt——循环等待。必须在原始读取层自己
+/// 检测 EOF（读到 0 字节即点亮 shutdown 信号），prompt 处理器的 select 才能收到。
+struct StdinEofWatch {
+    inner: std::io::Stdin,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    notified: std::sync::atomic::AtomicBool,
+}
+
+impl std::io::Read for StdinEofWatch {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = std::io::Read::read(&mut self.inner, buf)?;
+        if n == 0
+            && !self
+                .notified
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            tracing::info!("stdin EOF：广播 shutdown，中止在途 prompt 并快速退出");
+            let _ = self.shutdown_tx.send(true);
+        }
+        Ok(n)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -488,12 +513,19 @@ pub async fn run() -> Result<(), String> {
     let ctx = Arc::new(bootstrap(shutdown_rx).await?);
     tracing::info!("ACP Agent 模式已启动（stdio，协议 v1）");
 
+    // stdin 包装：原始 EOF 自检测（见 StdinEofWatch 文档）
+    let stdin_w = Unblock::new(StdinEofWatch {
+        inner: std::io::stdin(),
+        shutdown_tx: shutdown_tx.clone(),
+        notified: std::sync::atomic::AtomicBool::new(false),
+    });
+    let stdout_w = Unblock::new(std::io::stdout());
+
     let conn_result = Agent
         .v1()
         .name("rhermes")
-        // 连接关闭（stdin EOF）：广播 shutdown → 各 prompt worker 立即中止本轮，
-        // 排空瞬间完成，进程秒退（TCK 拆解宽限期 2s 内必须退出，否则其 Windows
-        // 拆解路径会踩 os.killpg 缺失 bug 记 FAIL）
+        // 连接关闭（stdin EOF）：StdinEofWatch 已直接广播；此处的 on_close 为 SDK
+        // 排空后的收尾兜底
         .on_close({
             async move |_conn| {
                 let _ = shutdown_tx.send(true);
@@ -611,7 +643,7 @@ pub async fn run() -> Result<(), String> {
         .on_receive_request(
             {
                 let ctx = Arc::clone(&ctx);
-                async move |req: PromptRequest, responder, _conn| {
+                async move |req: PromptRequest, responder, conn| {
                     let sid = req.session_id.0.as_ref().to_string();
                     let sess = {
                         let sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -635,8 +667,11 @@ pub async fn run() -> Result<(), String> {
                     });
                     *sess.worker.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(handle.abort_handle());
-                    // 连接关闭（stdin EOF）→ 立即中止本轮，保证快速排空退出（TCK 宽限期 2s）
+                    // 连接关闭（stdin EOF）→ 立即中止本轮，保证快速排空退出（TCK 宽限期 2s）。
+                    // 直接 select conn.incoming_closed()——on_close 在排空之后才触发，鞭长莫及。
                     let mut shutdown_rx = ctx.shutdown_rx.clone();
+                    let mut incoming_closed =
+                        std::pin::pin!(conn.incoming_closed());
                     let end = if *shutdown_rx.borrow() {
                         handle.abort();
                         TurnEnd::Shutdown
@@ -644,6 +679,10 @@ pub async fn run() -> Result<(), String> {
                         tokio::select! {
                             res = &mut handle => TurnEnd::Finished(res),
                             _ = shutdown_rx.changed() => {
+                                handle.abort();
+                                TurnEnd::Shutdown
+                            }
+                            _ = &mut incoming_closed => {
                                 handle.abort();
                                 TurnEnd::Shutdown
                             }
@@ -680,7 +719,7 @@ pub async fn run() -> Result<(), String> {
             },
             agent_client_protocol::on_receive_notification!(),
         )
-        .connect_to(Stdio::new())
+        .connect_to(ByteStreams::new(stdout_w, stdin_w))
         .await;
 
     // ACP 连接已结束：统一关闭各会话接入的 MCP 连接（S1 生命周期收尾；

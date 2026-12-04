@@ -4824,13 +4824,14 @@ dependencies = [
 
 [[package]]
 name = "rhermes"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "agent-client-protocol",
  "argon2",
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "blocking",
  "calamine",
  "chrono",
  "clap",
