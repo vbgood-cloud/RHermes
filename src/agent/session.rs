@@ -1022,6 +1022,10 @@ impl AgentSession {
             match fold_result {
                 Ok(block_id) => {
                     self.sink.on_chunk(&auto_fold_notice(from, to, &block_id)).await;
+                    // S3：折叠成功 → on_compaction（摘要前 200 字符）。
+                    // AcpSink 侧映射为 CompactionUpdate，TUI/通道 sink 默认空实现不受影响
+                    let head: String = summary.chars().take(200).collect();
+                    self.sink.on_compaction(&head).await;
                     return;
                 }
                 Err(e) => {
@@ -1032,12 +1036,22 @@ impl AgentSession {
             }
         }
         // 兼容回退：ctx-ledger 保留的一次式压缩（内部同样基于 fold_range）
+        // compress() 无返回值：折叠是否发生以「最老可折叠范围是否位移」判定
+        // （无 await 介入，entries 不会变化；范围变化即有新块落账）
+        let range_before = self.lock_context().compressible_ranges().first().copied();
+        // S3：摘要前 200 字符需在 compress 闭包 move 掉 summary 之前截取
+        let summary_head: String = summary.chars().take(200).collect();
         let fold_ratio = compress_ratio.min(hard_ratio);
         self.lock_context()
             .compress(window_tokens, fold_ratio, |_| summary);
+        let range_after = self.lock_context().compressible_ranges().first().copied();
         self.sink
             .on_chunk("✅ 已自动折叠历史（硬兜底）\n")
             .await;
+        if range_before != range_after {
+            // S3：兼容回退折叠成功 → on_compaction（摘要前 200 字符）
+            self.sink.on_compaction(&summary_head).await;
+        }
     }
 }
 

@@ -7,7 +7,7 @@
 //! 征得用户同意；读类静默放行；`allow_always` 按会话记忆（协议规定记忆是
 //! Agent 的责任）。回退的内置写/命令路径同样被 `GatedTool` 包装闸门化。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema::{

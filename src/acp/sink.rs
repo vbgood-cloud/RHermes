@@ -5,6 +5,8 @@
 //! - `on_tool_calls` → `ToolCall`（InProgress）
 //! - `on_tool_result` → `ToolCallUpdate`（Completed/Failed + 截断输出）
 //! - `on_error` → `AgentMessageChunk`（⚠ 前缀文本）
+//! - `on_compaction` → `CompactionUpdate`（S3：客户端声明 session.compaction
+//!   能力才发送，id `c-{计数}` 会话内唯一，Completed + 摘要文本块）
 //!
 //! 已知取舍（P0）：`on_tool_result` 只有工具名没有 call_id，按「同名 FIFO」
 //! 对齐；并发同名工具的结果可能错位（dispatcher 串行/成批语义下罕见）。
@@ -15,8 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, SessionNotification, SessionUpdate, TextContent, ToolCall,
-    ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    CompactionId, CompactionStatus, CompactionUpdate, ContentBlock, ContentChunk,
+    SessionNotification, SessionUpdate, TextContent, ToolCall, ToolCallContent, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::Client;
@@ -35,16 +38,21 @@ pub struct AcpSink {
     /// 工具名 → 未完结的 tool_call_id 队列（FIFO 对齐 on_tool_result）
     pending: Mutex<HashMap<String, VecDeque<String>>>,
     counter: AtomicU64,
+    /// 客户端是否声明 `session.compaction` 能力（S3：协议要求客户端声明后
+    /// agent 才可发 CompactionUpdate；initialize 时从 ClientCapabilities 捕获）
+    compaction_supported: bool,
 }
 
 impl AcpSink {
-    /// 构造：connection 从请求处理器的参数 clone 而来（ConnectionTo: Clone）
-    pub fn new(conn: ConnectionTo<Client>, session_id: String) -> Self {
+    /// 构造：connection 从请求处理器的参数 clone 而来（ConnectionTo: Clone）；
+    /// `compaction_supported` 取 initialize 时客户端声明的 session.compaction 能力
+    pub fn new(conn: ConnectionTo<Client>, session_id: String, compaction_supported: bool) -> Self {
         Self {
             conn,
             session_id,
             pending: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(0),
+            compaction_supported,
         }
     }
 
@@ -142,4 +150,21 @@ impl EventSink for AcpSink {
     }
 
     async fn on_usage(&self, _usage: &Usage) {}
+
+    /// S3：上下文折叠完成 → `CompactionUpdate`（Completed + 摘要文本块）。
+    /// compaction_id 会话内唯一（`c-{计数}`）；客户端未声明 session.compaction
+    /// 能力时不发送（协议 MUST 约束），其余情形尽力而为语义同其他通知
+    async fn on_compaction(&self, summary: &str) {
+        if !self.compaction_supported {
+            tracing::debug!("ACP: 客户端未声明 session.compaction，跳过 CompactionUpdate");
+            return;
+        }
+        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let update = CompactionUpdate::new(
+            CompactionId::new(format!("c-{n}")),
+            CompactionStatus::Completed,
+        )
+        .summary(vec![ContentBlock::Text(TextContent::new(summary))]);
+        self.send(SessionUpdate::CompactionUpdate(update));
+    }
 }

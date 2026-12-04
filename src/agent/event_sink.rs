@@ -26,6 +26,10 @@ pub trait EventSink: Send + Sync {
     /// 运行状态提示（重试/超时/空响应等中间过程）。默认忽略：
     /// 外部通道不需要重试噪音，TuiSink 覆写以实现上屏（P4 可见性）
     async fn on_status(&self, _text: &str) {}
+    /// 上下文折叠完成通知（D23：硬兜底折叠成功后触发一次）。
+    /// 参数为折叠摘要的前缀文本；默认空实现——TuiSink/ChannelSink 等
+    /// 现有实现者无需改动，仅 AcpSink 覆写以透出 CompactionUpdate（S3）
+    async fn on_compaction(&self, _summary: &str) {}
 }
 
 // ---------------------------------------------------------------------------

@@ -8,12 +8,25 @@
 //! P0 范围：`initialize` / `session/new` / `session/prompt` / `session/cancel`；
 //! 流式 chunk、工具调用事件经 [`sink::AcpSink`] 映射 `session/update` 通知。
 //!
+//! S2 范围：`session/load` — 恢复已存在会话（initialize 声明 `load_session: true`
+//! 后客户端才发），装配复用 `session/new` 公共路径，持久化历史回放给客户端
+//! （SQLite `session_messages` 优先，`home/session.json` 兜底），
+//! 时序纪律：先发回放 update 通知、后回 `LoadSessionResponse`。
+//!
+//! S3 范围：`session/new` 后发 AvailableCommandsUpdate（命令面板清单，
+//! 快照自 tui::command_registry）；new_session 响应携带 `modes`
+//! （provider 池名单）；`session/set_mode` 热切换 provider 并推
+//! CurrentModeUpdate；折叠发生经 EventSink::on_compaction 透出
+//! CompactionUpdate（AcpSink，受客户端 session.compaction 能力闸门约束）。
+//!
 //! 已知取舍（P0）：
 //! - 多会话共享全局工具工作区（`set_workspace`，最后一次 new_session 生效）；
 //!   协议允许多会话不同 cwd，编辑器场景几乎总是同 cwd，P1 收敛
-//! - `session/new` 的 mcpServers 暂不接入（P1）
+//! - `session/new` 的 mcpServers：stdio 传输接入为会话级工具（S1，`mcp_attach`）；
+//!   http/sse 暂不支持（warn + 跳过，Agent 能力未声明 mcp_capabilities）
 //! - 未知 session 的 prompt 以 EndTurn 兜底响应（P1 改错误响应）
 
+mod mcp_attach;
 mod proxy;
 mod sink;
 
@@ -22,14 +35,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, CancelNotification, ContentBlock, InitializeRequest, InitializeResponse,
-    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, StopReason,
+    AgentCapabilities, AvailableCommand, AvailableCommandsUpdate, CancelNotification,
+    ContentBlock, ContentChunk, CurrentModeUpdate, InitializeRequest, InitializeResponse,
+    LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse,
+    PromptRequest, PromptResponse, SessionMode, SessionModeState, SessionNotification,
+    SessionUpdate, SetSessionModeRequest, SetSessionModeResponse, StopReason, TextContent,
 };
-use agent_client_protocol::{Agent, Client, Stdio};
+use agent_client_protocol::{Agent, Client, Error as AcpError, ErrorCode as AcpErrorCode, Stdio};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::agent::{AgentSession, SessionConfig};
 use crate::tools::{ToolDispatcher, ToolRegistry};
+use mcp_attach::{attach_mcp_servers, SessionMcp};
 use proxy::{build_session_registry, ClientCaps, PermissionGate};
 use sink::AcpSink;
 
@@ -45,6 +62,8 @@ struct AcpSession {
     worker: Mutex<Option<tokio::task::AbortHandle>>,
     /// 取消标志：worker 被 abort 后置位，prompt 处理器据此回 Cancelled
     cancelled: AtomicBool,
+    /// 会话级 MCP 适配器（session/new 下发的 mcpServers，连接随会话存活）
+    mcp: SessionMcp,
 }
 
 /// 服务器共享上下文（引导阶段装配一次，各协议处理器共享）
@@ -53,6 +72,8 @@ struct AppContext {
     base_registry: ToolRegistry,
     /// initialize 捕获的客户端能力（fs/terminal）——new_session 时消费
     client_caps: Mutex<ClientCaps>,
+    /// 客户端是否声明 `session.compaction` 能力（S3：CompactionUpdate 发送闸门）
+    client_compaction: AtomicBool,
     system_prompt: String,
     memory: Option<Arc<Mutex<crate::agent::MemorySystem>>>,
     skill_engine: Option<Arc<Mutex<crate::agent::SkillEngine>>>,
@@ -128,6 +149,7 @@ async fn bootstrap() -> Result<AppContext, String> {
     Ok(AppContext {
         base_registry: registry,
         client_caps: Mutex::new(ClientCaps::default()),
+        client_compaction: AtomicBool::new(false),
         system_prompt,
         memory,
         skill_engine,
@@ -171,25 +193,71 @@ fn gen_session_id() -> String {
 }
 
 // ---------------------------------------------------------------------------
+// S3：命令面板宣告（available_commands_update）
+// ---------------------------------------------------------------------------
+
+/// ACP 命令面板清单（S3，硬编码快照）：源自 `src/tui/command_registry.rs`
+/// 的统一注册表。取舍：
+/// - 剔除 TUI 专属命令——/quit /exit /clear（终端 UI 生命周期/清屏）、
+///   /init（交互式向导）、/thinking（TUI 思考流展示开关）、/help（TUI 帮助面板）；
+/// - 中文别名去重（/笔记 /回忆 /归档 等保留主名，避免面板重复项）；
+/// - Router 命令（/model /learn /stop /summary）保留——它们是 agent 行为类
+///   命令，在 ACP 下以普通 prompt 形态送达模型/SessionRouter 语义仍成立
+const AVAILABLE_COMMANDS: &[(&str, &str)] = &[
+    ("/version", "显示版本信息"),
+    ("/config", "查看和修改配置（/config set <key> <value>）"),
+    ("/compress", "手动触发上下文压缩"),
+    ("/note", "记录关键笔记到 MEMORY.md"),
+    ("/bcp", "查看 Context 折叠账本状态"),
+    ("/skill", "管理技能（list/create/search/delete）"),
+    ("/recall", "搜索跨会话记忆"),
+    ("/archive", "归档当前对话到长期记忆"),
+    ("/plan", "先输出结构化计划，确认后再执行（/plan <任务描述>）"),
+    ("/model", "查看当前模型（/model set <名称> 切换模型）"),
+    ("/learn", "进入/继续知识库学习模式"),
+    ("/stop", "退出学习模式（自动总结）"),
+    ("/summary", "学习模式阶段总结（不退出）"),
+];
+
+/// 构造命令面板宣告通知（S3：new_session 完成后发给客户端）
+fn available_commands_notification(sid: &str) -> SessionNotification {
+    let commands = AVAILABLE_COMMANDS
+        .iter()
+        .map(|(name, desc)| AvailableCommand::new(*name, *desc))
+        .collect();
+    SessionNotification::new(
+        sid.to_string(),
+        SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(commands)),
+    )
+}
+
+// ---------------------------------------------------------------------------
 // 协议处理器
 // ---------------------------------------------------------------------------
 
-/// 生成新会话：cwd 落地为工具工作目录 + 构造 AgentSession + 注册表登记
-async fn handle_new_session(
+/// 装配并登记一个 ACP 会话（S2：`session/new` 与 `session/load` 共用路径）
+///
+/// cwd 落地为进程 cwd + 工具工作区边界（多会话不同 cwd 场景 P1 收敛，同 P0 语义）；
+/// 每会话按客户端能力重建代理注册表 + 权限闸门（D1/D2）+ 会话级 MCP 接入（S1）；
+/// 最终登记进 `ctx.sessions`——load 的会话与普通会话走完全相同的 prompt 路径。
+async fn build_and_register_session(
     ctx: &AppContext,
-    req: &NewSessionRequest,
+    sid: String,
+    cwd: &std::path::Path,
+    mcp_servers: &[McpServer],
     conn: &agent_client_protocol::v1::ConnectionTo<Client>,
-) -> NewSessionResponse {
-    let cwd = req.cwd.clone();
-    // cwd 语义（P0）：编辑器项目目录 → 进程 cwd + 工具工作区边界。
-    // 数据目录仍 exe 锚定 home/（D22 语义不动）。多会话不同 cwd 场景 P1 收敛。
-    if let Err(e) = std::env::set_current_dir(&cwd) {
+) -> Arc<AcpSession> {
+    // cwd 语义（P0）：编辑器项目目录 → 进程 cwd + 工具工作区。
+    // 数据目录仍 exe 锚定 home/（D22 语义不动）。
+    if let Err(e) = std::env::set_current_dir(cwd) {
         tracing::warn!("set_current_dir({}) 失败: {e}", cwd.display());
     }
     crate::tools::set_workspace(cwd.to_string_lossy().to_string());
 
-    let sid = gen_session_id();
-    let sink = Arc::new(AcpSink::new(conn.clone(), sid.clone()));
+    // S3：CompactionUpdate 发送闸门——客户端 initialize 时是否声明了
+    // session.compaction 能力（协议 MUST 约束：未声明不得发该 update）
+    let compaction = ctx.client_compaction.load(Ordering::SeqCst);
+    let sink = Arc::new(AcpSink::new(conn.clone(), sid.clone(), compaction));
     // 每会话注册表：按客户端能力替换 fs/terminal 代理 + 权限闸门（D1/D2）
     let caps = *ctx.client_caps.lock().unwrap_or_else(|e| e.into_inner());
     let gate = Arc::new(PermissionGate::new(conn.clone(), sid.clone()));
@@ -200,6 +268,9 @@ async fn handle_new_session(
         sid.clone(),
         Arc::clone(&gate),
     );
+    // S1: 客户端下发的 mcpServers 接入（stdio 必做；http/sse warn+跳过，
+    // 单个 server 失败/超时不阻断建会话；空数组时行为与现状完全一致）
+    let (registry, session_mcp) = attach_mcp_servers(mcp_servers, registry).await;
     let dispatcher = Some(ToolDispatcher::new(registry));
     let mut agent = AgentSession::new(
         sid.clone(),
@@ -216,17 +287,154 @@ async fn handle_new_session(
         "## 当前环境\n工作目录: {}\n（ACP 模式：客户端为编辑器/IDE，工具操作以该目录为工作区）",
         cwd.display()
     ));
+    // 会话级 MCP 工具的模型可见性桥接：LLM 请求的 tools 清单来自进程级注册表
+    // （agent/session.rs select_tools → GLOBAL_REGISTRY），会话下发的 MCP 工具
+    // 以易失注记列出名称与描述——与系统提示词枚举工具的方式一致
+    let mcp_briefs = session_mcp.tool_briefs();
+    if !mcp_briefs.is_empty() {
+        agent.append_volatile(&format!(
+            "## 会话级 MCP 工具\n{}\n（来自客户端下发的 mcpServers）",
+            mcp_briefs.join("\n")
+        ));
+    }
 
-    ctx.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(
-        sid.clone(),
-        Arc::new(AcpSession {
-            agent: Arc::new(AsyncMutex::new(agent)),
-            worker: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
-        }),
-    );
-    tracing::info!("ACP 会话已创建: {sid} (cwd={})", cwd.display());
-    NewSessionResponse::new(sid)
+    let sess = Arc::new(AcpSession {
+        agent: Arc::new(AsyncMutex::new(agent)),
+        worker: Mutex::new(None),
+        cancelled: AtomicBool::new(false),
+        mcp: session_mcp,
+    });
+    ctx.sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(sid.clone(), Arc::clone(&sess));
+    sess
+}
+
+/// `session/new`：生成新会话 ID 后走公共装配路径
+///
+/// S3 追加两项宣告（均在回响应前发出，通知自含 sessionId 无时序依赖）：
+/// - `session/update` AvailableCommandsUpdate——本地命令面板清单；
+/// - 响应 `modes`——provider 池非空时宣告可用模式（provider 名单），
+///   空池（单 transport）维持 `modes: None` 现状。
+async fn handle_new_session(
+    ctx: &AppContext,
+    req: &NewSessionRequest,
+    conn: &agent_client_protocol::v1::ConnectionTo<Client>,
+) -> NewSessionResponse {
+    let sid = gen_session_id();
+    build_and_register_session(ctx, sid.clone(), &req.cwd, &req.mcp_servers, conn).await;
+    tracing::info!("ACP 会话已创建: {sid} (cwd={})", req.cwd.display());
+
+    // S3-A：命令面板宣告（失败仅 warn——通知是尽力而为语义）
+    if let Err(e) = conn.send_notification(available_commands_notification(&sid)) {
+        tracing::warn!("ACP AvailableCommandsUpdate 发送失败 ({sid}): {e}");
+    }
+
+    // S3-C：模式宣告——available_modes = provider 名单，current = 当前生效 provider
+    let names = ctx.transport.provider_names();
+    if names.is_empty() {
+        return NewSessionResponse::new(sid);
+    }
+    let current = ctx
+        .transport
+        .current_provider()
+        .unwrap_or_else(|| names[0].clone());
+    let available = names
+        .iter()
+        .map(|n| SessionMode::new(n.clone(), n.clone()))
+        .collect();
+    NewSessionResponse::new(sid).modes(SessionModeState::new(current, available))
+}
+
+// ---------------------------------------------------------------------------
+// session/load（S2）：会话恢复 + 历史回放
+// ---------------------------------------------------------------------------
+
+/// 加载会话持久化历史（只读，不改持久化层）
+///
+/// 复用 TUI `--resume` 路径的同款次序（src/tui/mod.rs App::new）：
+/// 1. SQLite `session_messages` 表按 session_id 精确加载
+///    （`MemorySystem::load_session_messages`，role/content 有序列化）；
+/// 2. 空结果/失败 → 回退 JSON 会话文件 `home/session.json`
+///    （全局唯一最近会话快照，无 sid 区分——TUI `--resume` 语义；ACP 进程
+///    重启后旧 `rh-{pid}-*` sid 不会落进 SQLite，该回退保证「恢复上次会话」
+///    场景仍有历史可回放）。
+fn load_session_history(ctx: &AppContext, sid: &str) -> Vec<crate::tui::Message> {
+    if let Some(ref mem) = ctx.memory {
+        if let Ok(engine) = mem.lock() {
+            match engine.load_session_messages(sid) {
+                Ok(msgs) if !msgs.is_empty() => return msgs,
+                Ok(_) => {}
+                Err(e) => tracing::warn!("ACP load: SQLite 历史读取失败 ({sid}): {e}"),
+            }
+        }
+    }
+    // JSON 会话文件回退（与 TUI 的 exe 锚定 home/session.json 同源：data_root()）
+    let path = crate::core::PathManager::detect()
+        .data_root()
+        .join("session.json");
+    match std::fs::read_to_string(&path) {
+        Ok(json) => match serde_json::from_str::<Vec<crate::tui::Message>>(&json) {
+            Ok(msgs) => {
+                tracing::info!("ACP load: JSON 会话文件回放 {} 条消息", msgs.len());
+                msgs
+            }
+            Err(e) => {
+                tracing::warn!("ACP load: 会话文件解析失败: {e}");
+                Vec::new()
+            }
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+/// 回放文本 chunk 构造（与 sink 的 AgentMessageChunk 同构）
+fn text_chunk(text: &str) -> ContentChunk {
+    ContentChunk::new(ContentBlock::Text(TextContent::new(text)))
+}
+
+/// `session/load`（S2）：按客户端指定的 sessionId 装配会话并回放持久化历史
+///
+/// 时序纪律：**先发 session/update 回放通知、后回 LoadSessionResponse**——
+/// v1 协议要求客户端在收到响应前看到全部回放内容。
+/// 回放映射：User 消息 → `UserMessageChunk`，Assistant 消息 → `AgentMessageChunk`
+/// （交替次序即持久化时的对话次序）；System（内部提示词）与空文本跳过；
+/// 通知失败仅 warn（通知是尽力而为语义，不影响响应）。
+/// 已知取舍：历史仅回放给客户端 UI；AgentSession 上下文不回灌（AgentSession
+/// 未暴露历史注入 API），load 后首个 prompt 从空上下文起步，P2 视需要补 seed。
+async fn handle_load_session(
+    ctx: &AppContext,
+    req: &LoadSessionRequest,
+    conn: &agent_client_protocol::v1::ConnectionTo<Client>,
+) -> LoadSessionResponse {
+    let sid = req.session_id.0.as_ref().to_string();
+    // 与 session/new 同一装配路径（cwd 落地 / 代理注册表 / 权限闸门 / MCP 接入）
+    build_and_register_session(ctx, sid.clone(), &req.cwd, &req.mcp_servers, conn).await;
+    tracing::info!("ACP 会话已加载: {sid} (cwd={})", req.cwd.display());
+    if let Err(e) = conn.send_notification(available_commands_notification(&sid)) {
+        tracing::warn!("ACP load: 命令宣告发送失败 ({sid}): {e}");
+    }
+
+    let history = load_session_history(ctx, &sid);
+    for msg in &history {
+        if msg.content.is_empty() {
+            continue;
+        }
+        let update = match msg.role {
+            crate::tui::Role::User => SessionUpdate::UserMessageChunk(text_chunk(&msg.content)),
+            crate::tui::Role::Assistant => {
+                SessionUpdate::AgentMessageChunk(text_chunk(&msg.content))
+            }
+            crate::tui::Role::System => continue,
+        };
+        let n = SessionNotification::new(sid.clone(), update);
+        if let Err(e) = conn.send_notification(n) {
+            tracing::warn!("ACP load: 回放通知发送失败 ({sid}): {e}");
+        }
+    }
+    tracing::info!("ACP 会话历史回放完成: {sid} ({} 条消息)", history.len());
+    LoadSessionResponse::new()
 }
 
 /// 提取 prompt 文本（P0：仅 Text 块，其余类型标注忽略）
@@ -253,7 +461,7 @@ pub async fn run() -> Result<(), String> {
     let ctx = Arc::new(bootstrap().await?);
     tracing::info!("ACP Agent 模式已启动（stdio，协议 v1）");
 
-    Agent
+    let conn_result = Agent
         .v1()
         .name("rhermes")
         // initialize：声明能力（P0 全关；P2 翻开 load_session 等）+ 捕获客户端能力
@@ -268,15 +476,24 @@ pub async fn run() -> Result<(), String> {
                         terminal: req.client_capabilities.terminal,
                     };
                     *ctx.client_caps.lock().unwrap_or_else(|e| e.into_inner()) = caps;
+                    // S3: session.compaction 能力捕获——AcpSink 发 CompactionUpdate 的闸门
+                    let compaction = req
+                        .client_capabilities
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.compaction.is_some());
+                    ctx.client_compaction.store(compaction, Ordering::SeqCst);
                     tracing::info!(
-                        "ACP 客户端能力: fs_read={} fs_write={} terminal={}",
+                        "ACP 客户端能力: fs_read={} fs_write={} terminal={} compaction={}",
                         caps.fs_read,
                         caps.fs_write,
-                        caps.terminal
+                        caps.terminal,
+                        compaction
                     );
                     responder.respond(
                         InitializeResponse::new(req.protocol_version)
-                            .agent_capabilities(AgentCapabilities::new()),
+                            // S2: 声明 load_session 能力——客户端据此才发 session/load
+                            .agent_capabilities(AgentCapabilities::new().load_session(true)),
                     )
                 }
             },
@@ -289,6 +506,60 @@ pub async fn run() -> Result<(), String> {
                 async move |req: NewSessionRequest, responder, conn| {
                     let resp = handle_new_session(&ctx, &req, &conn).await;
                     responder.respond(resp)
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        // session/load（S2）：恢复已存在会话 + 回放持久化历史
+        // （先发 session/update 回放通知、后回响应——v1 时序纪律）
+        .on_receive_request(
+            {
+                let ctx = Arc::clone(&ctx);
+                async move |req: LoadSessionRequest, responder, conn| {
+                    let resp = handle_load_session(&ctx, &req, &conn).await;
+                    responder.respond(resp)
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        // session/set_mode（S3）：切换 provider 模式（热切换共享 transport）
+        // 成功 → 回响应 + 推 CurrentModeUpdate；未知会话/未知模式 → 协议错误响应
+        .on_receive_request(
+            {
+                let ctx = Arc::clone(&ctx);
+                async move |req: SetSessionModeRequest, responder, conn| {
+                    let sid = req.session_id.0.as_ref().to_string();
+                    let mode_id = req.mode_id.0.as_ref().to_string();
+                    let known = ctx
+                        .sessions
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains_key(&sid);
+                    if !known {
+                        tracing::warn!("ACP: set_mode 指向未知会话 {sid}");
+                        return responder.respond_with_error(AcpError::new(
+                            AcpErrorCode::INVALID_PARAMS,
+                            format!("未知会话: {sid}"),
+                        ));
+                    }
+                    if ctx.transport.set_provider(&mode_id) {
+                        tracing::info!("ACP 会话 {sid} 模式切换: {mode_id}");
+                        let n = SessionNotification::new(
+                            sid,
+                            SessionUpdate::CurrentModeUpdate(CurrentModeUpdate::new(mode_id)),
+                        );
+                        if let Err(e) = conn.send_notification(n) {
+                            tracing::warn!("ACP CurrentModeUpdate 发送失败: {e}");
+                        }
+                        responder.respond(SetSessionModeResponse::new())
+                    } else {
+                        // 单 transport（无池）或名单外 provider：拒绝切换
+                        tracing::warn!("ACP set_mode: transport 拒绝切换到 {mode_id}");
+                        responder.respond_with_error(AcpError::new(
+                            AcpErrorCode::INVALID_PARAMS,
+                            format!("未知或不可切换的模式: {mode_id}"),
+                        ))
+                    }
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -348,6 +619,20 @@ pub async fn run() -> Result<(), String> {
             agent_client_protocol::on_receive_notification!(),
         )
         .connect_to(Stdio::new())
-        .await
-        .map_err(|e| format!("ACP 连接结束: {e}"))
+        .await;
+
+    // ACP 连接已结束：统一关闭各会话接入的 MCP 连接（S1 生命周期收尾；
+    // 复用现有 McpAdapter::shutdown，兜底由 McpTransport::Drop kill 子进程）
+    let sessions: Vec<Arc<AcpSession>> = ctx
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .cloned()
+        .collect();
+    for sess in &sessions {
+        sess.mcp.shutdown_all().await;
+    }
+
+    conn_result.map_err(|e| format!("ACP 连接结束: {e}"))
 }
