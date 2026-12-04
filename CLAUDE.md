@@ -10,7 +10,7 @@ RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心�
 
 ```bash
 cargo build --release        # release 构建
-cargo test                   # 运行全部测试（438 个：436 单测 + 2 集成；3 个 jev 测试需凭证默认忽略）
+cargo test                   # 运行全部测试（518 个：516 单测 + 2 集成；3 个 jev 测试需凭证默认忽略）
 cargo test tool_name         # 运行单个测试（按名称过滤）
 cargo clippy                 # lint 检查
 cargo fmt                    # 格式化代码
@@ -19,6 +19,7 @@ cargo fmt                    # 格式化代码
 常用子命令（`init` / `debug` / `gateway` / `mcp` / `config`）：
 ```bash
 rhermes                      # TUI 交互模式（--resume 恢复上次会话）
+rhermes acp                  # ACP Agent 模式（stdio，被 Zed 等编辑器拉起）
 rhermes init                 # 交互式初始化向导
 rhermes config init/check/save   # 配置模板 / 完整性检查 / 保存
 rhermes gateway start/stop/status    # 守护进程模式
@@ -43,6 +44,7 @@ rhermes mcp setup/list/remove/import # MCP Server 管理
 | `tui/` | ratatui 终端 UI |
 | `channel/` | 多通道：TUI / 微信(wechat/) / 企微(wecom/) / Telegram(telegram/) / QQ(qq/) |
 | `mcp/` | MCP 客户端（JSON-RPC stdio/SSE/Direct 三传输） |
+| `acp/` | ACP Agent 模式（D26）：stdio JSON-RPC server、fs/terminal 代理、request_permission 分级闸门 |
 | `gateway/` | 守护进程模式 |
 | `scheduler/` | Cron 定时任务调度器 |
 

@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 未发版（v0.8.4 后）
+
+### 新增
+- **D26 ACP Agent 模式**：`rhermes acp` 子命令——stdio JSON-RPC 服务器（官方 `agent-client-protocol` SDK 5.6.1，协议 v1），可被 Zed / JetBrains / Neovim 等 ACP 客户端拉起。`initialize`/`session/new`/`session/prompt`/`session/cancel`/`session/load`/`session/set_mode` 全链路；`EventSink`→`session/update` 流式映射（消息 chunk / 工具调用三态 / 折叠事件透出）；**fs/terminal 工具代理**给编辑器客户端（diff 呈现，客户端未声明能力时回退内置实现）；**request_permission 标准分级闸门**（写/命令必问、读类放行，allow_always 会话记忆，回退路径同样闸门化）；**mcpServers 会话级接入**（stdio，复用 McpAdapter，60s 接入超时不阻断建会话）；session/load 历史回放（SQLite 精确加载 + JSON 回退）；命令宣告 13 条；modes=provider 池（session/set_mode 切换）；未知会话 -32002。详见 [`docs/decisions/D26-acp-agent.md`](decisions/D26-acp-agent.md)。
+
+### 修复
+- **工具清单与注册表对齐**：`all_tool_defs()` 未初始化时回退到内置注册表（不再用 17 项快照）；三处 system prompt 的「共 17 个」改为 `tool_list_prompt()` 动态生成；`select_tools` 补下发 BCP 四工具（`compress`/`decompress`/`search_context`/`bcp_status`），修复软 nudge 引导调用但模型看不到工具定义的问题。
+- **自动记忆提炼真正执行 tool_calls**：`auto_refine_memory` 改为最多 4 轮的工具循环，执行 `memory` 调用后再取最终回复（此前只读 content，正文为空导致空转且误报 success）。
+- **记忆保留上限**：会话每回合自动落库的 `auto,conversation` 记忆每 100 条清理一次，仅保留最新 2000 条；记忆召回从 Agent Loop 内移到每回合一次，避免工具轮重复注入。
+- **重试与护栏**：408/429 纳入可重试；`guardrail_retry_count` 每用户回合重置；硬兜底折叠未生效时不再谎报「已自动折叠」。
+- **安全**：`docs/OMNIROUTE_INTEGRATION.md` 移除明文 API Key；新增 `scripts/check_secrets.ps1` 并在 CI 扫描工作区凭证。
+
 ## v0.8.4 — 2026-12-03
 
 ### 修复

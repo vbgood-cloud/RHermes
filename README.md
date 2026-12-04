@@ -185,6 +185,9 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 ### 近期亮点（v0.7.9 → v0.8.3）
 
+- **v0.8.3 后（未发版，v0.8.4 在途）**
+  - **D26 ACP Agent 模式**：`rhermes acp` 子命令——官方 agent-client-protocol SDK，stdio JSON-RPC 服务器，可被 Zed / JetBrains / Neovim 等 ACP 客户端拉起：流式输出、工具调用可视化、fs/terminal 代理（编辑器 diff 呈现）、request_permission 分级权限闸门、mcpServers 接入、session/load 历史回放、modes=provider 切换（详见 [docs/decisions/D26-acp-agent.md](docs/decisions/D26-acp-agent.md)）
+
 - **v0.8.3（2026-12-03 发布）**
   - **D24 TUI Codex CLI 化 P1-P3**：23 命令统一注册表（`/skills` 为 `/skill` 别名）+ 未知命令建议、多行 composer（Shift+Enter 换行 / 粘贴 / 历史浏览 / 中文双宽软折行）、Codex 式命令面板、`/model use` 提供商选择弹窗、TUI 模式日志只写文件（修复盖屏）+ panic 自动恢复终端
   - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/bcp_status 四工具 + 混合触发 + 缓存计量）

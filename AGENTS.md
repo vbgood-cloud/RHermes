@@ -12,7 +12,7 @@ DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）�
 |------|------|
 | `cargo build` | 编译 debug |
 | `cargo build --release` | 编译 release |
-| `cargo test` | 运行全部 512 个测试（510 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
+| `cargo test` | 运行全部 518 个测试（516 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
 
 ### 应用命令
 
@@ -24,6 +24,7 @@ DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）�
 | `rhermes gateway setup/start/stop/status` | 守护进程模式（`channel list/enable/disable` 管通道启停） |
 | `rhermes mcp setup/list/remove/import` | MCP Server 管理 |
 | `rhermes debug export [session-id]` | 导出调试报告 |
+| `rhermes acp` | ACP Agent 模式（stdio JSON-RPC，被 Zed 等编辑器拉起；D26） |
 
 ## Architecture
 
@@ -31,6 +32,7 @@ DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）�
 src/
 ├── lib.rs            库入口：CLI 定义 (clap) + 应用入口
 ├── main.rs           通用 bin（转发 run_default_app）
+├── acp/              ACP Agent 模式 (D26: stdio JSON-RPC server / fs·terminal 代理 / 权限闸门 / mcpServers)
 ├── core/             基础设施
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    Context 折叠账本 (D23: prefix 冻结 + entries + FoldBlock 可逆折叠)
