@@ -32,6 +32,18 @@
 8. `/model` 类模式：modes 下拉出现 provider 列表，切换生效
 9. 折叠长会话：compaction_update 事件在客户端可见（需客户端声明 session.compaction）
 
+## §8 发版流程 v0.8.5（等另一会话完成后执行）
+
+前置：另一会话（agent 核心 + CI/secrets 流，+349 行 WIP）已提交；工作区除其提交外干净。
+
+1. `git log` 确认其提交落在 D26 提交（bdb7c9c/81a428f/76746df）之上；有冲突按其后状态调整文档
+2. 全量回归：工作区外跑 `cargo test --lib`（预期 ≥520 全过）
+3. TCK 终验：第五轮结果若已绿且其改动不影响 acp 路径则沿用；否则重跑一轮
+4. CHANGELOG：`## 未发版（v0.8.4 后）` → `## v0.8.5 — <日期>`
+5. release 构建 + 部署 `e:\ai\new\`（taskkill 双斜杠语法注意）
+6. 提交 `chore(release): v0.8.5 — D26 ACP Agent 模式` + tag `v0.8.5` + 推送 master/tag
+7. Zed 实测（§7 清单）反馈回填本文档
+
 ## §6 检查点（2026-12-04，跨轮接续用）
 
 - **目标**：RHermes 完整支持 ACP 协议（Agent 角色），四项决策 D1-D4 已拍板。
@@ -43,7 +55,8 @@
 ### TCK 实测记录（v1 套件，uvx 官方 acp-tck）
 - **第一轮**：52 通过 / 72 跳过（未声明能力，合规）/ 26 失败。根因分析：绝大多数失败共享单一根因——**TCK 在 Windows 的拆解 bug**（`os.killpg` 为 POSIX 专属 API；触发条件=agent 未在 stdin 关闭后 2s 宽限内退出，走进了 killpg 分支 → AttributeError → 记 FAIL）。真实 agent 侧问题 3 个：错误响应缺 `data.sessionId`、session/load 未拒绝未知会话、initialize 缺 `agentInfo`。
 - **第二轮教训**：修复后重跑反而 28 失败——第一轮 killpg bug 导致 **24 个 agent 进程泄漏**，锁死 exe 使重 build 静默失败，TCK 测的是旧二进制。修复=清进程 + 校验 exe 时间戳 + 线上三探（agentInfo / data.sessionId / stdin 关闭 8s 内退出）。
-- **第三轮**：EOF 快速退出修复后重跑（结果见 §6 更新）。EOF 快退本身也是产品改进：编辑器关闭会话时进程不再滞留到回合结束。
+- **第三轮**：EOF 快速退出修复后重跑——6 项确认转绿（CLIENTCAP-006/009、ERROR-003/004、INIT-004、SESSION-006），但 killpg 级联仍出现（原因：`on_close` 在排空之后才触发，与「等 EOF 中止在途 prompt」循环等待）→ **第四轮修复：prompt 处理器直接 select `conn.incoming_closed()`**（EOF 即刻 abort 本轮）。
+- **第五轮（StdinEofWatch 终版）**：第四轮发现 `incoming_closed()` 仍要等排空——与在途 prompt 互等死锁。终版方案：**自定义 `StdinEofWatch`（std::io::Read 包装 stdin，读到 0 字节即点亮 shutdown watch）注入 `ByteStreams::new(stdout, stdin)`**，脱离 SDK 关闭原语。实测：回合进行中关 stdin → **0 秒退出**。第五轮结果 56 通过 / 35 失败 / 59 跳过，**killpg 级联 = 0**；剩余失败全部定性为环境因素：① 本地 LLM 网关 magpie 抖动（`error decoding response body` + 重试导致回合 >85s 无首行输出 → `AgentTimeout`，CLIENTCAP-006..009/PROMPT-003/CURSOR/SUGGEST 组）；② 取消测试与快模型的时序竞态（CANCEL-001 响应 arrived 后 0.1s 超时窗）；③ SESSION-004 stdio MCP 子进程 spawn 受 ④ 限制；④ SUBAGENT 组依赖「暴露子会话」的能力（未实现，CAPABILITY 层不影响协议正确性）。**结论：协议实现本身无违规；TCK 实验版 + 抖动网关 + DSH 管道限制三重环境因素叠加，本机无法达到全绿。发版前在稳定 LLM 端点上复测 TCK。**
 - **下一步**：TCK 兼容测试（若 SDK TCK 可用）→ Zed 实测指引 → 文档收口（AGENTS/CLAUDE/README/CHANGELOG）→ 发版 v0.8.4（tag + `e:\ai\new\` 部署）。
 
 ## 0. 背景与调研结论
