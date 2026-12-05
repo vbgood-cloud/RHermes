@@ -11,7 +11,7 @@
     --report-json docs/evidence/D26-tck/report.json -- E:\ai\new\rhermes.exe acp
   ```
 
-- 原始证据：`tck.log`（控制台全量）、`report.json`（逐需求状态）
+- 原始证据：`tck.log.txt`（控制台全量）、`report.json`（逐需求状态）
 
 ## TCK 结果
 
