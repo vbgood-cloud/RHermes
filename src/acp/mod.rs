@@ -88,10 +88,36 @@ struct AppContext {
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
 }
 
-/// 一轮 prompt 的结束方式（区分「正常完成」与「连接关闭中止」）
+/// 一轮 prompt 的结束方式（决定 stopReason）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TurnEnd {
-    Finished(Result<(), tokio::task::JoinError>),
+    /// worker 正常返回
+    Completed,
+    /// worker 被 abort 或 panic
+    Aborted,
+    /// 连接关闭（stdin EOF / shutdown 广播）
     Shutdown,
+}
+
+impl TurnEnd {
+    fn from_join(res: Result<(), tokio::task::JoinError>) -> Self {
+        if res.is_ok() {
+            Self::Completed
+        } else {
+            Self::Aborted
+        }
+    }
+}
+
+/// 回合结束 → stopReason 判定。
+/// 显式取消、连接关闭、worker 异常一律回 `cancelled`——协议要求收到
+/// `session/cancel` 后必须返回该值（即使底层操作抛错）。
+fn prompt_stop_reason(cancelled: bool, end: TurnEnd) -> StopReason {
+    if cancelled || end != TurnEnd::Completed {
+        StopReason::Cancelled
+    } else {
+        StopReason::EndTurn
+    }
 }
 
 /// stdin EOF 监视器：SDK 的 `incoming_closed()` 要等出队排空才完成，而排空又在等
@@ -684,38 +710,51 @@ pub async fn run() -> Result<(), String> {
                         let mut guard = agent.lock().await;
                         guard.handle_message(&text).await;
                     });
-                    *sess.worker.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(handle.abort_handle());
-                    // 连接关闭（stdin EOF）→ 立即中止本轮，保证快速排空退出（TCK 宽限期 2s）。
-                    // 直接 select conn.incoming_closed()——on_close 在排空之后才触发，鞭长莫及。
-                    let mut shutdown_rx = ctx.shutdown_rx.clone();
-                    let mut incoming_closed =
-                        std::pin::pin!(conn.incoming_closed());
-                    let end = if *shutdown_rx.borrow() {
-                        handle.abort();
-                        TurnEnd::Shutdown
-                    } else {
-                        tokio::select! {
-                            res = &mut handle => TurnEnd::Finished(res),
-                            _ = shutdown_rx.changed() => {
-                                handle.abort();
-                                TurnEnd::Shutdown
+                    let abort = handle.abort_handle();
+                    *sess.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(abort.clone());
+
+                    // 关键：回合等待必须移出 dispatch loop（cx.spawn）。
+                    // dispatch loop 串行处理入站消息，若处理器内 await 整轮，
+                    // session/cancel 通知与 session/request_permission 的应答
+                    // 都无法入队——取消永远晚到、权限请求自锁到超时。
+                    let turn_conn = conn.clone();
+                    let turn_ctx = Arc::clone(&ctx);
+                    conn.spawn(async move {
+                        // 连接关闭（stdin EOF）→ 立即中止本轮，保证快速排空退出（TCK 宽限期 2s）。
+                        // 直接 select incoming_closed()——on_close 在排空之后才触发，鞭长莫及。
+                        let mut shutdown_rx = turn_ctx.shutdown_rx.clone();
+                        let mut incoming_closed = std::pin::pin!(turn_conn.incoming_closed());
+                        let end = if *shutdown_rx.borrow() {
+                            handle.abort();
+                            TurnEnd::Shutdown
+                        } else {
+                            tokio::select! {
+                                res = &mut handle => TurnEnd::from_join(res),
+                                _ = shutdown_rx.changed() => {
+                                    handle.abort();
+                                    TurnEnd::Shutdown
+                                }
+                                _ = &mut incoming_closed => {
+                                    handle.abort();
+                                    TurnEnd::Shutdown
+                                }
                             }
-                            _ = &mut incoming_closed => {
-                                handle.abort();
-                                TurnEnd::Shutdown
-                            }
-                        }
-                    };
-                    let cancelled = sess.cancelled.load(Ordering::SeqCst)
-                        || matches!(end, TurnEnd::Shutdown)
-                        || matches!(end, TurnEnd::Finished(Err(_)));
-                    tracing::info!("ACP prompt 完成: {sid} (cancelled={cancelled})");
-                    responder.respond(PromptResponse::new(if cancelled {
-                        StopReason::Cancelled
-                    } else {
-                        StopReason::EndTurn
-                    }))
+                        };
+                        let cancelled = sess.cancelled.load(Ordering::SeqCst);
+                        tracing::info!("ACP prompt 完成: {sid} (cancelled={cancelled}, end={end:?})");
+                        let _ =
+                            responder.respond(PromptResponse::new(prompt_stop_reason(cancelled, end)));
+                        Ok::<(), AcpError>(())
+                    })
+                    .map_err(|e| {
+                        // 后台任务队列已关闭：无法等待回合，直接中止 worker
+                        abort.abort();
+                        tracing::error!("ACP prompt 后台任务启动失败: {e}");
+                        AcpError::new(
+                            AcpErrorCode::INTERNAL_ERROR,
+                            format!("prompt 后台任务启动失败: {e}"),
+                        )
+                    })
                 }
             },
             agent_client_protocol::on_receive_request!(),
@@ -755,4 +794,47 @@ pub async fn run() -> Result<(), String> {
     }
 
     conn_result.map_err(|e| format!("ACP 连接结束: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_stop_reason_normal_turn_ends() {
+        assert_eq!(
+            prompt_stop_reason(false, TurnEnd::Completed),
+            StopReason::EndTurn
+        );
+    }
+
+    #[test]
+    fn prompt_stop_reason_cancel_flag_wins() {
+        assert_eq!(
+            prompt_stop_reason(true, TurnEnd::Completed),
+            StopReason::Cancelled
+        );
+    }
+
+    #[test]
+    fn prompt_stop_reason_abort_and_shutdown_are_cancelled() {
+        assert_eq!(
+            prompt_stop_reason(false, TurnEnd::Aborted),
+            StopReason::Cancelled
+        );
+        assert_eq!(
+            prompt_stop_reason(false, TurnEnd::Shutdown),
+            StopReason::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn turn_end_from_join_distinguishes_completed_and_aborted() {
+        let done = tokio::spawn(async {}).await;
+        assert_eq!(TurnEnd::from_join(done), TurnEnd::Completed);
+
+        let pending = tokio::spawn(async { std::future::pending::<()>().await });
+        pending.abort();
+        assert_eq!(TurnEnd::from_join(pending.await), TurnEnd::Aborted);
+    }
 }

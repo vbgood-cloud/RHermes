@@ -34,8 +34,52 @@
 | ACP-SUBAGENT-001..009/015 | CAPABILITY（inferred） | 子会话公告/内容约束 |
 | ACP-SUBAGENT-011..014/018/020 | ADVISORY | 子会话消息/选项约束 |
 
-结论：本轮未发现协议实现违规；失败面与上一轮一致且全部归因为 LLM 网关时延。
-稳定端点复测仍是发版后的待办。
+结论：全量轮次的失败面与上一轮一致且全部归因为 LLM 网关时延；但随后的定向复跑
+暴露了一个被超时掩盖的真实缺陷（见下节）。
+
+## 定向复跑与根因修复（第 6 轮补测）
+
+全量跑完后对 cancel / 权限类用例做了定向复跑（`--timeout 300 --test-timeout 420`），
+`report-retry.json` 记录 5 failed / 3 passed：
+
+- **ACP-CANCEL-001 真实断言失败**：`session/cancel` 后 `stopReason` 返回 `end_turn`
+  而非 `cancelled`。
+- ACP-CLIENTCAP-002、ACP-PERM-001、ACP-PERM-002、ACP-PROMPT-003：仍为 `AgentTimeout`。
+
+**根因**：SDK 的 dispatch loop 逐条串行派发入站消息（`agent-client-protocol`
+`concepts/ordering`：handler 完成前不处理下一条）。原 `session/prompt` 处理器在
+dispatch 内 `await` 整轮 Agent Loop，导致：
+
+1. `session/cancel` 通知要等回合结束才被处理 → 取消永远晚到，回 `end_turn`；
+2. `PermissionGate::check` 的 `session/request_permission` 客户端应答同样无法入队 →
+   写文件/执行命令探针自锁到 300s 超时。
+
+**修复**（`src/acp/mod.rs`）：prompt 处理器只做会话查找与 worker 装配，回合等待
+（worker / shutdown / incoming_closed 的 select）移入 `cx.spawn` 后台任务，响应由
+该任务经 `Responder` 回出；`TurnEnd` 归一为 `Completed/Aborted/Shutdown`，
+`prompt_stop_reason()` 统一判定（取消/关闭/worker 异常 → `cancelled`）。新增 4 项单测。
+
+**修复后定向复测**（部署产物 SHA256 `94A6AB194DC270BB1870889D472843C344B8FE789A78ED633DCE09BADE21FA03`）：
+
+| 用例 | 结果 |
+|---|---|
+| ACP-CANCEL-001 / ACP-CANCEL-002 | PASS |
+| ACP-CLIENTCAP-001 / 002 / 003 | PASS |
+| ACP-PERM-001 / ACP-PERM-002 | PASS |
+
+证据：`report-fix-cancel.json` / `tck-fix-cancel.log.txt`、
+`report-fix-perm.json` / `tck-fix-perm.log.txt`。
+
+## 全量复测（修复后，第 6 轮终版）
+
+同一部署产物（SHA256 `94A6AB194DC270BB1870889D472843C344B8FE789A78ED633DCE09BADE21FA03`）全量重跑：
+
+- 测试级：**72 passed / 0 failed / 78 skipped**，用时 10m08s（修复前 64 passed / 25 failed / 61 skipped）。
+- 需求级：**67 PASS / 0 FAIL / 67 SKIPPED**，`verdict: conformant`。
+- 67 项 SKIPPED 全部为「未声明能力」的合法跳过（session close/list/resume/systemPrompt/options、
+  auth.logout、subagent 相关等），无超时、无断言失败。
+
+证据：`report-fix-full.json`、`tck-fix-full.log.txt`。
 
 ## Zed 实测（Zed 1.29.3）
 
@@ -67,6 +111,10 @@
 | 9 | compaction_update 可见 | 未执行 | 需要长会话触发折叠 |
 
 截图：`zed-01-thread-ready.jpg`、`zed-02-streaming.jpg`、`zed-03-toolcall.jpg`。
+
+> 注：清单 3/4/5/6 除网关抖动外还受上述 dispatch 阻塞缺陷影响（写文件权限应答与
+> `session/cancel` 通知无法及时入队）；该缺陷已在第 6 轮补测后修复并定向转绿，
+> Zed 端仍需在正常桌面会话下复跑确认。
 
 ## 环境备注
 

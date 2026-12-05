@@ -1,7 +1,7 @@
 # D26: ACP Agent 模式 — 完整 Agent Client Protocol 支持
 
 日期：2026-12-03
-状态：**v0.8.5 已发布（2026-12-05）** — P0/P1/P2 已落地并部署；提交 `ac5082a` + tag `v0.8.5` 已推送。TCK 第 6 轮 64 passed / 25 failed / 61 skipped（25 项失败全为 `AgentTimeout`，0 协议断言失败）；Zed 1.29.3 实测通过接入/流式/modes，余项待稳定环境复跑（证据见 `docs/evidence/D26-tck/summary.md`）。
+状态：**v0.8.5 已发布（2026-12-05）** — P0/P1/P2 已落地并部署；提交 `ac5082a` + tag `v0.8.5` 已推送。TCK 第 6 轮定向复跑暴露并修复 **dispatch 串行导致 cancel/权限自锁**；修复后全量复测 **72 passed / 0 failed / 78 skipped（需求级 67 PASS / 0 FAIL，verdict conformant）**（证据见 `docs/evidence/D26-tck/summary.md`）。Zed 1.29.3 实测通过接入/流式/modes，余项待稳定环境复跑。
 
 ## §7 Zed 实测指引（人工验证清单）
 
@@ -53,9 +53,10 @@
 - **2026-12-05 补口（P2 收尾）**：`on_usage` 映射 `UsageUpdate`（used=本轮 `prompt_tokens`，size=`[context].window_tokens`；窗口未知或 tokens 全 0 时跳过，不虚构 cost）；`session/load` 把同一份持久化历史先经 `AgentSession::seed_history` 回灌 Context、再回放客户端 UI，load 后的 prompt 接着历史对话继续。新增 5 项单测（3 sink / 2 seed）。
 - **2026-12-05 发版**：提交 `ac5082a chore(release): v0.8.5 — D26 ACP Agent 模式`，tag `v0.8.5` 已推送 origin；release 部署 `e:\ai\new\rhermes.exe`（SHA256 `BE1A77985C6E151485C822DC0B8DE1A05456B73F8F0EAD8B00DC18C431384ED1`）。
 - **TCK 第六轮（部署产物，`--timeout 120`）**：测试级 **64 passed / 25 failed / 61 skipped**（32m24s，上一轮 56/35/59）；需求级 59 PASS / 25 FAIL / 50 SKIPPED。**25 个失败测试全部是 `AgentTimeout`，无断言/协议失败**——本地 magpie 网关反复 `error decoding response body`、单次重试约 60s 超预算。失败集中在 CANCEL/CLIENTCAP/CURSOR/PERM/PROMPT-003/SUBAGENT 组。证据：`docs/evidence/D26-tck/{tck.log.txt,report.json,summary.md}`。
+- **第六轮定向复跑与根因修复（dispatch 串行）**：`-k` 定向复跑暴露全量超时掩盖的真实缺陷——ACP-CANCEL-001 回 `end_turn` 而非 `cancelled`，CLIENTCAP-002/PERM-001/PERM-002/PROMPT-003 超时。根因：SDK dispatch loop 逐条串行（handler 完成前不处理下一条），而 `session/prompt` 处理器在 dispatch 内 await 整轮 Agent Loop → `session/cancel` 通知与 `session/request_permission` 应答都无法入队。修复：prompt 处理器只装配 worker，回合等待移入 `cx.spawn` 后台任务（`TurnEnd` 归一 + `prompt_stop_reason()`，4 项单测；全量 536 单测通过）。修复后定向复测 **CANCEL-001/002、CLIENTCAP-001/002/003、PERM-001/002 全 PASS**；随后全量重跑 **72 passed / 0 failed / 78 skipped（需求级 67 PASS / 0 FAIL / 67 SKIPPED，verdict conformant；跳过均为未声明能力）**。证据：`docs/evidence/D26-tck/report-fix-*.json`、`tck-fix-*.log.txt`。
 - **Zed 1.29.3 实测（部分）**：`agent_servers` custom 接入成功，initialize 协商到 `fs_read/fs_write/terminal/compaction=true`，客户端下发 context7 MCP（stdio）接入 2 个工具；**流式回复、modes=magpie 通过**；模型已发起 `read_file` 但文件写入/命令权限/取消/load/折叠因网关抖动与桌面会话中断未闭环（截图 `docs/evidence/D26-tck/zed-0*.jpg`）。
 - **决策与教训**：① PS 5.1 改写含中文文件会 ANSI 化——中文文件只用 read/edit 工具；② SDK 连接上下文是 counterpart 视角（Agent 拿 `ConnectionTo<Client>`）；③ ConnectionTo 有 root/v1 两个同名类型，统一用 v1；④ 本会话测试环境对「孙进程管道 spawn」有限制——run_command 冒烟在生产语义下才完整，工具层未挂起是环境假象；⑤ 会话压缩服务本会话不可用，全部状态以本文档为锚。
-- **已知边界（挂账）**：a) 软 nudge→compress 工具路径未接 on_compaction（硬兜底已覆盖）；b) 会话级 MCP 工具不在 LLM tools 白名单（volatile 注记桥接）；c) ~~session/load 只回放 UI 不回灌 AgentSession 上下文~~（2026-12-05 已修：历史经 `AgentSession::seed_history` 回灌）；d) mcpServers http/sse 形态暂跳过；e) run_command 代理的 P1 冒烟受 ④ 限制未走完真实终端链路；f) Zed 清单 3–7/9 待稳定网关 + 正常桌面会话复跑；g) TCK 剩余 25 项需稳定 LLM 端点复测。
+- **已知边界（挂账）**：a) 软 nudge→compress 工具路径未接 on_compaction（硬兜底已覆盖）；b) 会话级 MCP 工具不在 LLM tools 白名单（volatile 注记桥接）；c) ~~session/load 只回放 UI 不回灌 AgentSession 上下文~~（2026-12-05 已修：历史经 `AgentSession::seed_history` 回灌）；d) mcpServers http/sse 形态暂跳过；e) run_command 代理的 P1 冒烟受 ④ 限制未走完真实终端链路；f) Zed 清单 3–7/9 待稳定网关 + 正常桌面会话复跑（dispatch 缺陷已修，写文件/命令/取消预期转绿，待实机确认）；g) ~~TCK 失败项~~（2026-12-05 已修复并全量复测：72 passed / 0 failed，需求级 67 PASS / 0 FAIL，verdict conformant）。
 
 ### TCK 实测记录（v1 套件，uvx 官方 acp-tck）
 - **第一轮**：52 通过 / 72 跳过（未声明能力，合规）/ 26 失败。根因分析：绝大多数失败共享单一根因——**TCK 在 Windows 的拆解 bug**（`os.killpg` 为 POSIX 专属 API；触发条件=agent 未在 stdin 关闭后 2s 宽限内退出，走进了 killpg 分支 → AttributeError → 记 FAIL）。真实 agent 侧问题 3 个：错误响应缺 `data.sessionId`、session/load 未拒绝未知会话、initialize 缺 `agentInfo`。
