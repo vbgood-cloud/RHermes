@@ -1,11 +1,14 @@
 # CHANGELOG
 
-## 未发版（v0.8.4 后）
+## v0.8.5 — 2026-12-05
 
 ### 新增
 - **D26 ACP Agent 模式**：`rhermes acp` 子命令——stdio JSON-RPC 服务器（官方 `agent-client-protocol` SDK 5.6.1，协议 v1），可被 Zed / JetBrains / Neovim 等 ACP 客户端拉起。`initialize`/`session/new`/`session/prompt`/`session/cancel`/`session/load`/`session/set_mode` 全链路；`EventSink`→`session/update` 流式映射（消息 chunk / 工具调用三态 / 折叠事件透出）；**fs/terminal 工具代理**给编辑器客户端（diff 呈现，客户端未声明能力时回退内置实现）；**request_permission 标准分级闸门**（写/命令必问、读类放行，allow_always 会话记忆，回退路径同样闸门化）；**mcpServers 会话级接入**（stdio，复用 McpAdapter，60s 接入超时不阻断建会话）；session/load 历史回放（SQLite 精确加载 + JSON 回退）；命令宣告 13 条；modes=provider 池（session/set_mode 切换）；未知会话 -32002。详见 [`docs/decisions/D26-acp-agent.md`](decisions/D26-acp-agent.md)。
 
 ### 修复
+- **ACP 用量与 load 上下文（D26 P2 收口）**：`AcpSink::on_usage` 映射 `usage_update`（used=本轮 prompt_tokens，size=`[context].window_tokens`；窗口未知或 tokens 全 0 时跳过，不填 cost）；`session/load` 把同一份持久化历史经 `AgentSession::seed_history` 回灌 Context（System/空白文本跳过），load 后的 prompt 接着历史对话继续，不再从空上下文起步。新增 5 项单测。
+- **搜索/列表工具的路径边界**：`search_content` 与 `glob` 从字符串 `starts_with` 改为 `resolve_within_roots`（lexical normalize + 祖先 canonicalize + 按路径段比较），修复 `../outside` 与同前缀兄弟目录（`ws` vs `ws2`）逃逸；`glob` 同时归一 Windows 反斜杠后再匹配 glob，修复 `**/*.txt` 在 Windows 永不命中的问题。新增 1 项回归测试。
+- **全局单例改会话作用域（D26 P2）**：新增 `core/session_scope.rs`，用 `tokio::task_local!` 承载「会话工作区 + Context」；`ToolDispatcher` 为并行 `JoinSet` 子任务显式复制作用域，bcp 四工具经 `with_session_context` 命中所属会话。`GLOBAL_WORKSPACE` / `GLOBAL_CONTEXT` 降级为无作用域旧路径的回退。ACP 多会话不同 cwd 不再互相覆盖（移除进程级 `set_current_dir`；`run_command`/fs 代理按会话工作区解析相对路径）。新增 6 项隔离测试（core / builtin / dispatcher / session）。
 - **工具清单与注册表对齐**：`all_tool_defs()` 未初始化时回退到内置注册表（不再用 17 项快照）；三处 system prompt 的「共 17 个」改为 `tool_list_prompt()` 动态生成；`select_tools` 补下发 BCP 四工具（`compress`/`decompress`/`search_context`/`bcp_status`），修复软 nudge 引导调用但模型看不到工具定义的问题。
 - **自动记忆提炼真正执行 tool_calls**：`auto_refine_memory` 改为最多 4 轮的工具循环，执行 `memory` 调用后再取最终回复（此前只读 content，正文为空导致空转且误报 success）。
 - **记忆保留上限**：会话每回合自动落库的 `auto,conversation` 记忆每 100 条清理一次，仅保留最新 2000 条；记忆召回从 Agent Loop 内移到每回合一次，避免工具轮重复注入。

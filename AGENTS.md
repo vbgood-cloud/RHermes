@@ -37,6 +37,7 @@ src/
 │   ├── config.rs     TOML + .env 配置加载
 │   ├── context.rs    Context 折叠账本 (D23: prefix 冻结 + entries + FoldBlock 可逆折叠)
 │   ├── context_fold.rs  FoldStore 持久化 (blocks.jsonl) + bcp 全局句柄
+│   ├── session_scope.rs 会话作用域 (D26 P2: task-local workspace + Context，全局单例降级为回退)
 │   ├── archive.rs    上下文压缩事件归档 (compressions/YYYY-MM-DD.jsonl)
 │   ├── path.rs       PathManager (可移动模式)
 │   ├── prefix_cache.rs  前缀缓存管理器 (DeepSeek prefix cache)

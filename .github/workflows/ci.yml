@@ -33,6 +33,11 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
+      - name: Secret scan (working tree)
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: ./scripts/check_secrets.ps1
+
       - name: Build
         run: cargo build --release
 

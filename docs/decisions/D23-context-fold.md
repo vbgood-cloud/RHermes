@@ -130,4 +130,6 @@ pub fn with_global_context<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R>;
 5. **`decompress` full=true 且原文不在内存账本时**（进程重启后未加载、blocks.jsonl 缺行）：报错并保留块不摘（安全失败——宁可失败也不静默丢摘要）；
 6. 兼容层：`push_to_log`/`push_to_scratch`/`clear_scratch`/`scratch_count`/`needs_compress`/`compress` 保留旧签名转发，存量调用零改动（`distill_scratch_to_log` 为空操作）；孤儿净化（原 context.rs:362–443 的工具配对安全网）保留在装配路径。
 
+> **后续更新（D26 P2，2026-12-04）**：第 3 条的「按 session 路由」已落地——新增 `core/session_scope.rs`，工具经 task-local 作用域访问所属会话的 Context/工作区，全局句柄降级为无作用域旧路径的回退；`ToolDispatcher` 为并行子任务显式复制作用域。
+
 附带修复（立项时发现的三个存量 bug，契约动机 §1 第 2/3/4 条）：摘要输入 500 字符截断已去除（硬兜底走完整历史分段摘要）；`CONTEXT_WINDOW=128000` 硬编码已删除（入 `[context] window_tokens`）；`archive.rs` 归档保留为审计流（原文进 FoldStore blocks.jsonl，不再名不副实）。

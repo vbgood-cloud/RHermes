@@ -38,6 +38,12 @@ pub use context_fold::with_global_context_read;
 pub use context_fold::FoldStore;
 pub use path::PathManager;
 pub use prefix_cache::PrefixCacheManager;
+pub use session_scope::current_scope;
+pub use session_scope::current_workspace;
+pub use session_scope::with_session_context;
+pub use session_scope::with_session_context_read;
+pub use session_scope::with_session_scope;
+pub use session_scope::SessionScope;
 pub use tool_bootstrap::{ensure_tools, tool_path, BootstrapTool};
 
 mod archive;
@@ -47,4 +53,5 @@ mod context_fold;
 pub mod http_client;
 mod path;
 mod prefix_cache;
+mod session_scope;
 mod tool_bootstrap;

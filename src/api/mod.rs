@@ -906,8 +906,9 @@ impl ApiError {
         match self {
             // 网络错误可重试
             Self::Request(_) => true,
-            // 5xx 可重试，4xx 不可重试
-            Self::HttpStatus(status, _) => *status >= 500,
+            // 5xx、408（请求超时）、429（限流）可重试；
+            // 其余 4xx（400/401/403/404…）重试无意义，直接返回
+            Self::HttpStatus(status, _) => *status >= 500 || *status == 408 || *status == 429,
             // 解析错误不可重试
             Self::Parse(_) => false,
             // 非法 API Key 重试也无济于事
@@ -1059,11 +1060,13 @@ mod tests {
         assert!(ApiError::HttpStatus(500, String::new()).is_retryable());
         assert!(ApiError::HttpStatus(502, String::new()).is_retryable());
         assert!(ApiError::HttpStatus(503, String::new()).is_retryable());
+        // 408 请求超时 / 429 限流属于瞬态错误，应重试
+        assert!(ApiError::HttpStatus(408, String::new()).is_retryable());
+        assert!(ApiError::HttpStatus(429, String::new()).is_retryable());
 
         assert!(!ApiError::HttpStatus(400, String::new()).is_retryable());
         assert!(!ApiError::HttpStatus(401, String::new()).is_retryable());
         assert!(!ApiError::HttpStatus(403, String::new()).is_retryable());
-        assert!(!ApiError::HttpStatus(429, String::new()).is_retryable());
 
         assert!(!ApiError::RetryExhausted.is_retryable());
     }

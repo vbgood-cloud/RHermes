@@ -165,13 +165,16 @@ fn arg_str(args: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-/// 相对路径 → 绝对（以会话 cwd，即进程 cwd 为基准）；ACP 路径必须绝对
+/// 相对路径 → 绝对（以当前会话工作区为基准）；ACP 路径必须绝对
 fn absolutize(p: &str) -> String {
     let path = std::path::Path::new(p);
     if path.is_absolute() {
         p.to_string()
     } else {
-        let cwd = std::env::current_dir().unwrap_or_default();
+        let cwd = crate::tools::current_workspace()
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
         cwd.join(path).to_string_lossy().to_string()
     }
 }
@@ -383,6 +386,7 @@ pub fn build_session_registry(
     conn: Conn,
     session_id: String,
     gate: Arc<PermissionGate>,
+    cwd: &std::path::Path,
 ) -> ToolRegistry {
     let mut tools: Vec<Arc<dyn Tool>> = base
         .all_entries()
@@ -409,8 +413,12 @@ pub fn build_session_registry(
                 });
             }
             "run_command" if caps.terminal => {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                *t = Arc::new(TermProxy::new(conn.clone(), session_id.clone(), Arc::clone(&gate), cwd));
+                *t = Arc::new(TermProxy::new(
+                    conn.clone(),
+                    session_id.clone(),
+                    Arc::clone(&gate),
+                    cwd.to_path_buf(),
+                ));
             }
             "run_command" => {
                 *t = Arc::new(GatedTool {

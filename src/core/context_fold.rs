@@ -10,10 +10,10 @@
 //! 锚定（可移动模式下为 exe 旁 `home/`），绝不把绝对路径烙进任何
 //! 配置或存储字段。
 //!
-//! 全局句柄供 tools 层（如 bcp_* / context 状态查询工具）在无
-//! session 直接引用的场景操作当前 Context：session 启动时
-//! `set_global_context` 注入，工具经 `with_global_context` 闭包式
-//! 访问，返回 `Option<R>`（未注入时 None）。
+//! Context 句柄分两层：D26 P2 起工具默认经 task-local 会话作用域
+//! （`core::session_scope`）访问所属会话；进程级全局槽位
+//! （`set_global_context` / `with_global_context`）保留为无作用域
+//! 旧路径（TUI footer、启动期查询、旧测试）的回退，未注入时返回 None。
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -158,7 +158,7 @@ impl FoldStore {
 // 全局 Context 句柄
 // ---------------------------------------------------------------------------
 
-/// 全局 Context 句柄（session 启动时注入；工具层经 with_global_context 访问）
+/// 全局 Context 回退句柄（仅无 task-local 会话作用域时使用）
 ///
 /// 外层 RwLock 保护"哪个 Context"的替换，内层 Mutex 保护 Context 本身的
 /// 并发修改。与 tools 层 `set_global_*` 单例模式保持一致。

@@ -11,9 +11,9 @@
 //! | `search_context` | `{query, limit}` | `search_summaries` 关键词检索 |
 //! | `bcp_status` | `{}` | `fold_status` 账本状态全文 |
 //!
-//! 工具经 `crate::core::with_global_context` 全局句柄操作 Context
-//! （session 启动时注入，契约见 docs/decisions/D23-context-fold.md 2.2；
-//! 符号由 ctx-ledger 落地）。
+//! 工具经 `crate::core::with_session_context` 操作 Context：优先命中
+//! dispatcher 当前会话的 task-local 作用域，未设置时回退进程级全局句柄
+//! （D23 2.2 契约 + D26 P2 会话作用域改造）。
 //! 另提供 `bcp_prompt_section()`：拼进系统提示词的「压缩哲学」节
 //! （自写文案，不逐字搬运外部项目提示词，规避署名条款）。
 
@@ -28,10 +28,10 @@ use crate::tools::{ParamDef, ParamType, Tool, ToolError};
 // 全局句柄桥接
 // ---------------------------------------------------------------------------
 
-/// 全局 Context 句柄的统一入口（隔离 `crate::core::with_global_context`
-/// 的路径依赖：契约落点如有调整，只需改这一行）
+/// 会话 Context 句柄的统一入口（作用域优先、全局回退；契约落点如有调整
+/// 只需改这一行）
 fn with_ctx<R>(f: impl FnOnce(&mut Context) -> R) -> Option<R> {
-    crate::core::with_global_context(f)
+    crate::core::with_session_context(f)
 }
 
 /// 全局句柄未注入时的统一错误文案

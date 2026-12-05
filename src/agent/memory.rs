@@ -323,6 +323,48 @@ impl MemorySystem {
         })
     }
 
+    /// 保留带指定标签的 Working 记忆中最新的 `keep` 条，删除更旧的条目
+    ///
+    /// 供会话自动落库（`auto,conversation`）做保留上限：这类原始问答
+    /// 每回合都会写入，若不设上限，SQLite 与 FTS 索引会无限膨胀。
+    /// 只影响同时满足「memory_type=working」且标签精确匹配的条目，
+    /// 不会动 `memory` 工具写入的长期记忆。
+    ///
+    /// 返回删除条数。
+    pub fn prune_tagged_working(&mut self, tag: &str, keep: usize) -> Result<usize, MemoryError> {
+        let pattern = format!(",{tag},");
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT id FROM memories
+                 WHERE memory_type = ?1 AND instr(',' || tags || ',', ?2) > 0
+                 ORDER BY id DESC LIMIT -1 OFFSET ?3",
+            )
+            .map_err(MemoryError::Prepare)?;
+        let ids: Vec<i64> = stmt
+            .query_map(
+                params![MemoryType::Working.as_str(), pattern, keep as i64],
+                |row| row.get(0),
+            )
+            .map_err(MemoryError::Query)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(MemoryError::Query)?;
+        drop(stmt);
+        if ids.is_empty() {
+            return Ok(0);
+        }
+
+        let tx = self.db.transaction().map_err(MemoryError::Execute)?;
+        for id in &ids {
+            tx.execute("DELETE FROM memories WHERE id = ?1", params![id])
+                .map_err(MemoryError::Execute)?;
+            tx.execute("DELETE FROM memories_fts WHERE rowid = ?1", params![id])
+                .map_err(MemoryError::Execute)?;
+        }
+        tx.commit().map_err(MemoryError::Execute)?;
+        Ok(ids.len())
+    }
+
     // ---- 读取 ----
 
     /// 通过 ID 获取记忆
@@ -988,6 +1030,33 @@ mod tests {
         let path = tmp.path().join("memory.db");
         let ms = MemorySystem::open(&path).unwrap();
         (tmp, ms)
+    }
+
+    #[test]
+    fn test_prune_tagged_working_keeps_newest() {
+        let (_tmp, mut ms) = setup_memory();
+        for i in 0..5 {
+            ms.remember(&format!("auto-{i}"), &["auto", "conversation"], "rhermes")
+                .unwrap();
+        }
+        ms.remember("manual", &["manual"], "rhermes").unwrap();
+
+        let removed = ms.prune_tagged_working("auto", 2).unwrap();
+        assert_eq!(removed, 3, "应删除最旧的 3 条 auto 记忆");
+
+        let all = ms.list(None, "rhermes", 100).unwrap();
+        let autos: Vec<&str> = all
+            .iter()
+            .filter(|e| e.tags.iter().any(|t| t == "auto"))
+            .map(|e| e.content.as_str())
+            .collect();
+        assert_eq!(autos.len(), 2, "auto 只应保留最新 2 条: {autos:?}");
+        assert!(autos.iter().any(|c| *c == "auto-4"));
+        assert!(autos.iter().any(|c| *c == "auto-3"));
+        assert!(
+            all.iter().any(|e| e.content == "manual"),
+            "非 auto 标签的记忆不应被清理"
+        );
     }
 
     #[test]

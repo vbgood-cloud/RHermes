@@ -73,15 +73,18 @@ impl SessionConfig {
 ///
 /// 每个会话维护一个三段式 Context，独立处理消息。
 ///
-/// D23 §2.2/2.5：`context` 为 `Arc<Mutex<Context>>` —— 会话启动时注入
-/// `core::context::set_global_context` 全局句柄，供 bcp 四工具
-/// （compress/decompress/search_context/bcp_status）在 dispatcher 内访问。
+/// D23 §2.2/2.5：`context` 为 `Arc<Mutex<Context>>` —— 会话内通过
+/// task-local 作用域（D26 P2）供 bcp 四工具（compress/decompress/
+/// search_context/bcp_status）在 dispatcher 内访问；同时保留
+/// `set_global_context` 注入作为无作用域旧路径的回退。
 pub struct AgentSession {
     session_id: String,
-    /// D23：Context 全局共享句柄（bcp 四工具经全局单例访问同一份）
+    /// D23：Context 会话句柄（bcp 四工具经作用域/全局回退访问同一份）
     ///
     /// 锁纪律（防死锁，见 `lock_context`）：绝不跨 await 持锁。
     context: Arc<Mutex<Context>>,
+    /// 会话工作区（D26 P2：工具路径边界按会话而非进程单例）
+    workspace: String,
     dispatcher: Option<ToolDispatcher>,
     memory: Option<Arc<Mutex<MemorySystem>>>,
     skill_engine: Option<Arc<Mutex<SkillEngine>>>,
@@ -126,11 +129,16 @@ impl AgentSession {
         // 路径由 PathManager 运行时解析；初始化失败仅告警，折叠走内存缓存）
         context.set_fold_store(&session_id);
         let context = Arc::new(Mutex::new(context));
-        // D23 §2.2：注入全局句柄，供 bcp 四工具（compress/decompress/
-        // search_context/bcp_status）经 with_global_context 访问。
-        // 注意：router 多会话并发时后建覆盖先建——当前单例指向最后创建的
-        // 会话，多会话指向问题由 lead 裁决（D23 2.2 契约遗留），联调时确认。
+        // D23 §2.2：注入全局句柄，作为无 task-local 作用域时的回退
+        // （TUI footer / 旧测试）；dispatcher 内的 bcp 工具优先走会话作用域。
         crate::core::set_global_context(Arc::clone(&context));
+        // 会话工作区默认取启动期全局值；ACP 等按会话 cwd 的场景用
+        // `with_workspace` 覆盖。
+        let workspace = crate::tools::current_workspace().unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| ".".to_string())
+        });
 
         // 初始化护栏管线
         let repair_pipeline = if config.guardrails_enabled {
@@ -145,6 +153,7 @@ impl AgentSession {
         Self {
             session_id,
             context,
+            workspace,
             dispatcher,
             memory,
             skill_engine,
@@ -181,9 +190,49 @@ impl AgentSession {
         }
     }
 
+    /// 回灌历史消息（ACP `session/load`）：按原次序写入 Context 请求流
+    ///
+    /// 只接受 User/Assistant 文本消息；System（内部提示词）与空白文本跳过，
+    /// 与 ACP 历史回放的过滤规则一致。返回实际灌入条数。
+    /// 锁内为纯内存操作，不跨 await 持锁。
+    pub fn seed_history(&mut self, history: &[crate::tui::Message]) -> usize {
+        let mut ctx = self.lock_context();
+        let mut seeded = 0usize;
+        for msg in history {
+            if msg.content.trim().is_empty() {
+                continue;
+            }
+            let role = match msg.role {
+                crate::tui::Role::User => crate::tui::Role::User,
+                crate::tui::Role::Assistant => crate::tui::Role::Assistant,
+                crate::tui::Role::System => continue,
+            };
+            ctx.push_to_log(Message::new(role, &msg.content));
+            seeded += 1;
+        }
+        seeded
+    }
+
     /// 获取 session_id
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    /// 覆盖会话工作区（ACP 多会话不同 cwd 场景）
+    ///
+    /// `AgentSession::new` 默认继承启动期工作区；构建后调用本方法可在
+    /// dispatcher 执行工具时使用独立边界与相对路径基准。
+    pub fn with_workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = crate::tools::normalize_workspace(workspace.into());
+        self
+    }
+
+    /// 当前会话的 task-local 作用域（workspace + Context）
+    fn session_scope(&self) -> Arc<crate::core::SessionScope> {
+        Arc::new(crate::core::SessionScope {
+            workspace: self.workspace.clone(),
+            context: Arc::clone(&self.context),
+        })
     }
 
     /// 知识库学习模式：当前激活的知识库名
@@ -214,11 +263,15 @@ impl AgentSession {
     ///
     /// 包含多轮工具调用、上下文压缩、记忆召回/写入、技能提炼等全部能力。
     pub async fn handle_message(&mut self, user_msg: &str) {
-        // D23 §2.2：回合开始刷新全局句柄（多会话单例覆盖的缓解措施）——
-        // router/gateway 多会话并发时每回合把单例指回本会话，把 bcp 工具
-        // 误操作他人 Context 的窗口收窄到「并发回合同时执行」的场景；
-        // 彻底方案（按 session_id 路由句柄）为 D23 后续项。
+        // D23 §2.2 + D26 P2：全局句柄仅作无作用域旧路径的回退（TUI footer
+        // 等）；工具执行一律在下方 dispatch 处的 task-local 会话作用域内，
+        // 多会话并发不会互相覆盖。
         crate::core::set_global_context(Arc::clone(&self.context));
+
+        // 每个用户回合重置护栏重试预算：该字段是会话级累加的，
+        // 若不重置，一旦某回合耗尽额度，本会话后续回合的 tool-call
+        // 纠正/校验重试会永久失效。
+        self.guardrail_retry_count = 0;
 
         // 1. 用户消息 → Context
         self.lock_context()
@@ -233,6 +286,28 @@ impl AgentSession {
         let creation_nudge_interval = self.config.creation_nudge_interval;
         let memory_nudge_interval = self.config.memory_nudge_interval;
         let tool_result_max_chars = self.config.tool_result_max_chars;
+
+        // 2c. 记忆召回（每回合一次）
+        // 此前该块位于 loop 内，工具轮会把同一批记忆反复注入 Context，
+        // 既浪费 token 又污染历史；召回结果对同一 user_msg 是稳定的。
+        if let Some(ref mem) = self.memory {
+            if let Ok(mem_lock) = mem.lock() {
+                if let Ok(results) = mem_lock.search(user_msg, 5) {
+                    if !results.is_empty() {
+                        let recall: String = results
+                            .iter()
+                            .map(|e| format!("- [{}] {}", e.memory_type.as_str(), e.content))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        tracing::debug!("召回 {} 条记忆", results.len());
+                        self.lock_context().push_to_log(Message::new(
+                            crate::tui::Role::System,
+                            &format!("【相关记忆】\n{}", recall),
+                        ));
+                    }
+                }
+            }
+        }
 
         let mut round = 0u32;
         let mut tool_call_counter: u32 = 0;
@@ -383,26 +458,6 @@ impl AgentSession {
                     self.lock_context()
                         .push_to_log(Message::new(crate::tui::Role::System, &nudge));
                     self.last_nudge_round = Some(self.round_counter);
-                }
-            }
-
-            // 2c. 记忆召回
-            if let Some(ref mem) = self.memory {
-                if let Ok(mem_lock) = mem.lock() {
-                    if let Ok(results) = mem_lock.search(user_msg, 5) {
-                        if !results.is_empty() {
-                            let recall: String = results
-                                .iter()
-                                .map(|e| format!("- [{}] {}", e.memory_type.as_str(), e.content))
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            tracing::debug!("召回 {} 条记忆", results.len());
-                            self.lock_context().push_to_log(Message::new(
-                                crate::tui::Role::System,
-                                &format!("【相关记忆】\n{}", recall),
-                            ));
-                        }
-                    }
                 }
             }
 
@@ -677,7 +732,13 @@ impl AgentSession {
                             })
                             .collect(),
                     ));
-                    let results = dispatcher.dispatch(calls_to_dispatch).await;
+                    // D26 P2：把本会话的 workspace + Context 绑定到工具执行
+                    // 任务（dispatcher 会为并行子任务复制该作用域）。
+                    let results = crate::core::with_session_scope(
+                        self.session_scope(),
+                        dispatcher.dispatch(calls_to_dispatch),
+                    )
+                    .await;
                     tracing::info!("工具执行完成: {} 个结果", results.len());
                     tool_call_counter += results.len() as u32;
 
@@ -825,12 +886,24 @@ impl AgentSession {
                 if let Some(ref mem) = self.memory {
                     if let Ok(mut mem_lock) = mem.lock() {
                         let tags = vec!["auto", "conversation"];
-                        let _ = mem_lock.remember(
+                        match mem_lock.remember(
                             &format!("【问题】{}\n【回答】{}", user_msg, final_text),
                             &tags,
                             "rhermes",
-                        );
-                        tracing::debug!("记忆已写入");
+                        ) {
+                            Ok(id) => {
+                                tracing::debug!("记忆已写入 (id={id})");
+                                // 每 100 条自动落库做一次保留上限清理，防止
+                                // SQLite/FTS 随会话无限膨胀；只清 auto 标签，
+                                // 不动 memory 工具写入的长期记忆。
+                                if id % 100 == 0 {
+                                    if let Err(e) = mem_lock.prune_tagged_working("auto", 2000) {
+                                        tracing::warn!("自动记忆清理失败: {e}");
+                                    }
+                                }
+                            }
+                            Err(e) => tracing::warn!("记忆写入失败: {e}"),
+                        }
                     }
                 }
             }
@@ -1045,12 +1118,15 @@ impl AgentSession {
         self.lock_context()
             .compress(window_tokens, fold_ratio, |_| summary);
         let range_after = self.lock_context().compressible_ranges().first().copied();
-        self.sink
-            .on_chunk("✅ 已自动折叠历史（硬兜底）\n")
-            .await;
         if range_before != range_after {
+            self.sink
+                .on_chunk("✅ 已自动折叠历史（硬兜底）\n")
+                .await;
             // S3：兼容回退折叠成功 → on_compaction（摘要前 200 字符）
             self.sink.on_compaction(&summary_head).await;
+        } else {
+            // compress() 静默失败（区间校验不过/全部在保护尾内）时不能谎报成功
+            tracing::warn!("硬兜底折叠未生效：compress() 未改变可折叠范围");
         }
     }
 }
@@ -1230,6 +1306,12 @@ fn select_tools(user_msg: &str) -> Vec<crate::api::ToolDef> {
         "memory",
         "search_content",
         "glob",
+        // D23 BCP 四工具：系统提示词与软 nudge 都会引导模型主动折叠，
+        // 必须随请求下发定义，否则模型无法调用（软折叠路径形同虚设）。
+        "compress",
+        "decompress",
+        "search_context",
+        "bcp_status",
     ];
     if msg.contains("技能") || msg.contains("skill") {
         wanted.extend([
@@ -1723,6 +1805,59 @@ mod context_fold_tests {
         }
     }
 
+    /// P1：BCP 四工具必须随请求下发，否则软 nudge 引导调用时模型看不到定义
+    #[test]
+    fn test_select_tools_includes_bcp_tools() {
+        let names: Vec<String> = select_tools("随便聊聊")
+            .iter()
+            .map(|t| t.function.name.clone())
+            .collect();
+        for required in ["compress", "decompress", "search_context", "bcp_status"] {
+            assert!(
+                names.iter().any(|n| n == required),
+                "select_tools 缺少 {required}: {names:?}"
+            );
+        }
+        assert!(names.iter().any(|n| n == "read_file"));
+    }
+
+    // ---- ACP session/load：历史回灌 ----
+
+    /// seed_history：User/Assistant 按原序进入请求流，System 与空白文本跳过
+    #[test]
+    fn test_seed_history_filters_and_orders() {
+        let (mut session, _transport, _sink) = make_session("test-seed", 128_000, 0.6, 0.9);
+        let history = vec![
+            crate::tui::Message::user("第一问"),
+            crate::tui::Message::assistant("第一答"),
+            crate::tui::Message::system("内部提示词"),
+            crate::tui::Message::user("   "),
+            crate::tui::Message::user("第二问"),
+        ];
+        assert_eq!(session.seed_history(&history), 3, "System/空白文本不计入");
+        let msgs = session.lock_context().messages();
+        let pairs: Vec<(crate::tui::Role, &str)> = msgs
+            .iter()
+            .map(|m| (m.role.clone(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (crate::tui::Role::User, "第一问"),
+                (crate::tui::Role::Assistant, "第一答"),
+                (crate::tui::Role::User, "第二问"),
+            ]
+        );
+    }
+
+    /// seed_history：空历史返回 0，不污染 Context
+    #[test]
+    fn test_seed_history_empty() {
+        let (mut session, _transport, _sink) = make_session("test-seed-empty", 128_000, 0.6, 0.9);
+        assert_eq!(session.seed_history(&[]), 0);
+        assert!(session.lock_context().messages().is_empty());
+    }
+
     /// SessionConfig 从 [context] 节映射（默认值）
     #[test]
     fn test_session_config_context_defaults() {
@@ -1846,6 +1981,73 @@ mod context_fold_tests {
                 .iter()
                 .any(|m| m.content.contains("折叠摘要 b1")),
             "装配应包含块 b1 摘要消息"
+        );
+
+        crate::core::clear_global_context();
+    }
+
+    /// D26 P2：两个会话的 BCP 工具各自命中自己的 Context
+    ///
+    /// 会话 B 后创建、全局回退句柄已指向 B；A 的 compress/bcp_status
+    /// 仍必须通过 task-local 作用域操作 A 的账本，不能被 B 覆盖。
+    #[tokio::test]
+    async fn test_session_scope_isolates_bcp_context() {
+        use crate::core::with_session_scope;
+        use crate::tools::Tool;
+
+        let (a, _, _) = make_session("scope-bcp-a", 128000, 0.8, 0.9);
+        let (b, _, _) = make_session("scope-bcp-b", 128000, 0.8, 0.9);
+
+        // A：6 条消息，可供 compress；B：仅 1 条
+        for i in 0..6 {
+            a.lock_context().push_to_log(Message::new(
+                crate::tui::Role::User,
+                format!("A 会话历史 {i}"),
+            ));
+        }
+        b.lock_context()
+            .push_to_log(Message::new(crate::tui::Role::User, "B 会话唯一历史"));
+
+        // 通过 A 的作用域调用 compress（经过 bcp 工具的 with_ctx）
+        let summary = format!(
+            "会话 A 专属摘要: 目标、决策、文件路径与行号、错误原文、开放事项均已记录。{}",
+            "补充细节。".repeat(10)
+        );
+        let compressed = with_session_scope(a.session_scope(), async {
+            crate::tools::BcpCompress
+                .execute(serde_json::json!({
+                    "from_seq": 1,
+                    "to_seq": 2,
+                    "content": summary,
+                }))
+                .await
+        })
+        .await;
+        assert!(compressed.is_ok(), "A 的 compress 应成功: {compressed:?}");
+
+        // A 的状态：1 个折叠块；B 的状态：0 个
+        let status_a = with_session_scope(a.session_scope(), async {
+            crate::tools::BcpStatus.execute(serde_json::json!({})).await
+        })
+        .await
+        .expect("A 的 bcp_status 应成功");
+        let status_b = with_session_scope(b.session_scope(), async {
+            crate::tools::BcpStatus.execute(serde_json::json!({})).await
+        })
+        .await
+        .expect("B 的 bcp_status 应成功");
+
+        assert!(
+            status_a.contains("折叠块: 1"),
+            "A 应看到自己的折叠块:\n{status_a}"
+        );
+        assert!(
+            status_b.contains("折叠块: 0"),
+            "B 不应看到 A 的折叠块:\n{status_b}"
+        );
+        assert!(
+            status_b.contains("未折叠条目: 1"),
+            "B 应只有自己的 1 条历史:\n{status_b}"
         );
 
         crate::core::clear_global_context();

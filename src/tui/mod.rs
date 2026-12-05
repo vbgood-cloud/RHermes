@@ -535,17 +535,10 @@ impl App {
         };
 
         // ---- 构建系统提示词后缀（工具列表 + 技能占位） ----
+        // 工具清单从注册表动态生成，避免「共 17 个」这类硬编码漂移。
         let prompt_suffix = format!(
-            "\n## 可用工具（共 17 个）\n\
-             - read_file: 读取文件\n- write_file: 写入文件\n\
-             - search_content: 搜索文本\n- run_command: 执行命令\n\
-             - glob: 文件匹配\n- get_current_time: 当前时间\n\
-             - web_search: 搜索网络\n- web_fetch: 获取网页\n\
-             - delegate_task: 子 Agent\n- run_skill: 执行技能\n\
-             - skill_list: 列出技能\n- skill_search: 搜索技能\n\
-             - skill_create: 创建技能\n- skill_patch: 更新技能\n\
-              - skill_manage: 创建或更新技能\n              - memory: 记录用户信息\n\
-             \n## 可用技能\n",
+            "\n{}\n## 可用技能\n",
+            crate::tools::tool_list_prompt()
         );
 
         // ---- 注入已安装的技能列表 ----

@@ -1,7 +1,7 @@
 # D26: ACP Agent 模式 — 完整 Agent Client Protocol 支持
 
 日期：2026-12-03
-状态：**实施中** — P0/P1/P2 已落地并验证（详见 §6 检查点）；待 P3：TCK + Zed 实测 + 发版 v0.8.4。
+状态：**实施中** — P0/P1/P2 已落地并验证（详见 §6 检查点）；v0.8.5 release 已构建并部署 `e:\ai\new\`；待 P3 收口：TCK 复测 + Zed 实测。
 
 ## §7 Zed 实测指引（人工验证清单）
 
@@ -47,10 +47,12 @@
 ## §6 检查点（2026-12-04，跨轮接续用）
 
 - **目标**：RHermes 完整支持 ACP 协议（Agent 角色），四项决策 D1-D4 已拍板。
-- **完成条件**：P0-P2 全部落地（✓）+ TCK 兼容全绿 + Zed 实测清单过 + 文档同步 + 发版 v0.8.4（tag+部署）。
-- **已完成并验证**（提交 28aa968 / 1705358 / 0dadb6d）：`rhermes acp` stdio 服务器（initialize/session/new/prompt/cancel/load/set_mode）；流式映射 AcpSink；fs/terminal 代理 + request_permission 分级闸门（allow_always 会话记忆）；mcpServers 会话级接入（stdio，复用 McpAdapter）；命令宣告；compaction_update（能力闸门）；modes 宣告与切换。冒烟：握手/建会话/prompt 真实流式回包/权限环/命令宣告/modes 全通过；全量回归 516/516。
+- **完成条件**：P0-P2 全部落地（✓）+ TCK 兼容全绿 + Zed 实测清单过 + 文档同步 + 发版 v0.8.5（tag+部署）。
+- **已完成并验证**（提交 28aa968 / 1705358 / 0dadb6d）：`rhermes acp` stdio 服务器（initialize/session/new/prompt/cancel/load/set_mode）；流式映射 AcpSink；fs/terminal 代理 + request_permission 分级闸门（allow_always 会话记忆）；mcpServers 会话级接入（stdio，复用 McpAdapter）；命令宣告；compaction_update（能力闸门）；modes 宣告与切换。**P2 会话作用域**：`core/session_scope.rs` 以 task-local 承载 workspace + Context，dispatcher 并行子任务显式继承，ACP 多会话不同 cwd 并发隔离（不再改进程 cwd）。冒烟：握手/建会话/prompt 真实流式回包/权限环/命令宣告/modes 全通过；全量回归 526/526。
+- **2026-12-05 复核（v0.8.5 部署产物）**：`initialize` 返回 `loadSession=true`、`promptCapabilities` 全 false、`mcpCapabilities.http/sse=false`；`session/new` 正常返回 sessionId + 13 条 AvailableCommands + `modes=magpie`；stdin EOF 后进程 0 秒退出。TCK 复测与 Zed 实机清单仍未执行。
+- **2026-12-05 补口（P2 收尾）**：`on_usage` 映射 `UsageUpdate`（used=本轮 `prompt_tokens`，size=`[context].window_tokens`；窗口未知或 tokens 全 0 时跳过，不虚构 cost）；`session/load` 把同一份持久化历史先经 `AgentSession::seed_history` 回灌 Context、再回放客户端 UI，load 后的 prompt 接着历史对话继续。新增 5 项单测（3 sink / 2 seed）。
 - **决策与教训**：① PS 5.1 改写含中文文件会 ANSI 化——中文文件只用 read/edit 工具；② SDK 连接上下文是 counterpart 视角（Agent 拿 `ConnectionTo<Client>`）；③ ConnectionTo 有 root/v1 两个同名类型，统一用 v1；④ 本会话测试环境对「孙进程管道 spawn」有限制——run_command 冒烟在生产语义下才完整，工具层未挂起是环境假象；⑤ 会话压缩服务本会话不可用，全部状态以本文档为锚。
-- **已知边界（挂账）**：a) 软 nudge→compress 工具路径未接 on_compaction（硬兜底已覆盖）；b) 会话级 MCP 工具不在 LLM tools 白名单（volatile 注记桥接）；c) session/load 只回放 UI 不回灌 AgentSession 上下文；d) mcpServers http/sse 形态暂跳过；e) run_command 代理的 P1 冒烟受 ④ 限制未走完真实终端链路。
+- **已知边界（挂账）**：a) 软 nudge→compress 工具路径未接 on_compaction（硬兜底已覆盖）；b) 会话级 MCP 工具不在 LLM tools 白名单（volatile 注记桥接）；c) ~~session/load 只回放 UI 不回灌 AgentSession 上下文~~（2026-12-05 已修：历史经 `AgentSession::seed_history` 回灌）；d) mcpServers http/sse 形态暂跳过；e) run_command 代理的 P1 冒烟受 ④ 限制未走完真实终端链路。
 
 ### TCK 实测记录（v1 套件，uvx 官方 acp-tck）
 - **第一轮**：52 通过 / 72 跳过（未声明能力，合规）/ 26 失败。根因分析：绝大多数失败共享单一根因——**TCK 在 Windows 的拆解 bug**（`os.killpg` 为 POSIX 专属 API；触发条件=agent 未在 stdin 关闭后 2s 宽限内退出，走进了 killpg 分支 → AttributeError → 记 FAIL）。真实 agent 侧问题 3 个：错误响应缺 `data.sessionId`、session/load 未拒绝未知会话、initialize 缺 `agentInfo`。
@@ -91,7 +93,7 @@ ACP（Agent Client Protocol）是 Zed 主导的开放协议，标准化「编辑
 2. `src/core/debug.rs` 日志：+ `LogMode::Acp`（stdout 专属协议、日志只写文件；panic hook 同纪律）
 3. `src/lib.rs`：+ `Commands::Acp` 子命令 → `src/acp/`（新模块）stdio server loop（tokio）
 4. `initialize`：回 protocolVersion=1 + agentCapabilities（`load: false` 起步，P2 翻开）
-5. `session/new`：cwd 落地；新建 `AcpSession`（AgentSession + per-session Context + 权限记忆表）；**per-session Context 路由**（`core/context_fold.rs` 全局单例 → 会话键控注册表；TUI 路径同步迁移，见 §3 风险）
+5. `session/new`：cwd 落地；新建 `AcpSession`（AgentSession + per-session Context + 权限记忆表）；**per-session Context 路由**（✓ 已落地：`core/session_scope.rs` task-local 作用域，全局单例保留为回退；TUI 路径无需改动）
 6. `session/prompt`：ContentBlock → AgentSession 流式执行
 7. `EventSink → AcpSink`：on_chunk→agent_message_chunk；思考流→agent_thought_chunk；on_tool_calls→tool_call(in_progress)；on_tool_result→tool_call_update(completed/failed，输出截断规则)；on_usage→usage_update；on_done→prompt 返回（**必须晚于全部 update**）
 8. `session/cancel`：AgentSession 暴露取消钩子（复用 TUI ESC 路径）→ 以 `stopReason=cancelled` 正常收束（禁止返回错误）

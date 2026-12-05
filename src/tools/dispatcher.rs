@@ -107,16 +107,26 @@ impl ToolDispatcher {
     async fn execute_parallel(&self, calls: Vec<ToolCall>) -> Vec<ToolResult> {
         let semaphore = Arc::new(Semaphore::new(self.max_concurrency));
         let registry = Arc::new(self.registry.clone());
+        // `JoinSet::spawn` 不会继承 task-local；先取当前会话作用域，
+        // 再显式绑定到每个子任务（D26 P2：并行批次也不能串会话）。
+        let scope = crate::core::current_scope();
 
         let mut join_set = tokio::task::JoinSet::new();
 
         for call in calls {
             let reg = Arc::clone(&registry);
             let sem = Arc::clone(&semaphore);
+            let scope = scope.clone();
 
             join_set.spawn(async move {
-                let _permit = sem.acquire().await.expect("信号量获取失败");
-                execute_tool_call(&reg, call).await
+                let run = async move {
+                    let _permit = sem.acquire().await.expect("信号量获取失败");
+                    execute_tool_call(&reg, call).await
+                };
+                match scope {
+                    Some(scope) => crate::core::with_session_scope(scope, run).await,
+                    None => run.await,
+                }
             });
         }
 
@@ -383,5 +393,65 @@ mod tests {
         for r in &results {
             assert!(r.success, "{}", r.output);
         }
+    }
+
+    /// D26 P2：并行批次（JoinSet 子任务）必须继承所属会话的 task-local 作用域
+    ///
+    /// 两个会话的工作区各有一份同名文件，并发 dispatch 同一个 dispatcher，
+    /// 结果必须各读各的；若作用域未复制到 spawn 的子任务，两者都会读到
+    /// 全局默认工作区（或相互串扰）。
+    #[tokio::test]
+    async fn test_dispatch_parallel_inherits_session_scope() {
+        let base = tempdir_in_workspace();
+        let dir_a = tempfile::tempdir_in(base.path()).unwrap();
+        let dir_b = tempfile::tempdir_in(base.path()).unwrap();
+        tokio::fs::write(dir_a.path().join("same.txt"), "alpha-scope")
+            .await
+            .unwrap();
+        tokio::fs::write(dir_b.path().join("same.txt"), "beta-scope")
+            .await
+            .unwrap();
+
+        let reg = builtin_registry(&Config::default());
+        let dispatcher = ToolDispatcher::new(reg);
+        let ctx = Arc::new(std::sync::Mutex::new(crate::core::Context::new("scope")));
+
+        let make_scope = |dir: &std::path::Path| {
+            Arc::new(crate::core::SessionScope {
+                workspace: dir.to_string_lossy().replace('\\', "/"),
+                context: Arc::clone(&ctx),
+            })
+        };
+        let make_calls = || {
+            vec![ToolCall {
+                id: "c1".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "same.txt"}),
+            }]
+        };
+
+        let (ra, rb) = tokio::join!(
+            crate::core::with_session_scope(
+                make_scope(dir_a.path()),
+                dispatcher.dispatch(make_calls())
+            ),
+            crate::core::with_session_scope(
+                make_scope(dir_b.path()),
+                dispatcher.dispatch(make_calls())
+            ),
+        );
+
+        assert!(ra[0].success, "会话 A 读取失败: {}", ra[0].output);
+        assert!(rb[0].success, "会话 B 读取失败: {}", rb[0].output);
+        assert!(
+            ra[0].output.contains("alpha-scope"),
+            "会话 A 读到了错误工作区: {}",
+            ra[0].output
+        );
+        assert!(
+            rb[0].output.contains("beta-scope"),
+            "会话 B 读到了错误工作区: {}",
+            rb[0].output
+        );
     }
 }

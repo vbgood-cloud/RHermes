@@ -10,7 +10,8 @@
 //!
 //! S2 范围：`session/load` — 恢复已存在会话（initialize 声明 `load_session: true`
 //! 后客户端才发），装配复用 `session/new` 公共路径，持久化历史回放给客户端
-//! （SQLite `session_messages` 优先，`home/session.json` 兜底），
+//! （SQLite `session_messages` 优先，`home/session.json` 兜底），同一份历史
+//! 同时回灌 AgentSession Context（load 后的 prompt 接着历史对话继续），
 //! 时序纪律：先发回放 update 通知、后回 `LoadSessionResponse`。
 //!
 //! S3 范围：`session/new` 后发 AvailableCommandsUpdate（命令面板清单，
@@ -19,9 +20,9 @@
 //! CurrentModeUpdate；折叠发生经 EventSink::on_compaction 透出
 //! CompactionUpdate（AcpSink，受客户端 session.compaction 能力闸门约束）。
 //!
-//! 已知取舍（P0）：
-//! - 多会话共享全局工具工作区（`set_workspace`，最后一次 new_session 生效）；
-//!   协议允许多会话不同 cwd，编辑器场景几乎总是同 cwd，P1 收敛
+//! 已知取舍（P0 → P2 已收敛）：
+//! - 工具工作区按会话作用域路由（task-local，见 `core/session_scope.rs`），
+//!   多会话不同 cwd 并发互不串扰；不再修改进程 cwd
 //! - `session/new` 的 mcpServers：stdio 传输接入为会话级工具（S1，`mcp_attach`）；
 //!   http/sse 暂不支持（warn + 跳过，Agent 能力未声明 mcp_capabilities）
 //! - 未知 session 的 prompt 回 `-32002 ResourceNotFound`（TCK 错误码需求）
@@ -282,17 +283,19 @@ async fn build_and_register_session(
     mcp_servers: &[McpServer],
     conn: &agent_client_protocol::v1::ConnectionTo<Client>,
 ) -> Arc<AcpSession> {
-    // cwd 语义（P0）：编辑器项目目录 → 进程 cwd + 工具工作区。
+    // cwd 语义（P2）：编辑器项目目录只落到会话工作区，不再修改进程 cwd
+    // （进程 cwd 是全局状态，多会话并发时必然互相覆盖）。
     // 数据目录仍 exe 锚定 home/（D22 语义不动）。
-    if let Err(e) = std::env::set_current_dir(cwd) {
-        tracing::warn!("set_current_dir({}) 失败: {e}", cwd.display());
-    }
-    crate::tools::set_workspace(cwd.to_string_lossy().to_string());
 
     // S3：CompactionUpdate 发送闸门——客户端 initialize 时是否声明了
     // session.compaction 能力（协议 MUST 约束：未声明不得发该 update）
     let compaction = ctx.client_compaction.load(Ordering::SeqCst);
-    let sink = Arc::new(AcpSink::new(conn.clone(), sid.clone(), compaction));
+    let sink = Arc::new(AcpSink::new(
+        conn.clone(),
+        sid.clone(),
+        compaction,
+        ctx.session_config.window_tokens as u64,
+    ));
     // 每会话注册表：按客户端能力替换 fs/terminal 代理 + 权限闸门（D1/D2）
     let caps = *ctx.client_caps.lock().unwrap_or_else(|e| e.into_inner());
     let gate = Arc::new(PermissionGate::new(conn.clone(), sid.clone()));
@@ -302,6 +305,7 @@ async fn build_and_register_session(
         conn.clone(),
         sid.clone(),
         Arc::clone(&gate),
+        cwd,
     );
     // S1: 客户端下发的 mcpServers 接入（stdio 必做；http/sse warn+跳过，
     // 单个 server 失败/超时不阻断建会话；空数组时行为与现状完全一致）
@@ -317,7 +321,8 @@ async fn build_and_register_session(
         sink,
         ctx.session_config.clone(),
         ctx.session_debug.clone(),
-    );
+    )
+    .with_workspace(cwd.to_string_lossy().to_string());
     agent.append_volatile(&format!(
         "## 当前环境\n工作目录: {}\n（ACP 模式：客户端为编辑器/IDE，工具操作以该目录为工作区）",
         cwd.display()
@@ -436,14 +441,16 @@ fn text_chunk(text: &str) -> ContentChunk {
 /// 回放映射：User 消息 → `UserMessageChunk`，Assistant 消息 → `AgentMessageChunk`
 /// （交替次序即持久化时的对话次序）；System（内部提示词）与空文本跳过；
 /// 通知失败仅 warn（通知是尽力而为语义，不影响响应）。
-/// 已知取舍：历史仅回放给客户端 UI；AgentSession 上下文不回灌（AgentSession
-/// 未暴露历史注入 API），load 后首个 prompt 从空上下文起步，P2 视需要补 seed。
+/// 同一份历史按同样过滤规则回灌 AgentSession Context（`seed_history`），
+/// load 后的首个 prompt 因此接着历史对话继续，而不是从空上下文起步。
 async fn handle_load_session(
     ctx: &AppContext,
     req: &LoadSessionRequest,
     conn: &agent_client_protocol::v1::ConnectionTo<Client>,
 ) -> Result<LoadSessionResponse, AcpError> {
     let sid = req.session_id.0.as_ref().to_string();
+    // 历史只读一次：known 判定、Context 回灌、UI 回放共用同一快照
+    let history = load_session_history(ctx, &sid);
     // 协议正确性：load 指向从未存在的会话 → -32002 + data.sessionId（TCK 错误码需求）。
     // 「已知」= 本进程注册表中有，或持久化层（SQLite 精确/JSON 回退）留有该 sid 的历史。
     let known = ctx
@@ -451,7 +458,7 @@ async fn handle_load_session(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .contains_key(&sid)
-        || !load_session_history(ctx, &sid).is_empty();
+        || !history.is_empty();
     if !known {
         tracing::warn!("ACP: load 指向未知会话 {sid}，回 ResourceNotFound");
         return Err(AcpError::new(
@@ -463,13 +470,25 @@ async fn handle_load_session(
     // 与 session/new 同一装配路径（cwd 落地 / 代理注册表 / 权限闸门 / MCP 接入）
     build_and_register_session(ctx, sid.clone(), &req.cwd, &req.mcp_servers, conn).await;
     tracing::info!("ACP 会话已加载: {sid} (cwd={})", req.cwd.display());
+
+    // 上下文回灌：此前历史只回放给客户端 UI，模型侧从空上下文起步；
+    // 现在载入后继续对话即带上历史（System/空白文本与 UI 回放同样跳过）。
+    let sess = {
+        let sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.get(&sid).cloned()
+    };
+    if let Some(sess) = sess {
+        let mut agent = sess.agent.lock().await;
+        let seeded = agent.seed_history(&history);
+        tracing::info!("ACP load: 历史回灌 Context {seeded} 条 ({sid})");
+    }
+
     if let Err(e) = conn.send_notification(available_commands_notification(&sid)) {
         tracing::warn!("ACP load: 命令宣告发送失败 ({sid}): {e}");
     }
 
-    let history = load_session_history(ctx, &sid);
     for msg in &history {
-        if msg.content.is_empty() {
+        if msg.content.trim().is_empty() {
             continue;
         }
         let update = match msg.role {

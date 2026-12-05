@@ -341,6 +341,31 @@ fn path_within(base: &Path, target: &Path) -> bool {
     t == b || t.starts_with(&format!("{b}/"))
 }
 
+/// 当前会话工作区：task-local 会话作用域优先，回退启动期全局默认
+///
+/// 多会话并发（ACP 多 cwd / 网关多用户）时，每个 dispatcher 子任务
+/// 绑定自己的作用域；未绑定作用域的旧路径继续使用 `GLOBAL_WORKSPACE`。
+pub fn current_workspace() -> Option<String> {
+    crate::core::current_workspace().or_else(|| GLOBAL_WORKSPACE.get().cloned())
+}
+
+/// 归一化工作区路径：相对路径拼 cwd，统一正斜杠
+pub fn normalize_workspace(path: String) -> String {
+    let ws_abs = if Path::new(&path).is_absolute() {
+        path
+    } else {
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        format!(
+            "{}/{}",
+            cwd.trim_end_matches('/'),
+            path.trim_start_matches('/')
+        )
+    };
+    ws_abs.replace('\\', "/")
+}
+
 /// 当前允许 Agent 读写的根目录：工作目录 + 可移动模式的 data_root(home/)
 ///
 /// 放行 data_root 是因为知识库落盘资料（sources/）、图谱、bento 等属于应用自有数据。
@@ -348,8 +373,8 @@ fn path_within(base: &Path, target: &Path) -> bool {
 /// 沿用原有的更严边界，不因本次修复被意外放宽。
 fn allowed_roots(include_data_root: bool) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(ws) = GLOBAL_WORKSPACE.get() {
-        roots.push(lexical_normalize(Path::new(ws)));
+    if let Some(ws) = current_workspace() {
+        roots.push(lexical_normalize(Path::new(&ws)));
     }
     if include_data_root {
         roots.push(lexical_normalize(
@@ -398,8 +423,8 @@ pub fn resolve_within_roots(path: &str, include_data_root: bool) -> Result<PathB
     let abs = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
-        let ws = GLOBAL_WORKSPACE.get().expect("allowed_roots 非空");
-        Path::new(ws).join(raw)
+        let ws = current_workspace().expect("allowed_roots 非空");
+        Path::new(&ws).join(raw)
     };
     let resolved = lexical_normalize(&abs);
 
@@ -430,10 +455,11 @@ pub fn resolve_within_roots(path: &str, include_data_root: bool) -> Result<PathB
     Ok(resolved)
 }
 
-/// 全局工作目录配置，由 main/init 时设置
+/// 进程级默认工作目录（启动时由 main/init 设置）
 ///
 /// 入参为空字符串时自动取 `std::env::current_dir()` 作为默认值，
 /// 确保 GLOBAL_WORKSPACE 始终有值，避免边界检查静默跳过。
+/// D26 P2 起仅作无会话作用域时的回退；会话内以 task-local 作用域优先。
 pub static GLOBAL_WORKSPACE: OnceLock<String> = OnceLock::new();
 
 /// 设置全局工作目录（启动时由 main.rs / gateway 调用）
@@ -450,20 +476,7 @@ pub fn set_workspace(path: String) -> String {
         path
     };
     // 相对路径解析为绝对路径（拼接 cwd，确保绝对路径检查不会误拒）
-    let ws_abs = if Path::new(&ws).is_absolute() {
-        ws
-    } else {
-        let cwd = std::env::current_dir()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        format!(
-            "{}/{}",
-            cwd.trim_end_matches('/'),
-            ws.trim_start_matches('/')
-        )
-    };
-    // 统一 normalize: 正斜杠
-    let normalized = ws_abs.replace('\\', "/");
+    let normalized = normalize_workspace(ws);
     let _ = GLOBAL_WORKSPACE.set(normalized.clone());
     normalized
 }
@@ -662,19 +675,12 @@ impl Tool for SearchContent {
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let pattern = get_string_arg(&args, "pattern")?;
         let search_path = get_optional_string(&args, "path").unwrap_or_else(|| ".".into());
-        let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let sp = if Path::new(&search_path).is_absolute() {
-            search_path.clone()
-        } else {
-            format!("{}/{}", ws.trim_end_matches('/'), search_path)
-        };
-        let n = sp.replace('\\', "/").to_lowercase();
-        let wn = ws.to_lowercase();
-        if !n.starts_with(&wn) {
-            return Err(ToolError::ExecutionFailed(format!(
-                "⛔ 搜索路径 '{search_path}' 超出工作目录 '{ws}'"
-            )));
-        }
+        // 统一走边界校验：lexical normalize 消解 `..` + 祖先 canonicalize，
+        // 并用 `path_within` 做按路径段比较（避免 `ws` / `ws2` 前缀误放行）。
+        let resolved_search_path = resolve_within_roots(&search_path, false)
+            .map_err(ToolError::ExecutionFailed)?
+            .to_string_lossy()
+            .to_string();
         let glob_filter = get_optional_string(&args, "glob");
         // 预编译 glob 正则（避免遍历时每个文件重复编译）
         let glob_re = match &glob_filter {
@@ -705,7 +711,7 @@ impl Tool for SearchContent {
             let mut searcher = builder.build();
 
             let mut results: Vec<String> = Vec::new();
-            let path = std::path::Path::new(&search_path);
+            let path = std::path::Path::new(&resolved_search_path);
 
             if path.is_file() {
                 searcher
@@ -868,19 +874,11 @@ impl Tool for Glob {
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let pattern = get_string_arg(&args, "pattern")?;
         let root = get_optional_string(&args, "path").unwrap_or_else(|| ".".into());
-        let ws = GLOBAL_WORKSPACE.get().expect("GLOBAL_WORKSPACE 未初始化");
-        let ar = if Path::new(&root).is_absolute() {
-            root.clone()
-        } else {
-            format!("{}/{}", ws.trim_end_matches('/'), root)
-        };
-        let n = ar.replace('\\', "/").to_lowercase();
-        let wn = ws.to_lowercase();
-        if !n.starts_with(&wn) {
-            return Err(ToolError::ExecutionFailed(format!(
-                "⛔ glob 路径 '{root}' 超出工作目录 '{ws}'"
-            )));
-        }
+        // 同 search_content：lexical normalize + 祖先 canonicalize + 路径段比较
+        let ar = resolve_within_roots(&root, false)
+            .map_err(ToolError::ExecutionFailed)?
+            .to_string_lossy()
+            .to_string();
 
         // Convert glob pattern to regex
         let re = glob_to_regex(&pattern).map_err(|e| ToolError::ExecutionFailed(e))?;
@@ -888,12 +886,14 @@ impl Tool for Glob {
         const MAX_RESULTS: usize = 500;
 
         let result = tokio::task::spawn_blocking(move || {
-            let root_path = std::path::Path::new(&root);
+            // 用已解析的绝对路径遍历（`root` 可能是 "."，依赖进程 cwd 会
+            // 在会话作用域与进程目录不一致时搜错地方）
+            let root_path = std::path::Path::new(&ar);
             let mut files: Vec<String> = Vec::new();
 
             if root_path.is_file() {
                 let name = root_path.to_string_lossy();
-                if re.is_match(&name) {
+                if re.is_match(&name.replace('\\', "/")) {
                     files.push(name.to_string());
                 }
             } else {
@@ -908,7 +908,9 @@ impl Tool for Glob {
                     let path = entry.path();
                     if path.is_file() {
                         let name = path.to_string_lossy();
-                        if re.is_match(&name) {
+                        // glob 模式用 `/` 书写；Windows 的 to_string_lossy 是 `\`，
+                        // 不归一会导致 `**/*.txt` 永远匹配不到。
+                        if re.is_match(&name.replace('\\', "/")) {
                             files.push(name.to_string());
                         }
                     }
@@ -1119,8 +1121,10 @@ impl Tool for RunCommand {
             }
         }
 
-        // 可选的工作目录
-        if let Some(cwd) = get_optional_string(&args, "cwd") {
+        // 工作目录：显式参数优先，否则落到当前会话工作区
+        // （不再依赖进程 cwd —— 多会话并发时进程 cwd 是全局竞态）
+        let cwd = get_optional_string(&args, "cwd").or_else(current_workspace);
+        if let Some(cwd) = cwd {
             cmd.current_dir(&cwd);
         }
 
@@ -3215,14 +3219,37 @@ impl Tool for RunPlugin {
 /// 获取所有工具定义（内置 + MCP）
 ///
 /// 从 GLOBAL_REGISTRY 动态生成 ToolDef，确保与注册表一致。
-/// 未初始化时 fallback 到 default_tools() 作为兼容后备。
+/// 未初始化时回退到内置注册表（含全部内置工具），而不是过时的
+/// `default_tools()` 17 项快照 —— 后者会让依赖工具清单的调用方
+/// （如 `select_tools`、系统提示词）漏掉 Office/PDF/kb_*/BCP 工具。
 pub fn all_tool_defs() -> Vec<ToolDef> {
     if let Some(registry) = GLOBAL_REGISTRY.get() {
         crate::api::tools_from_registry(registry)
     } else {
-        #[allow(deprecated)]
-        crate::api::default_tools()
+        let registry = builtin_registry(&crate::core::Config::default());
+        crate::api::tools_from_registry(&registry)
     }
+}
+
+/// 生成系统提示词中的紧凑工具清单（与注册表同步）
+///
+/// 只列工具名、每行 6 个，完整参数说明由每次请求的 `tools` 参数下发。
+/// 三处硬编码过「共 17 个」的 system prompt 统一改用本函数，避免再次漂移。
+pub fn tool_list_prompt() -> String {
+    let defs = all_tool_defs();
+    let mut out = format!("## 可用工具（共 {} 个）\n", defs.len());
+    for chunk in defs.chunks(6) {
+        out.push_str("- ");
+        out.push_str(
+            &chunk
+                .iter()
+                .map(|d| d.function.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        out.push('\n');
+    }
+    out
 }
 
 /// MCP 连接报告，包含成功/失败的 Server 列表
@@ -3399,6 +3426,21 @@ mod tests {
         assert_eq!(tool.name(), "read_file");
         assert!(tool.parallel_safe());
         assert!(tool.parameters().len() >= 2);
+    }
+
+    #[test]
+    fn test_tool_list_prompt_matches_registry() {
+        let prompt = super::tool_list_prompt();
+        assert!(
+            prompt.starts_with("## 可用工具（共 "),
+            "工具清单标题格式不对:\n{prompt}"
+        );
+        assert!(prompt.contains("read_file"));
+        assert!(
+            prompt.contains("bcp_status"),
+            "工具清单应包含 BCP 四工具:\n{prompt}"
+        );
+        assert!(prompt.contains("kb_create"), "工具清单应包含 kb_* 工具:\n{prompt}");
     }
 
     #[test]
@@ -3679,5 +3721,182 @@ mod tests {
         assert!(wrapped.starts_with("<untrusted>"));
         assert!(wrapped.ends_with("</untrusted>"));
         assert!(wrapped.contains("Hello World"));
+    }
+
+    /// D26 P2：工作区按会话作用域解析，不再受进程级 GLOBAL_WORKSPACE 支配
+    ///
+    /// 两个作用域各指向一个临时目录，内容搜索 / glob / 相对路径边界
+    /// 都必须只看到自己目录里的文件。
+    #[tokio::test]
+    async fn test_session_scope_workspace_isolates_tools() {
+        use crate::core::{SessionScope, with_session_scope};
+
+        let base = root_for_test();
+        let dir_a = tempfile::tempdir_in(&base).expect("创建会话 A 目录失败");
+        let dir_b = tempfile::tempdir_in(&base).expect("创建会话 B 目录失败");
+        std::fs::write(dir_a.path().join("only_a.txt"), "needle_alpha_777").unwrap();
+        std::fs::write(dir_b.path().join("only_b.txt"), "needle_beta_777").unwrap();
+
+        let ctx = std::sync::Arc::new(std::sync::Mutex::new(crate::core::Context::new(
+            "scope test",
+        )));
+        let make_scope = |dir: &Path| {
+            std::sync::Arc::new(SessionScope {
+                workspace: dir.to_string_lossy().replace('\\', "/"),
+                context: std::sync::Arc::clone(&ctx),
+            })
+        };
+        let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+
+        // search_content：A 只搜到自己的文件，B 搜不到 A 的内容
+        let search_a = with_session_scope(make_scope(dir_a.path()), async {
+            SearchContent
+                .execute(serde_json::json!({"pattern": "needle_alpha_777"}))
+                .await
+                .expect("A 搜索应成功")
+        })
+        .await;
+        assert!(search_a.contains("only_a.txt"), "A 应命中自己: {search_a}");
+        assert!(
+            !search_b_marker(&search_a),
+            "A 不应看到 B 的目录: {search_a}"
+        );
+
+        let search_b = with_session_scope(make_scope(dir_b.path()), async {
+            SearchContent
+                .execute(serde_json::json!({"pattern": "needle_alpha_777"}))
+                .await
+                .expect("B 搜索应成功")
+        })
+        .await;
+        assert!(
+            search_b.contains("未找到匹配"),
+            "B 不应搜到 A 的内容: {search_b}"
+        );
+
+        // glob：各自只列出本目录
+        let glob_a = with_session_scope(make_scope(dir_a.path()), async {
+            Glob.execute(serde_json::json!({"pattern": "**/*.txt"}))
+                .await
+                .expect("A glob 应成功")
+        })
+        .await;
+        assert!(glob_a.contains("only_a.txt"), "A glob: {glob_a}");
+        assert!(
+            !glob_a.contains("only_b.txt"),
+            "A glob 不应看到 B: {glob_a}"
+        );
+
+        // 相对路径基准 = 会话工作区
+        let resolved = with_session_scope(make_scope(dir_a.path()), async {
+            resolve_within_roots("rel.txt", false)
+        })
+        .await
+        .expect("A 的相对路径应落在会话工作区内");
+        let resolved_norm = norm(&resolved);
+        assert!(
+            resolved_norm.starts_with(&norm(dir_a.path())),
+            "相对路径基准错误: {resolved_norm}"
+        );
+        assert!(resolved_norm.ends_with("/rel.txt"));
+
+        // 绝对路径越界仍被拦截（A 的边界不因作用域而放宽）
+        let b_file = dir_b.path().join("x.txt").to_string_lossy().to_string();
+        let escaped = with_session_scope(make_scope(dir_a.path()), async {
+            resolve_within_roots(&b_file, false)
+        })
+        .await;
+        assert!(escaped.is_err(), "A 不应放行 B 目录下的绝对路径");
+    }
+
+    /// 回归：search_content / glob 不能靠 `starts_with` 前缀或 `..` 逃出工作区
+    ///
+    /// 旧实现只做 `path.to_lowercase().starts_with(workspace)`：
+    /// - 工作区 `.../ws` 会放行同前缀兄弟目录 `.../ws_sibling`；
+    /// - `../outside` 在字符串层仍以工作区开头，也能通过。
+    #[tokio::test]
+    async fn test_search_and_glob_reject_workspace_escape() {
+        use crate::core::{SessionScope, with_session_scope};
+
+        let base = root_for_test();
+        let ws_dir = tempfile::tempdir_in(&base).expect("创建会话工作区失败");
+        let ws_name = ws_dir
+            .path()
+            .file_name()
+            .expect("临时目录应有名字")
+            .to_string_lossy()
+            .to_string();
+
+        // 同前缀兄弟目录（旧 starts_with 会误放行）
+        let sibling = base.join(format!("{ws_name}_sibling"));
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("secret.txt"), "sibling_secret_999").unwrap();
+
+        // `..` 逃逸目标（同样位于 base 下）
+        let outside = tempfile::tempdir_in(&base).expect("创建越界目录失败");
+        std::fs::write(outside.path().join("outside.txt"), "outside_secret_999").unwrap();
+
+        let ctx = std::sync::Arc::new(std::sync::Mutex::new(crate::core::Context::new(
+            "escape test",
+        )));
+        let scope = std::sync::Arc::new(SessionScope {
+            workspace: ws_dir.path().to_string_lossy().replace('\\', "/"),
+            context: ctx,
+        });
+
+        let sibling_file = sibling.join("secret.txt").to_string_lossy().to_string();
+        let err = with_session_scope(scope.clone(), async {
+            SearchContent
+                .execute(serde_json::json!({
+                    "pattern": "sibling_secret_999",
+                    "path": sibling_file,
+                }))
+                .await
+        })
+        .await;
+        assert!(err.is_err(), "search_content 不应放行同前缀兄弟目录");
+
+        let err = with_session_scope(scope.clone(), async {
+            Glob.execute(serde_json::json!({
+                "pattern": "**/*.txt",
+                "path": sibling.to_string_lossy().to_string(),
+            }))
+            .await
+        })
+        .await;
+        assert!(err.is_err(), "glob 不应放行同前缀兄弟目录");
+
+        let outside_name = outside
+            .path()
+            .file_name()
+            .expect("越界目录应有名字")
+            .to_string_lossy()
+            .to_string();
+        let dotdot = format!("../{outside_name}");
+        let err = with_session_scope(scope.clone(), async {
+            SearchContent
+                .execute(serde_json::json!({
+                    "pattern": "outside_secret_999",
+                    "path": dotdot,
+                }))
+                .await
+        })
+        .await;
+        assert!(err.is_err(), "search_content 不应放行 `..` 逃逸");
+
+        let err = with_session_scope(scope, async {
+            Glob.execute(serde_json::json!({
+                "pattern": "**/*.txt",
+                "path": format!("../{outside_name}"),
+            }))
+            .await
+        })
+        .await;
+        assert!(err.is_err(), "glob 不应放行 `..` 逃逸");
+    }
+
+    /// 辅助断言：搜索结果里是否出现了另一个会话的目录名
+    fn search_b_marker(output: &str) -> bool {
+        output.contains("only_b.txt")
     }
 }

@@ -1,9 +1,9 @@
 # RHermes 架构总览
 
-> 多 Provider 终端 AI Agent · Rust 2024 edition · **83 个 `.rs` 文件 / 38,732 行** ·
-> **33 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习
+> 多 Provider 终端 AI Agent · Rust 2024 edition · **95 个 `.rs` 文件 / 42,400 行** ·
+> **37 个内置工具** + MCP 动态 + Wasm 插件 · 自进化技能系统 · Jev 判断层 · 知识库学习
 >
-> 本文对应当前代码：**v0.8.3**（`Cargo.toml`，2026-12-03 发布）。文中数字为 `wc -l` 口径（含空行），权威计数见 `codegraph.md`。
+> 本文对应当前代码：**v0.8.5**（`Cargo.toml`，工作区当前版本）。文中数字为 `wc -l` 口径（含空行），权威计数见 `codegraph.md`。
 
 ---
 
@@ -35,11 +35,11 @@
 ├─────────────────────────────────────────────────────────────────────┤
 │  Provider 层         api/ 事件模型 + provider/ 池·熔断·传输             │
 ├─────────────────────────────────────────────────────────────────────┤
-│  工具系统            tools/ 33 内置 + MCP + Wasm/SKILL 插件           │
+│  工具系统            tools/ 37 内置 + MCP + Wasm/SKILL 插件           │
 ├─────────────────────────────────────────────────────────────────────┤
 │  领域模块             knowledge/（知识库学习）    │
 ├─────────────────────────────────────────────────────────────────────┤
-│  基础设施             core/（config·context·path·http·prefix_cache·archive）│
+│  基础设施             core/（config·context·path·http·prefix_cache·archive·scope）│
 │                      judge/（判断层）debug.rs（调试） init.rs（向导） │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -50,21 +50,22 @@
 
 | 模块 | 文件 | 行数 | 职责 | 专项文档 |
 |------|:---:|-----:|------|---------|
-| `tools/` | 17 | 7,922 | 工具注册/调度/内置实现/搜索/Office | 本文 §六 |
-| `agent/` | 11 | 6,861 | 智能体核心 | `guardrails.md` |
-| `channel/` | 11 | 4,745 | 五渠道接入 | `modules/channel.md` · `wechat-setup.md` |
-| `tui/` | 5 | 3,790 | 终端界面（ratatui 0.30 + 渲染缓存） | 本文 §三 |
-| `core/` | 7 | 3,435 | 配置/上下文/路径/HTTP/缓存/归档 | 本文 §十 |
-| `knowledge/` | 5 | 2,809 | 知识库存储/图谱/Bento | `learn-*.md` 3 篇 |
-| `mcp/` | 8 | 2,199 | MCP 客户端（三传输） | `modules/mcp.md` · 本文 §七 |
-| `provider/` | 4 | 1,197 | Provider 池/熔断/加权轮询 | `modules/provider.md` · 本文 §五 |
-| 根级 | 4 | 2,064 | `lib.rs`(831) `init.rs`(869) `debug.rs`(360) `main.rs`(4) | 本文 §十 |
-| `api/` | 1 | 1,051 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
-| `gateway/` | 2 | 917 | 守护进程 + 配置向导 | `modules/gateway.md` · 本文 §三 |
-| `plugin/` | 4 | 777 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
-| `judge/` | 3 | 728 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
-| `scheduler/` | 1 | 237 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
-| **合计** | **83** | **38,732** | | |
+| `tools/` | 18 | 7,830 | 工具注册/调度/内置实现/搜索/Office | 本文 §六 |
+| `agent/` | 11 | 7,242 | 智能体核心 | `guardrails.md` |
+| `channel/` | 11 | 4,004 | 五渠道接入 | `modules/channel.md` · `wechat-setup.md` |
+| `tui/` | 9 | 6,055 | 终端界面（ratatui 0.30 + 渲染缓存） | 本文 §三 |
+| `core/` | 10 | 5,041 | 配置/上下文/路径/HTTP/缓存/归档/会话作用域 | 本文 §十 |
+| `knowledge/` | 5 | 2,481 | 知识库存储/图谱/Bento | `learn-*.md` 3 篇 |
+| `mcp/` | 8 | 1,936 | MCP 客户端（三传输） | `modules/mcp.md` · 本文 §七 |
+| `provider/` | 4 | 1,401 | Provider 池/熔断/加权轮询 | `modules/provider.md` · 本文 §五 |
+| `acp/` | 4 | 1,337 | ACP Agent 协议（stdio JSON-RPC） | `decisions/D26-acp-agent.md` |
+| 根级 | 4 | 1,859 | `lib.rs`(775) `init.rs`(762) `debug.rs`(318) `main.rs`(4) | 本文 §十 |
+| `api/` | 1 | 979 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
+| `gateway/` | 2 | 787 | 守护进程 + 配置向导 | `modules/gateway.md` · 本文 §三 |
+| `plugin/` | 4 | 651 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
+| `judge/` | 3 | 599 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
+| `scheduler/` | 1 | 198 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
+| **合计** | **95** | **42,400** | | |
 
 > 📂 **模块级文档**见 `docs/modules/`：`scheduler.md` · `plugin.md` · `mcp.md` · `provider.md` · `judge.md` · `gateway.md` · `channel.md`。
 
@@ -220,7 +221,7 @@ Gateway 模式下从 `config.scheduler.tasks` 读 cron 表达式，`cron::Schedu
 `ApiEvent`：`StreamChunk` / `ToolCalls` / `Usage` / `Done` / `Error` / `Thinking` / `ProviderMeta` / `Balance`。
 `Usage` 含 `cached_tokens` / `reasoning_tokens`；`ChatRequest` 含 `reasoning_effort`。
 > ⚠️ `api/mod.rs` 里的 `DeepSeekClient`（含 `impl Transport`）**全仓无引用**，与 `provider::DeepSeekTransport` 重复。
-> `default_tools()` 已标 `#[deprecated]`（仍列 17 个旧工具名，仅作降级兜底）。
+> `default_tools()` 已标 `#[deprecated]`；`all_tool_defs()` 未初始化时改为从内置注册表动态生成，不再使用 17 项旧快照。
 
 ---
 
@@ -233,7 +234,7 @@ Gateway 模式下从 `config.scheduler.tasks` 读 cron 表达式，`cron::Schedu
   - ⚠️ **并行结果按完成顺序返回，不保证等于调用顺序** → 必须按 `ToolResult.call_id` 对齐。
   - 子任务 panic 产出 `ToolResult::error("unknown","unknown",…)`。
 
-### 6.2 33 个内置工具
+### 6.2 37 个内置工具
 
 | 类别 | 工具 |
 |------|------|
@@ -246,11 +247,12 @@ Gateway 模式下从 `config.scheduler.tasks` 读 cron 表达式，`cron::Schedu
 | 知识库 | `kb_create` · `kb_append` · `kb_graph` · `kb_learn` · `kb_quiz` · `kb_stats` · `kb_list` · `kb_reset` |
 | Office | `read_excel` · `write_excel` · `read_docx` · `write_docx` · `read_pptx` |
 | 文档解析 | `parse_document` · `screenshot_document` · `check_document_complexity` |
+| 上下文折叠 | `compress` · `decompress` · `search_context` · `bcp_status` |
 
 另有条件/动态注册：`run_plugin`（仅在真的加载到插件时）、`wasm_{name}`、`mcp__{server}__{tool}`。
 
 > ⚠️ 3 个 LiteParse 工具**无条件注册**，可用性取决于运行时 `init_liteparse()` 是否成功。
-> ⚠️ **3 处**硬编码 system prompt 仍写"可用工具（共 17 个）"——已与注册表（实际 33 个）脱钩：`lib.rs:985` · `gateway/mod.rs:286` · `tui/mod.rs:510`。
+> ✅ system prompt 的工具清单已改为 `tools::tool_list_prompt()` 动态生成，与注册表同步。
 
 ### 6.3 安全边界
 
