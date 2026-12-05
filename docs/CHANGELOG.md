@@ -15,6 +15,8 @@
 - **重试与护栏**：408/429 纳入可重试；`guardrail_retry_count` 每用户回合重置；硬兜底折叠未生效时不再谎报「已自动折叠」。
 - **安全**：`docs/OMNIROUTE_INTEGRATION.md` 移除明文 API Key；新增 `scripts/check_secrets.ps1` 并在 CI 扫描工作区凭证。
 
+> ✅ **发布状态（2026-12-05）**：**v0.8.5 已发布**。提交 `ac5082a`，tag `v0.8.5` 已推送 origin；release 产物部署 `e:\ai\new\`。TCK 第 6 轮 64 passed / 25 failed / 61 skipped（25 项失败全为 `AgentTimeout`，0 协议断言失败）；Zed 1.29.3 实测通过接入/流式/modes，完整清单见 [`docs/evidence/D26-tck/summary.md`](evidence/D26-tck/summary.md)。
+
 ## v0.8.4 — 2026-12-03
 
 ### 修复
