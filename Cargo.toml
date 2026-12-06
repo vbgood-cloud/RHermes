@@ -1,6 +1,6 @@
 [package]
 name = "rhermes"
-version = "0.8.5"
+version = "0.8.6"
 edition = "2024"
 description = "DeepSeek API 驱动的终端 AI 编程 Agent：三段式 Context 前缀缓存、并行工具调度、长期记忆与自进化技能引擎"
 authors = ["RHermes Contributors"]

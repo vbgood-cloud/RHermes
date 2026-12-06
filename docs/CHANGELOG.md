@@ -1,9 +1,11 @@
 # CHANGELOG
 
-## Unreleased
+## v0.8.6 — 2026-12-06
 
 ### 修复
 - **ACP 回合阻塞 SDK dispatch（cancel 失效 / 权限自锁）**：`session/prompt` 处理器此前在 dispatch loop 内 `await` 整轮 Agent Loop；SDK 的 dispatch 逐条串行，导致 `session/cancel` 通知与 `session/request_permission` 的客户端应答无法入队——取消返回 `end_turn`、写文件/执行命令权限请求自锁超时。修复为处理器只装配 worker、回合等待移入 `cx.spawn` 后台任务，响应由后台任务回出；`TurnEnd` 归一为 `Completed/Aborted/Shutdown`，`prompt_stop_reason()` 统一判定 stopReason。新增 4 项单测。定向 TCK：ACP-CANCEL-001/002、ACP-CLIENTCAP-002、ACP-PERM-001/002 转绿；**全量 TCK 复测 72 passed / 0 failed / 78 skipped，需求级 67 PASS / 0 FAIL，verdict conformant**。
+
+> ✅ **发布状态（2026-12-06）**：**v0.8.6 已发布**（原计划的 v0.8.5.1 因 Cargo 只接受 SemVer 三段式而改为补丁号 0.8.6）。tag `v0.8.6` 已推送 origin；release 产物部署 `e:\ai\new\`。
 
 ## v0.8.5 — 2026-12-05
 

@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "rhermes"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "agent-client-protocol",
  "argon2",
