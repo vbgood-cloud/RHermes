@@ -574,43 +574,6 @@ impl Tool for ReadFile {
     }
 }
 
-/// 递归收集文件（跳过二进制和隐藏目录）
-fn collect_files(
-    dir: &std::path::Path,
-    files: &mut Vec<std::path::PathBuf>,
-) -> std::io::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        // 跳过隐藏目录 .git, node_modules, target 等
-        if path.is_dir() {
-            let name = entry.file_name();
-            let s = name.to_string_lossy();
-            if s.starts_with('.') || s == "node_modules" || s == "target" || s == "build" {
-                continue;
-            }
-            collect_files(&path, files)?;
-        } else if path.is_file() {
-            // 只搜索文本文件（跳过 .exe .dll .png 等）
-            if let Some(ext) = path.extension() {
-                let ext = ext.to_string_lossy().to_lowercase();
-                match ext.as_str() {
-                    "exe" | "dll" | "png" | "jpg" | "gif" | "ico" | "svg" | "woff" | "woff2"
-                    | "ttf" | "eot" | "bin" | "o" | "obj" | "pyc" | "pyo" | "lock" | "sum" => {
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            files.push(path);
-        }
-    }
-    Ok(())
-}
-
 /// 将 glob 模式转换为编译后的正则表达式
 fn glob_to_regex(glob: &str) -> Result<Regex, String> {
     let mut re_str = String::with_capacity(glob.len() + 4);

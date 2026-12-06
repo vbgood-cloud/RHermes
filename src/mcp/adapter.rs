@@ -42,18 +42,6 @@ impl McpLogLevel {
     }
 }
 
-/// 将 MCP 日志级别映射到 tracing 级别
-fn map_mcp_log_level(level: &str) -> &'static str {
-    match level {
-        "emergency" | "alert" | "critical" => "ERROR",
-        "error" => "ERROR",
-        "warning" => "WARN",
-        "notice" | "info" => "INFO",
-        "debug" => "DEBUG",
-        _ => "INFO",
-    }
-}
-
 /// MCP 工具信息
 #[derive(Debug, Clone)]
 pub struct McpToolInfo {

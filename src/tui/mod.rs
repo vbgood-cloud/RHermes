@@ -272,9 +272,6 @@ pub struct App {
 
     /// 当前运行的配置（用于 /config 显示）
     current_config: Option<crate::core::Config>,
-    /// 工具调用计数器（用于触发自动技能提炼）
-    tool_call_counter: u32,
-
     // ---- 响应计时 ----
     /// 上次响应耗时（秒），0 = 无响应
     last_response_secs: u64,
@@ -384,7 +381,6 @@ impl App {
             max_memory_md_chars,
             memories_dir,
             debug: Some(debug),
-            tool_call_counter: 0,
             skill_engine,
             messages: saved_messages,
             composer: Composer::new("输入消息，/ 查看命令…"),
@@ -464,7 +460,7 @@ impl App {
     pub fn init_api(
         &mut self,
         config: Config,
-        transport: Arc<dyn crate::provider::Transport>,
+        _transport: Arc<dyn crate::provider::Transport>,
         path_mgr: &crate::core::PathManager,
     ) {
         // 注册 panic 钩子，确保后台任务 panic 不会被静默吞噬

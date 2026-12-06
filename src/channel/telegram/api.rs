@@ -40,6 +40,8 @@ pub struct TgUpdate {
 
 #[derive(Debug, Deserialize)]
 pub struct TgMessage {
+    /// Telegram 协议字段，当前未读取
+    #[allow(dead_code)]
     pub message_id: i64,
     pub chat: TgChat,
     pub text: Option<String>,
@@ -55,6 +57,8 @@ pub struct TgChat {
 
 #[derive(Debug, Deserialize)]
 pub struct TgUser {
+    /// Telegram 协议字段，当前未读取
+    #[allow(dead_code)]
     pub id: i64,
     pub first_name: String,
     pub username: Option<String>,
@@ -62,6 +66,8 @@ pub struct TgUser {
 
 #[derive(Debug, Deserialize)]
 pub struct TgBotInfo {
+    /// Telegram 协议字段，当前未读取
+    #[allow(dead_code)]
     pub id: i64,
     pub first_name: String,
     pub username: String,

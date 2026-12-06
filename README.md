@@ -176,7 +176,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 版本 | **v0.8.3**（2026-12-03 发布；历史 v0.8.0–v0.8.2 tag 已一并补推远端） |
 | 代码规模 | 90 个 `.rs` 文件（44,594 行，`src/` 目录 wc -l 口径） |
 | 内置工具 | 37 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 实测 518 个通过（516 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 测试 | 实测 538 个通过（536 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
 | 顶层模块 | 13 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |

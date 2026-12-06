@@ -16,9 +16,6 @@ use serde::{Deserialize, Serialize};
 
 // ---- 常量 ----
 
-/// `.env` 文件中 API Key 的键名
-const ENV_KEY_NAME: &str = "DEEPSEEK_API_KEY";
-
 /// 环境变量中 base_url 的键名（优先级高于 config.toml）
 const ENV_BASE_URL: &str = "DEEPSEEK_BASE_URL";
 

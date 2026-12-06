@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::store::{KbStats, mastery_stage, stage_name};
+use super::store::KbStats;
 
 /// 终端 Bento（Unicode 框线 + ANSI 色，2×3 格）
 pub fn render_terminal(stats: &KbStats) -> String {

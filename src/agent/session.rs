@@ -332,7 +332,7 @@ impl AgentSession {
             }
             let mut final_text = String::new();
             let mut tool_calls: Vec<ToolCallData> = Vec::new();
-            let mut choice_message_tool_calls: Option<Vec<crate::api::ResponseToolCall>> = None;
+            let choice_message_tool_calls: Option<Vec<crate::api::ResponseToolCall>>;
             let mut raw_response_calls: Vec<crate::api::ResponseToolCall> = Vec::new();
 
             // 2a. 每 5 轮展示进化建议

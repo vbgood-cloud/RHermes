@@ -854,6 +854,8 @@ pub(crate) struct StreamChoice {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct StreamDelta {
+    /// OpenAI 流式首包会带 role，当前不需要
+    #[allow(dead_code)]
     pub role: Option<String>,
     pub content: Option<String>,
     #[serde(default)]
@@ -868,6 +870,8 @@ pub(crate) struct StreamToolCall {
     pub index: i32,
     #[serde(default)]
     pub id: Option<String>,
+    /// OpenAI tool_call 的 type 字段（恒为 "function"），当前不需要
+    #[allow(dead_code)]
     #[serde(rename = "type")]
     pub call_type: Option<String>,
     #[serde(default)]

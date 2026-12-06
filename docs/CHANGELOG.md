@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+### 变更
+- **编译告警清零（26 → 0）**：删除死代码 `OutboundMessage` / `collect_files` / `map_mcp_log_level` / `ENV_KEY_NAME` 与 TUI 未用字段，协议兼容字段（Telegram/OpenAI 流式）标注 `#[allow(dead_code)]`，子命令枚举改 `pub` 修复私有类型泄漏；测试专用 `urlencoding` 加 `cfg(test)`。
+- **文档同步**：`AGENTS.md`/`README.md` 测试计数修正为 538（536 lib + 2 集成）；D26 §8 改为 v0.8.5 留档并更新「下一步」。
+
 ## v0.8.6 — 2026-12-06
 
 ### 修复

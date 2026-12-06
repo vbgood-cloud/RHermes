@@ -146,8 +146,6 @@ pub fn build_svg(snapshot: &GraphSnapshot, stats: &KbStats) -> String {
         let color = STAGE_COLORS[stage as usize];
         let bg = STAGE_BG[stage as usize];
         let text_color = STAGE_TEXT[stage as usize];
-        let label = escape(&n.name);
-        let summary = escape(&n.summary);
         let stage_txt = stage_name(stage);
         // 标题同时显示历史掌握度与当前有效掌握度，遗忘时清晰可见
         let title = if n.effective_mastery != n.mastery {

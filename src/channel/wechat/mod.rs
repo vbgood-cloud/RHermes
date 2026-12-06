@@ -937,6 +937,7 @@ impl Channel for WeChatChannel {
     }
 }
 
+#[cfg(test)]
 /// 简单 URL 编码（只编码必要字符）
 fn urlencoding(input: &str) -> String {
     let mut result = String::with_capacity(input.len());

@@ -37,13 +37,3 @@ impl InboundMessage {
     }
 }
 
-/// 出站消息（Agent 回复）
-#[derive(Debug, Clone)]
-pub struct OutboundMessage {
-    /// 目标通道名
-    pub channel: String,
-    /// 目标会话 ID
-    pub chat_id: String,
-    /// 回复内容
-    pub content: String,
-}

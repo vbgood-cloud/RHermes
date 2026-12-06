@@ -32,12 +32,12 @@
 8. `/model` 类模式：modes 下拉出现 provider 列表，切换生效
 9. 折叠长会话：compaction_update 事件在客户端可见（需客户端声明 session.compaction）
 
-## §8 发版流程 v0.8.5（等另一会话完成后执行）
+## §8 发版流程（v0.8.5 留档，已执行）
 
-前置：另一会话（agent 核心 + CI/secrets 流，+349 行 WIP）已提交；工作区除其提交外干净。
+以下为 v0.8.5 当时的发版步骤，已完成留档；v0.8.6 沿用同一流程。
 
 1. `git log` 确认其提交落在 D26 提交（bdb7c9c/81a428f/76746df）之上；有冲突按其后状态调整文档
-2. 全量回归：工作区外跑 `cargo test --lib`（预期 ≥520 全过）
+2. 全量回归：工作区外跑 `cargo test --lib`（预期 ≥536 全过）
 3. TCK 终验：第五轮结果若已绿且其改动不影响 acp 路径则沿用；否则重跑一轮
 4. CHANGELOG：`## 未发版（v0.8.4 后）` → `## v0.8.5 — <日期>`
 5. release 构建 + 部署 `e:\ai\new\`（taskkill 双斜杠语法注意）
@@ -52,7 +52,7 @@
 - **2026-12-05 复核（v0.8.5 部署产物）**：`initialize` 返回 `loadSession=true`、`promptCapabilities` 全 false、`mcpCapabilities.http/sse=false`；`session/new` 正常返回 sessionId + 13 条 AvailableCommands + `modes=magpie`；stdin EOF 后进程 0 秒退出。TCK 复测与 Zed 实机清单仍未执行。
 - **2026-12-05 补口（P2 收尾）**：`on_usage` 映射 `UsageUpdate`（used=本轮 `prompt_tokens`，size=`[context].window_tokens`；窗口未知或 tokens 全 0 时跳过，不虚构 cost）；`session/load` 把同一份持久化历史先经 `AgentSession::seed_history` 回灌 Context、再回放客户端 UI，load 后的 prompt 接着历史对话继续。新增 5 项单测（3 sink / 2 seed）。
 - **2026-12-05 发版**：提交 `ac5082a chore(release): v0.8.5 — D26 ACP Agent 模式`，tag `v0.8.5` 已推送 origin；release 部署 `e:\ai\new\rhermes.exe`（SHA256 `BE1A77985C6E151485C822DC0B8DE1A05456B73F8F0EAD8B00DC18C431384ED1`）。
-- **2026-12-06 补丁版 v0.8.6**：`Cargo.toml` 版本 0.8.6（v0.8.5.1 不符合 Cargo/SemVer 三段式约束，改补丁号）；dispatch 串行修复（见下条）随补丁版发布；release 重新构建并部署 `e:\ai\new\rhermes.exe`（SHA256 `4AF4E8A3E73EA11F108D585684F7D645A8C3A66F359F580E915DDC8B3F645BBC`），提交 `chore(release): v0.8.6` + tag `v0.8.6` 推送 origin。
+- **2026-12-06 补丁版 v0.8.6**：`Cargo.toml` 版本 0.8.6（v0.8.5.1 不符合 Cargo/SemVer 三段式约束，改补丁号）；dispatch 串行修复（见下条）随补丁版发布；release 重新构建并部署 `e:\ai\new\rhermes.exe`（编译告警清理后重建，SHA256 `E879D19016C90D72C914E8AC25191F0260D5D40BDD7806D93CCE88CBD0E184C9`），提交 `chore(release): v0.8.6` + tag `v0.8.6` 推送 origin。
 - **TCK 第六轮（部署产物，`--timeout 120`）**：测试级 **64 passed / 25 failed / 61 skipped**（32m24s，上一轮 56/35/59）；需求级 59 PASS / 25 FAIL / 50 SKIPPED。**25 个失败测试全部是 `AgentTimeout`，无断言/协议失败**——本地 magpie 网关反复 `error decoding response body`、单次重试约 60s 超预算。失败集中在 CANCEL/CLIENTCAP/CURSOR/PERM/PROMPT-003/SUBAGENT 组。证据：`docs/evidence/D26-tck/{tck.log.txt,report.json,summary.md}`。
 - **第六轮定向复跑与根因修复（dispatch 串行）**：`-k` 定向复跑暴露全量超时掩盖的真实缺陷——ACP-CANCEL-001 回 `end_turn` 而非 `cancelled`，CLIENTCAP-002/PERM-001/PERM-002/PROMPT-003 超时。根因：SDK dispatch loop 逐条串行（handler 完成前不处理下一条），而 `session/prompt` 处理器在 dispatch 内 await 整轮 Agent Loop → `session/cancel` 通知与 `session/request_permission` 应答都无法入队。修复：prompt 处理器只装配 worker，回合等待移入 `cx.spawn` 后台任务（`TurnEnd` 归一 + `prompt_stop_reason()`，4 项单测；全量 536 单测通过）。修复后定向复测 **CANCEL-001/002、CLIENTCAP-001/002/003、PERM-001/002 全 PASS**；随后全量重跑 **72 passed / 0 failed / 78 skipped（需求级 67 PASS / 0 FAIL / 67 SKIPPED，verdict conformant；跳过均为未声明能力）**。证据：`docs/evidence/D26-tck/report-fix-*.json`、`tck-fix-*.log.txt`。
 - **Zed 1.29.3 实测（部分）**：`agent_servers` custom 接入成功，initialize 协商到 `fs_read/fs_write/terminal/compaction=true`，客户端下发 context7 MCP（stdio）接入 2 个工具；**流式回复、modes=magpie 通过**；模型已发起 `read_file` 但文件写入/命令权限/取消/load/折叠因网关抖动与桌面会话中断未闭环（截图 `docs/evidence/D26-tck/zed-0*.jpg`）。
@@ -64,7 +64,7 @@
 - **第二轮教训**：修复后重跑反而 28 失败——第一轮 killpg bug 导致 **24 个 agent 进程泄漏**，锁死 exe 使重 build 静默失败，TCK 测的是旧二进制。修复=清进程 + 校验 exe 时间戳 + 线上三探（agentInfo / data.sessionId / stdin 关闭 8s 内退出）。
 - **第三轮**：EOF 快速退出修复后重跑——6 项确认转绿（CLIENTCAP-006/009、ERROR-003/004、INIT-004、SESSION-006），但 killpg 级联仍出现（原因：`on_close` 在排空之后才触发，与「等 EOF 中止在途 prompt」循环等待）→ **第四轮修复：prompt 处理器直接 select `conn.incoming_closed()`**（EOF 即刻 abort 本轮）。
 - **第五轮（StdinEofWatch 终版）**：第四轮发现 `incoming_closed()` 仍要等排空——与在途 prompt 互等死锁。终版方案：**自定义 `StdinEofWatch`（std::io::Read 包装 stdin，读到 0 字节即点亮 shutdown watch）注入 `ByteStreams::new(stdout, stdin)`**，脱离 SDK 关闭原语。实测：回合进行中关 stdin → **0 秒退出**。第五轮结果 56 通过 / 35 失败 / 59 跳过，**killpg 级联 = 0**；剩余失败全部定性为环境因素：① 本地 LLM 网关 magpie 抖动（`error decoding response body` + 重试导致回合 >85s 无首行输出 → `AgentTimeout`，CLIENTCAP-006..009/PROMPT-003/CURSOR/SUGGEST 组）；② 取消测试与快模型的时序竞态（CANCEL-001 响应 arrived 后 0.1s 超时窗）；③ SESSION-004 stdio MCP 子进程 spawn 受 ④ 限制；④ SUBAGENT 组依赖「暴露子会话」的能力（未实现，CAPABILITY 层不影响协议正确性）。**结论：协议实现本身无违规；TCK 实验版 + 抖动网关 + DSH 管道限制三重环境因素叠加，本机无法达到全绿。发版前在稳定 LLM 端点上复测 TCK。**
-- **下一步**：TCK 兼容测试（若 SDK TCK 可用）→ Zed 实测指引 → 文档收口（AGENTS/CLAUDE/README/CHANGELOG）→ 发版 v0.8.4（tag + `e:\ai\new\` 部署）。
+- **下一步（2026-12-06 起）**：Zed §7 清单 3–7/9 在正常桌面会话下复跑；按需补可选协议能力（`session/list|resume|close` 等，TCK SKIPPED 项）；已知边界 a/b/d/e 逐项收口。
 
 ## 0. 背景与调研结论
 

@@ -197,7 +197,7 @@ pub enum CommonCommands {
 }
 
 #[derive(Subcommand)]
-enum ConfigCommand {
+pub enum ConfigCommand {
     /// 生成带注释的配置模板
     Init {
         /// 输出路径（默认 config.toml）
@@ -211,7 +211,7 @@ enum ConfigCommand {
 }
 
 #[derive(Subcommand)]
-enum McpCommand {
+pub enum McpCommand {
     /// 🛠 交互式配置 MCP（添加/管理 MCP Server）
     Setup,
     /// 📋 列出已配置的 MCP Server
@@ -232,7 +232,7 @@ enum McpCommand {
 }
 
 #[derive(Subcommand)]
-enum GatewayCommand {
+pub enum GatewayCommand {
     /// 🛠 交互式配置 Gateway（通道选择 + 参数设置）
     Setup,
     /// ▶ 启动 Gateway 守护进程
@@ -249,7 +249,7 @@ enum GatewayCommand {
 }
 
 #[derive(Subcommand)]
-enum GatewayChannelCommand {
+pub enum GatewayChannelCommand {
     /// 列出所有通道及其启用状态
     List,
     /// 启用指定通道
@@ -265,7 +265,7 @@ enum GatewayChannelCommand {
 }
 
 #[derive(Subcommand)]
-enum DebugCommand {
+pub enum DebugCommand {
     /// 导出调试报告
     Export {
         /// 会话 ID（留空自动使用最近的 session.json）
@@ -327,7 +327,7 @@ async fn handle_common_command(
     cmd: CommonCommands,
     config_path: &Path,
     _needs_init: bool,
-    resume: bool,
+    _resume: bool,
 ) {
     match cmd {
         CommonCommands::Init => {

@@ -111,7 +111,13 @@ impl Curator {
             let states = self.scan_skill_states();
             overrides = self.judge_overrides(&states).await;
         }
-        self.run_inner(overrides)
+        let report = self.run_inner(overrides);
+        tracing::debug!(
+            "Curator: model={}, 观察窗口 {:?}",
+            self.config.api.model,
+            self.created_at.elapsed()
+        );
+        report
     }
 
     /// 判断层批量评估（一次 fan-out 调用覆盖全部技能）

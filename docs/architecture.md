@@ -462,7 +462,7 @@ rhermes                       # TUI
 | ~~Repair 的 Flatten 工序~~ | `agent/repair.rs` | ✅ **v0.8.1 已接生产**：repair_with_api 对含 dot-key 的参数自动 unflatten（RestoredNested），配 2 条单测 |
 | `ApiEvent::Thinking` / `ProviderMeta` | `provider/transport.rs` | ⚠️ 有消费者无生产者（读到的值进了空块） |
 | `DeepSeekClient` | `api/mod.rs:494` | ⚠️ 死代码，与 `provider::DeepSeekTransport` 重复 |
-| `OutboundMessage` | `channel/types.rs:38` | ⚠️ 定义后零引用 |
+| ~~`OutboundMessage`~~ | ~~`channel/types.rs`~~ | ✅ 已随编译告警清理批次删除（零引用） |
 | ~~`ProviderEntry.weight`~~ | `provider/pool.rs` | ✅ 已生效：平滑加权轮询读取该权重（`[providers.<name>].weight` 可配，缺省主 10 / 备 1） |
 | ~~Web 通道~~ | — | ✅ **v0.8.2 已整体删除**（半成品、无调用方；如需浏览器端可基于 gateway 重建） |
 | QQ 通道状态 | `channel/qq/mod.rs:542` | ✅ 已修：`state_connected()` 基于 ChannelState 如实反映（配单测） |

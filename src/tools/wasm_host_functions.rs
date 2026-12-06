@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use extism::{Function, PTR, UserData, Val, ValType};
+use extism::{Function, PTR, UserData, Val};
 
 /// Host Functions 权限配置
 #[derive(Debug, Clone)]

@@ -720,14 +720,13 @@ pub fn stats(conn: &Connection, tid: i64, review_floor: i64) -> rusqlite::Result
         params![tid],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
     )?;
-    let (steps, today_steps, quiz_today): (i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*), SUM(date(created_at) = date('now')), 0 FROM sessions WHERE topic_id = ?1",
+    let (steps, today_steps): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), SUM(date(created_at) = date('now')) FROM sessions WHERE topic_id = ?1",
         params![tid],
         |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, Option<i64>>(1)?.unwrap_or(0),
-                r.get::<_, i64>(2)?,
             ))
         },
     )?;

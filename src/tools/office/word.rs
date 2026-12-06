@@ -186,7 +186,7 @@ impl Tool for WriteDocx {
         let abs = check_workspace(&path).map_err(ToolError::ExecutionFailed)?;
 
         let result = tokio::task::spawn_blocking(move || -> Result<usize, String> {
-            use docx_rs::{Docx, Paragraph, Run};
+            use docx_rs::{Docx, Paragraph};
 
             let mut docx = Docx::new();
             let mut para_count = 0;
