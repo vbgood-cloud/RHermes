@@ -23,6 +23,7 @@
 | 主题 | 文档 |
 |------|------|
 | 全局架构 / 分层 / 数据流 / 命令树 | `../architecture.md` |
+| **ACP 使用教程（Zed / JetBrains / Neovim / Emacs / VS Code 接入与排查）** | `../acp-guide.md` |
 | 护栏与修复管线 | `../guardrails.md` |
 | 知识库学习（用户指南 / 间隔复习 / 导入导出 / 大文件） | `../learn-user-guide.md` · `../learn-spaced-review.md` · `../learn-export-import.md` · `../learn-largefile.md` |
 | 微信 / 企业微信接入 | `../wechat-setup.md` |

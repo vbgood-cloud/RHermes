@@ -3,9 +3,10 @@
 ## Unreleased
 
 ### 新增
-- **MCP 工具列表热刷新（无需重启）**：`McpAdapter` 新增 `watch` 广播，收到 `notifications/tools/list_changed` 刷新后推送新快照；`full_registry` 为每个 Server 派生同步任务，把新增/删除/变更的工具直接 `upsert`/`remove` 进 `ToolRegistry`（注册表改为内部可变、克隆共享同一工具表）。后续 `all_tool_defs()`、`tool_list_prompt()` 与会话请求即时看到新工具，无需重启进程。
+- **codeg 接入（ACP）**：新增 `integrations/codeg/`——极小 uvx 包 `rhermes-acp`，把 stdio 原样转发给部署目录的 `rhermes.exe acp`（codeg 自定义 Agent 仅支持 npx / uvx / binary 分发，无法直接填本地命令）。构建后端用 uv 自带 `uv_build`，不联网、不污染部署目录；实测 `uvx --from E:/ai/new/acp-shim rhermes-acp --version` → `0.8.6`，经转发器的 `initialize` 握手返回 `agentInfo: RHermes 0.8.6`。codeg 内注册步骤（Settings → Agents → Add custom agent）见 `integrations/codeg/README.md`。：`McpAdapter` 新增 `watch` 广播，收到 `notifications/tools/list_changed` 刷新后推送新快照；`full_registry` 为每个 Server 派生同步任务，把新增/删除/变更的工具直接 `upsert`/`remove` 进 `ToolRegistry`（注册表改为内部可变、克隆共享同一工具表）。后续 `all_tool_defs()`、`tool_list_prompt()` 与会话请求即时看到新工具，无需重启进程。
 - **MCP resources 包装为工具**：每个支持 `resources/list` 的 Server 自动注册 `mcp__<server>__list_resources`（无参）与 `mcp__<server>__read_resource`（必填 `uri`）；`resources/read` 多段内容按 uri/mime 分段输出，`blob` 资源输出 base64 长度占位而非丢弃。进程级 MCP 与 ACP 会话级 MCP 均接入，与 Server 自有同名工具冲突时跳过不覆盖。
 - **会话/ACP 工具可见性**：`select_tools` 拆出 `select_tools_with(registry)`，白名单过滤时始终纳入 `mcp__*`；ACP 会话注册表改为 `ToolRegistry::with_fallback(base)`，本会话只覆盖 fs/terminal 代理工具，MCP 热刷新与会话级 MCP 工具都能实时进入 LLM tools。
+- **ACP 使用教程**：新增 `docs/acp-guide.md`——按 Zed / JetBrains 系 / Neovim(CodeCompanion) / Emacs(agent-shell) / VS Code(ACP Client) / codeg 六类客户端给出可直接粘的配置片段、入口操作与日志位置，并附 12 项验收清单、故障排查表与已知限制；同步修正 D26 §7 中过期的 Zed `agent.agents` 配置形状为 `agent_servers`。
 - **测试**：新增 15 项单测（注册表 3 / MCP 资源与热同步 11 / 工具筛选 1）；`cargo test` 551 单测 + 2 集成全绿，编译告警保持 0。
 
 ### 修复

@@ -60,6 +60,8 @@ rhermes gateway stop            # 停了
 
 # ACP Agent 模式（D26）— 被 Zed / JetBrains / Neovim 等 ACP 客户端经 stdio 拉起，无需手动运行
 rhermes acp
+                                 # 各 IDE 配置见 docs/acp-guide.md
+                                 # 被 codeg 调用：见 integrations/codeg/README.md（uvx 转发器）
 
 # 知识库学习模式
 rhermes                         # TUI 里 /learn <文档或目录> 建库学习
@@ -222,6 +224,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 |--------|--------|
 | 全局架构、分层、数据流、命令树 | [docs/architecture.md](docs/architecture.md) |
 | 单模块纵深（调度器/插件/MCP/Provider/判断层/Gateway/通道） | [docs/modules/](docs/modules/README.md) |
+| **ACP 使用教程（Zed / JetBrains / Neovim / Emacs / VS Code）** | [docs/acp-guide.md](docs/acp-guide.md) |
 | 功能清单 | [FEATURES.md](FEATURES.md) |
 | 护栏与修复管线 | [docs/guardrails.md](docs/guardrails.md) |
 | `/learn` 知识库学习 | [docs/learn-user-guide.md](docs/learn-user-guide.md) |

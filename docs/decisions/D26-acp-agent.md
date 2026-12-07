@@ -5,21 +5,24 @@
 
 ## §7 Zed 实测指引（人工验证清单）
 
-**接入**：Zed ≥ 某版本内置 ACP 支持（官方文档 agentclientprotocol.com/clients/zed）。settings.json 中把自定义 agent 指向本仓库部署产物（以官方文档为准的配置形状）：
+**接入**：Zed 原生内置 ACP 支持（官方文档 agentclientprotocol.com/clients/zed）。settings.json 中把自定义 agent 指向本仓库部署产物：
 
 ```jsonc
-// Zed settings.json（形状示意，字段以 Zed 当版文档为准）
+// Zed settings.json（1.29+ 实际形状；旧稿写的 agent.agents 已废弃）
 {
-  "agent": {
-    "agents": {
-      "RHermes": {
-        "command": "E:\\ai\\new\\rhermes.exe",
-        "args": ["acp"]
-      }
+  "agent_servers": {
+    "RHermes": {
+      "type": "custom",
+      "command": "E:\\ai\\new\\rhermes.exe",
+      "args": ["acp"],
+      "env": {}
     }
   }
 }
 ```
+
+> 入口操作、其余 IDE（JetBrains / Neovim / Emacs / VS Code）的配置与完整排查流程，见
+> [`../acp-guide.md`](../acp-guide.md)。
 
 **清单**（每项过=✓）：
 1. Agent 面板出现 RHermes，初始化无错（stderr 无协议污染）
