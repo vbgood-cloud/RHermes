@@ -13,4 +13,12 @@ pub mod transport;
 
 pub use adapter::McpAdapter;
 pub use adapter::McpAdapterManager;
+pub use adapter::McpResourceInfo;
+pub use adapter::McpResourceSource;
+pub use tool_wrapper::McpListResourcesTool;
+pub use tool_wrapper::McpReadResourceTool;
 pub use tool_wrapper::McpRemoteTool;
+pub use tool_wrapper::plan_tool_sync;
+pub use tool_wrapper::register_resource_tools;
+pub use tool_wrapper::server_tool_short_names;
+pub use tool_wrapper::sync_server_tools;

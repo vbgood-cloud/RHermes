@@ -1,22 +1,23 @@
 # RHermes × OMNIRoute 性能适配方案
 
-> **📌 实施进度复核（对照 v0.7.27 代码）**
+> **📌 实施进度复核（对照 v0.8.6 代码）**
 >
-> 本文档写于「改造前」。复核结果：**P1 的两项数据结构改动（改动 1、2）与 P2 的「思考强度推断」已落地**，
-> 但**最关键的「思考流分发」（P1 改动 3）仍是空实现** —— `ApiEvent::Thinking` 至今**没有生产者**，思考流到不了界面。
+> 本文档写于「改造前」。复核结果：**P1 的两项数据结构改动（改动 1、2）、「思考流分发」（P1 改动 3）与 P2 的「思考强度推断」均已落地** ——
+> `transport.rs` 已把非空 `reasoning_content` 分发为 `ApiEvent::Thinking`，SessionRouter 与 TUI 均有消费。
+> **仍未实现**：「模型动态路由」；`ApiEvent::ProviderMeta` 已由 transport 在流结束前发送（仅 TUI 直连通道消费，SessionRouter 路径仍丢弃）。
 > 下方各节已按代码现状标注：✅ 已实现 / 🟡 部分实现 / ❌ 未实现。
 
 ## 一、当前状态（已对照代码核实）
 
-| 维度 | RHermes 现状（v0.7.27） | OMNIRoute 实测能力 |
+| 维度 | RHermes 现状（v0.8.6） | OMNIRoute 实测能力 |
 |------|-------------|-------------------|
 | 协议 | OpenAI 兼容（`DeepSeekTransport` 统一处理） | ✅ OpenAI 兼容 `/v1/chat/completions` |
-| 流式 | ✅ SSE；`StreamDelta` **已含** `reasoning_content` 字段，但 transport **未分发**（空块，见 P1-3） | ✅ 返回 `reasoning_content` + `cached_tokens` + 路由元数据 |
+| 流式 | ✅ SSE；非空 `reasoning_content` **已分发**为 `ApiEvent::Thinking`（`transport.rs:248-256`） | ✅ 返回 `reasoning_content` + `cached_tokens` + 路由元数据 |
 | 模型 | 通过 `config.api.model` 固定；`transport.set_model()` 可热切换 | 130+ 模型，含 `auto/*` 自动路由族 |
 | Thinking 控制 | 🟡 **`ChatRequest.reasoning_effort` 已有**；`session.rs` 按消息特征自动推断（非按任务类型选模型） | ✅ 支持 `reasoning_effort` (low/medium/high/xhigh) |
 | 前缀缓存 | ✅ 三段式 Context 设计 | 网关层无缓存（两次相同 prompt 均未命中）→ **缓存红利完全在 RHermes 自己的前缀缓存上** |
 | 缓存可见性 | 🟡 `Usage` **已含** `cached_tokens` / `reasoning_tokens` / `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，但**无消费方展示** | ✅ 返回 `usage.cached_tokens` 字段 |
-| 模型路由元数据 | 🟡 `ApiEvent::ProviderMeta` **枚举已定义、TUI 有渲染分支**，但 transport 未解析响应尾注 → **无生产者** | ✅ 响应尾注 `x-omniroute-model/provider/latency-ms/cost` |
+| 模型路由元数据 | 🟡 `ApiEvent::ProviderMeta` transport 已解析响应尾注（`transport.rs:207-213`）并在流结束前发送；TUI 有渲染分支，但 SessionRouter 路径 `session.rs:542` 丢弃、`EventSink` 无 `on_provider_meta` → **仅 TUI 直连通道可用** | ✅ 响应尾注 `x-omniroute-model/provider/latency-ms/cost` |
 
 ## 二、性能瓶颈定位（原始分析，仍然成立）
 
@@ -135,17 +136,14 @@ if let Some(ref reasoning) = choice.delta.reasoning_content {
 }
 ```
 
-**为什么这是最大缺口**：下游**早已就绪**——
-- 枚举已定义：`ApiEvent::Thinking(String)`（`api/mod.rs:473`）、`ApiEvent::ProviderMeta(ProviderMeta)`（`:475`）
-- 消费端已就绪：`agent/session.rs:487` 会把 `Thinking` 累积进 `thinking_buf`；`tui/mod.rs:840` 有渲染分支；
-  `tui/mod.rs:843` 已会读 `ProviderMeta` 的 `routed_model`/`latency_ms`，并受 `/thinking` 命令开关控制（`tui/mod.rs:295`）
-- 唯独 **transport 不发** → 整条链路上游断流，`Thinking` / `ProviderMeta` 属「有消费者、无生产者」的死链路。
+**当前状态（对照 v0.8.6）**——下游与上游大部分已接通：
+- ✅ 思考流：`transport.rs:248-256` 分发 `ApiEvent::Thinking`；`agent/session.rs:511` 累积进 `thinking_buf`；TUI 直连通道 `tui/mod.rs:962` 累积进 `thinking_buffer`（Done 时一次性展示）。
+- ✅ `ProviderMeta`：尾注解析（`transport.rs:207-213`）后，流结束前、`Done` 之前只要任一字段存在就发送（`transport.rs:330-339`）；TUI 直连通道 `tui/mod.rs:967` 更新状态栏。
+- ⚠️ SessionRouter 路径 `agent/session.rs:542` 仍直接丢弃 `ProviderMeta`，`EventSink` 也无 `on_provider_meta` —— 渠道侧看不到路由元数据。
 
-**另需修复（精确清单）**：
-- `agent/session.rs:510`：`Ok(Some(ApiEvent::ProviderMeta(_))) => {}` —— **直接丢弃**。且 `EventSink` trait（`event_sink.rs:16-26`）目前**没有** `on_provider_meta` 方法，所以要点亮状态栏需**新增 trait 方法 + 两个实现**（TuiSink / ChannelSink）。
-- `tui/mod.rs:840`：`ApiEvent::Thinking(text) => { /* 注释说累积，实际空实现 */ }` —— 若走 TUI 直连通道，需补 `self.thinking_buffer.push_str(&text)`。
-  （注：**router 路径下** `session.rs:487` 已把思考流累积进 `thinking_buf` 并在首次正文/结束时经 `self.sink.on_chunk(&format_thinking_block(..))` 转发，此路径无需改。）
-- **`ProviderMeta` 的解析**：transport 里**完全没有**解析响应尾注 `x-omniroute-model/provider/latency-ms/cost` 的代码 —— 这是 `ProviderMeta` 无生产者的根因。
+**仍需修复（精确清单）**：
+- `agent/session.rs:542`：`Ok(Some(ApiEvent::ProviderMeta(_))) => {}` —— **直接丢弃**。且 `EventSink` trait 目前**没有** `on_provider_meta` 方法，要点亮状态栏需**新增 trait 方法 + 两个实现**（TuiSink / ChannelSink）。
+  TUI 直连通道的状态栏分支（`tui/mod.rs:967`）已就绪，只等事件到来。
 
 **收益**：思考流可独立呈现，不混入正文；路由元数据可在状态栏展示。
 
@@ -191,7 +189,7 @@ if let Some(ref reasoning) = choice.delta.reasoning_content {
 
 **下一步最小动作（按性价比排序）**：
 1. **补 `transport.rs` 的 `reasoning_content` 分发**（3 行代码）→ 立刻点亮 `/thinking` 思考流展示
-2. **修 `tui/mod.rs:840` 空实现 + `session.rs:510` 丢弃 ProviderMeta** → 打通已有的消费端
+2. **`session.rs:542` 不再丢弃 ProviderMeta + `EventSink` 补 `on_provider_meta`** → 打通渠道侧消费端（transport 发送与 `tui/mod.rs:962` 的 Thinking 空实现已修）
 3. 解析 `x-omniroute-*` 尾注 → 产出 `ProviderMeta` → 状态栏显示路由/延迟
 4. 在 `Usage` 消费处（如 `tui/stats`）展示 `cached_tokens` → 让缓存命中率可见
 5. 扩展 `infer_reasoning_effort` → 同时决定 model（P2）

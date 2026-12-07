@@ -8,13 +8,13 @@
 
 | 文档 | 模块 | 文件 / 行数 | 一句话 |
 |------|------|:---:|------|
-| [`scheduler.md`](scheduler.md) | `src/scheduler/` | 1 / 219 | cron 定时跑 Agent 任务并推送到通道（仅 Gateway 模式） |
-| [`plugin.md`](plugin.md) | `src/plugin/` | 4 / 733 | 统一插件系统：Extism Wasm 沙盒 + SKILL.md，经 `run_plugin` 调用 |
-| [`mcp.md`](mcp.md) | `src/mcp/` | 8 / 1,832 | MCP 客户端：stdio / SSE / Direct 三传输，工具名 `mcp__<server>__<tool>` |
-| [`provider.md`](provider.md) | `src/provider/` | 4 / 1,201 | `Transport` trait + ProviderPool（熔断 + 加权轮询，weight 可配） |
-| [`judge.md`](judge.md) | `src/judge/` | 3 / 705 | Jev 判断层（D18）：fan-out 结构化判断，**失败一律回退** |
-| [`gateway.md`](gateway.md) | `src/gateway/` | 2 / 817 | 无 TUI 守护进程：多通道常驻 + 调度器 + 状态文件 |
-| [`channel.md`](channel.md) | `src/channel/` | 11 / 4,756 | `Channel` trait + `ChannelManager`；五通道成熟度实测表 |
+| [`scheduler.md`](scheduler.md) | `src/scheduler/` | 1 / 237 | cron 定时跑 Agent 任务并推送到通道（仅 Gateway 模式） |
+| [`plugin.md`](plugin.md) | `src/plugin/` | 4 / 777 | 统一插件系统：Extism Wasm 沙盒 + SKILL.md，经 `run_plugin` 调用 |
+| [`mcp.md`](mcp.md) | `src/mcp/` | 8 / 2,737 | MCP 客户端：stdio / SSE / Direct 三传输，工具名 `mcp__<server>__<tool>`；`tools/list_changed` 热刷新 + resources 工具 |
+| [`provider.md`](provider.md) | `src/provider/` | 4 / 1,649 | `Transport` trait + ProviderPool（粘性优先 + 熔断 + 加权轮询，weight 可配） |
+| [`judge.md`](judge.md) | `src/judge/` | 3 / 728 | Jev 判断层（D18）：fan-out 结构化判断，**失败一律回退** |
+| [`gateway.md`](gateway.md) | `src/gateway/` | 2 / 918 | 无 TUI 守护进程：多通道常驻 + 调度器 + 状态文件 |
+| [`channel.md`](channel.md) | `src/channel/` | 11 / 4,742 | `Channel` trait + `ChannelManager`；五通道成熟度实测表 |
 
 > 上表「文件 / 行数」随代码变化，**权威数字见 [`../codegraph.md`](../codegraph.md)**（自动生成）。
 

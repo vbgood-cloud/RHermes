@@ -1,6 +1,6 @@
 # 定时任务调度器（`src/scheduler/`）
 
-> 1 个文件 · 218 行 · 仅在 **Gateway 模式**下启用（TUI 模式不启动调度器）。
+> 1 个文件 · 237 行 · 仅在 **Gateway 模式**下启用（TUI 模式不启动调度器）。
 > 代码：`src/scheduler/mod.rs` · 配置：`[scheduler]`（`core/config.rs::SchedulerConfig`）
 
 ## 职责

@@ -1,6 +1,6 @@
 # 统一插件系统（`src/plugin/`）— P28
 
-> 4 个文件 · 729 行。`Plugin` 是比 `Tool` 更高级的抽象：带**描述符 / 来源 / 健康检查 / 热重载**。
+> 4 个文件 · 777 行。`Plugin` 是比 `Tool` 更高级的抽象：带**描述符 / 来源 / 健康检查 / 热重载**。
 > 代码：`plugin/mod.rs`（trait + Router + 全局单例 + 加载）· `plugin/types.rs`（类型）·
 > `plugin/extism_adapter.rs`（Wasm）· `plugin/skill_md_adapter.rs`（Markdown 技能）
 > 配置：`[wasm]`（plugins_dir / max_memory / timeout_ms）

@@ -6,7 +6,7 @@
 
 [![Rust 2024](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.3-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
+[![Version](https://img.shields.io/badge/version-0.8.6-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
 
 不满足于"又一个 AI 助手"。DeepSeek 前缀缓存压到极限、工具并行调度榨干 IO、自进化技能让 Agent 越长越强、Jev 判断层给高频决策降本增效——用 Rust 写的，就该零妥协。
 
@@ -20,7 +20,7 @@
 | ⚡ **Token 省到极致** | 三段式 Context（Immutable Prefix + Append Log + Scratch），专为 DeepSeek 前缀缓存设计；压缩阈值 0.8、工具结果按工具分级截断 |
 | ⚖️ **Jev 判断层（D18）** | 高频结构化判断（记忆保存 / 技能巡检 / 修复可信度 / 学习反思 / 搜索预筛）接入 System One 决策模型——单次前向出校准概率，300ms 级；纯增益非硬依赖，失败自动回退启发式 |
 | 📚 **知识库学习模式** | `/learn` 一键进出：文档→知识图谱→引导式学习，带遗忘曲线复习（SM-2）、Bento 战绩面板、知识库导入导出，全通道可用 |
-| 🔧 **33 个内置工具** | 文件读写 / ripgrep 搜索 / PDF 解析 / Office 文档(Excel/Word/PPT) / 命令执行 / 子 Agent 委派 / 知识库 kb_* / Wasm 插件 / MCP 远程工具 |
+| 🔧 **37 个内置工具** | 文件读写 / ripgrep 搜索 / PDF 解析 / Office 文档(Excel/Word/PPT) / 命令执行 / 子 Agent 委派 / 知识库 kb_* / Wasm 插件 / 上下文折叠四工具 / MCP 远程工具（热刷新 + resources 工具） |
 | 🔌 **统一 Plugin 系统** | Plugin trait + PluginRouter：Extism Wasm 沙盒插件（host functions 权限网关）与 SKILL.md 技能插件同一入口 |
 | 🌐 **多渠道接入** | TUI 终端 / 微信个号 / 企业微信 / Telegram 稳定可用；QQ 已收尾（仅 gateway 模式，详见「渠道成熟度」） |
 | 🦾 **Provider 高可用** | 10 类 Provider + 熔断器（连续 3 次失败 / 30s 冷却）+ 主备自动切换，全走 OpenAI 兼容协议 |
@@ -58,6 +58,9 @@ rhermes gateway setup           # 配置频道向导
 rhermes gateway status          # 看状态
 rhermes gateway stop            # 停了
 
+# ACP Agent 模式（D26）— 被 Zed / JetBrains / Neovim 等 ACP 客户端经 stdio 拉起，无需手动运行
+rhermes acp
+
 # 知识库学习模式
 rhermes                         # TUI 里 /learn <文档或目录> 建库学习
                                 # /learn /stop 退出；/summary 阶段总结
@@ -89,7 +92,7 @@ rhermes config check            # 检查配置有没有写对
 [ProviderPool] ← DeepSeek→OpenAI→Ollama… 主 provider 优先，熔断了在备选间轮转
     ↓  ↓  ↓
 [ToolDispatcher]      [MemorySystem]       [SkillEngine]
-  33 个内置工具            SQLite+FTS5          Markdown Playbook
+  37 个内置工具            SQLite+FTS5          Markdown Playbook
   · 文件 read/write/glob   三层记忆              自动进化
   · search_content         跨会话检索            成功率统计
   · run_command            用户画像              Curator 淘汰归档
@@ -100,7 +103,8 @@ rhermes config check            # 检查配置有没有写对
   · liteparse: parse_document / screenshot_document / check_document_complexity
   · kb_*: 知识库 8 件套（建库/追加/图谱/学习/测验/统计/列表/复位）
   · run_plugin ──→ Wasm 插件 / SKILL.md 技能插件（Extism 沙盒 + 权限网关）
-  · mcp__*     ──→ 远程 MCP Server 工具（stdio/SSE/Direct 三传输）
+  · mcp__*     ──→ 远程 MCP Server 工具（stdio/SSE/Direct 三传输；tools/list_changed 热刷新）
+  · mcp__<server>__list_resources / read_resource ──→ MCP resources 也包装为工具
     ↓
 [Judge] (D18) ← Jev 判断层：高频决策走结构化判断端点，非硬依赖、失败即回退
 ```
@@ -115,7 +119,7 @@ rhermes config check            # 检查配置有没有写对
 | **微信个号** | ✅ 稳定 | iLink Bot 扫码登录，收发/typing 全套 |
 | **企业微信** | ✅ 文本可用 | 智能机器人 **WebSocket 长连接**（API 模式，免回调）；⚠️ 打字机流式未接线，当前为一问一答 |
 | **Telegram** | ✅ 稳定 | Long Polling + MarkdownV2 + typing；**仅 gateway 模式注册** |
-| **QQ** | ✅ 已收尾 | 官方 Bot API：WSS 收 + REST 发、断线 Resume 恢复、状态上报；已进 setup 向导与配置模板（`[channels.qq]`）；仅 gateway 模式可用 |
+| **QQ** | ✅ 已收尾 | 官方 Bot API：WSS 收 + REST 发、断线 Resume 恢复、状态上报；已进 `gateway channel list|enable|disable` 与配置模板（`[channels.qq]`；`gateway setup` 向导暂未纳入）；仅 gateway 模式可用 |
 
 > TUI 模式与 gateway 模式注册的通道集合不同：TUI 只挂 TUI + 微信 + 企微；Telegram / QQ 需走 gateway。
 
@@ -127,7 +131,7 @@ rhermes config check            # 检查配置有没有写对
 |------|------|--------|
 | 语言 | Rust 2024 | 零成本抽象，不写 unsafe |
 | 异步 | tokio | 工具并发调度，JoinSet 一把梭 |
-| TUI | ratatui + crossterm | 终端下的 UI，不是凑合 |
+| TUI | ratatui 0.30 + crossterm + pulldown-cmark + syntect | 终端下的 UI，不是凑合 |
 | 搜索 | grep-regex + grep-searcher | Andrew Gallant 的 ripgrep 库，不多解释 |
 | 搜索引擎 | scraper | 手撕 Bing/DDG HTML，不用 API Key |
 | MCP 传输 | JSON-RPC stdio / SSE / Direct | 三种传输自动降级 |
@@ -136,6 +140,7 @@ rhermes config check            # 检查配置有没有写对
 | 插件沙盒 | extism | Wasm 插件 + host functions 权限网关 |
 | 二维码 | qrcodegen | 微信扫码登录，BMP 手撸 |
 | 判断层 | System One 兼容 API | 结构化判断（noul/choice/score），自托管兼容端点亦可 |
+| ACP | agent-client-protocol SDK | stdio JSON-RPC，被 Zed 等编辑器拉起（D26） |
 
 ---
 
@@ -173,26 +178,33 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 | 指标 | 值 |
 |------|:---|
-| 版本 | **v0.8.3**（2026-12-03 发布；历史 v0.8.0–v0.8.2 tag 已一并补推远端） |
-| 代码规模 | 90 个 `.rs` 文件（44,594 行，`src/` 目录 wc -l 口径） |
+| 版本 | **v0.8.6**（2026-12-06 发布；v0.8.4 / v0.8.5 / v0.8.6 tag 均已推送远端） |
+| 代码规模 | 95 个 `.rs` 文件（50,488 行，`src/` 目录 wc -l 口径） |
 | 内置工具 | 37 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 实测 538 个通过（536 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
-| 顶层模块 | 13 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
+| 测试 | 实测 554 个通过（552 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 顶层模块 | 14 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.8.3）
+### 近期亮点（v0.7.9 → v0.8.6）
 
-- **v0.8.3 后（未发版，v0.8.4 在途）**
+- **v0.8.6 后（未发版）**
+  - **MCP 工具热刷新 + resources 工具化**：`notifications/tools/list_changed` → `ToolRegistry::upsert/remove`（注册表内部可变、克隆共享），新增/删除/变更的工具无需重启即时进入 LLM tools；每个支持 `resources/list` 的 Server 自动获得 `mcp__<server>__list_resources` / `read_resource`；ACP 会话注册表改 `with_fallback(base)`，会话级 MCP 与热刷新新增工具实时可见
+  - 编译告警清零（26 → 0）
+- **v0.8.6（2026-12-06）**
+  - ACP 回合等待移出 SDK dispatch loop，修复 cancel 失效与权限自锁；全量 TCK 72 passed / 0 failed / 78 skipped（verdict conformant）
+- **v0.8.5（2026-12-05）**
   - **D26 ACP Agent 模式**：`rhermes acp` 子命令——官方 agent-client-protocol SDK，stdio JSON-RPC 服务器，可被 Zed / JetBrains / Neovim 等 ACP 客户端拉起：流式输出、工具调用可视化、fs/terminal 代理（编辑器 diff 呈现）、request_permission 分级权限闸门、mcpServers 接入、session/load 历史回放、modes=provider 切换（详见 [docs/decisions/D26-acp-agent.md](docs/decisions/D26-acp-agent.md)）
-
+  - 全局单例改会话作用域（`core/session_scope.rs`，ACP 多会话 cwd 隔离）；搜索/列表工具路径边界加固；自动记忆提炼真正执行 tool_calls；`all_tool_defs()` 与 system prompt 工具清单对齐注册表
+- **v0.8.4（2026-12-03）**
+  - 修复 Linux/macOS CI 长期红灯（Windows 专属路径断言补平台门控）；内部命名 ACP → BCP（上下文折叠四工具 `acp_status` → `bcp_status`，`/acp` → `/bcp`）
 - **v0.8.3（2026-12-03 发布）**
   - **D24 TUI Codex CLI 化 P1-P3**：23 命令统一注册表（`/skills` 为 `/skill` 别名）+ 未知命令建议、多行 composer（Shift+Enter 换行 / 粘贴 / 历史浏览 / 中文双宽软折行）、Codex 式命令面板、`/model use` 提供商选择弹窗、TUI 模式日志只写文件（修复盖屏）+ panic 自动恢复终端
   - **D23 Context 折叠账本**：billion-context 式可逆压缩（FoldBlock + compress/decompress/search_context/bcp_status 四工具 + 混合触发 + 缓存计量）
   - **`/model` 三合一**：`list`（★ 标当前）/ `use`（切换+熔断重置+粘性+持久化）/ `set`（换模型）；Provider 池**粘性调度**与流式重试、主备权重缺省修复（401 轮换故障根因）
-  - D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（setup 向导 + 配置模板 + 状态上报）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
+  - D21 TUI 渲染层升级（ratatui 0.30 + pulldown-cmark + syntect 高亮 + 渲染缓存）；D22 Portable 可移动性收口（运行时路径全部锚定 exe 目录）；P0/P1/P2 三轮修复：单测非确定性与 panic 修复、**QQ 通道收尾**（配置模板 + 状态上报 + `gateway channel list|enable`；`gateway setup` 向导未纳入）、**Provider 池加权轮询**接线、死代码/死依赖/编码残留清理
 - **v0.8.1–v0.8.2** 移除 GUI（v0.8.1）与 Web 通道（v0.8.2，不可用半成品、全仓库无调用方）
 - **v0.8.0** 移除教育版（edu P2P 教学班）：删除 `src/edu/`、rhermes-stu / rhermes-teacher 两个 bin 与 iroh 依赖族；`/learn` 知识库学习模式完整保留
 - **v0.7.28–40** 企业微信**智能机器人长连接**（D19 · API 模式）：主动 wss 连出、免公网回调、免 AES 加解密；`aibot_subscribe` 认证 + ping 30s 心跳 + 指数退避重连；旧 webhook/轮询链路整体删除；⚠️ 确诊网关按 **TLS 指纹**区别对待 → 必须 `native-tls`

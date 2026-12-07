@@ -1304,13 +1304,30 @@ impl Tool for WebSearch {
 ///
 /// 下载指定 URL 的内容并提取可读文本。
 pub struct WebFetch {
+    /// 按配置创建（可能经代理）
     http: reqwest::Client,
+    /// 显式直连客户端：代理不可用时回退
+    direct: reqwest::Client,
+    /// 配置启用的代理地址（None = 未启用代理）
+    proxy_url: Option<String>,
 }
 
 impl WebFetch {
-    pub fn new(http: reqwest::Client) -> Self {
-        Self { http }
+    pub fn new(http: reqwest::Client, direct: reqwest::Client, proxy_url: Option<String>) -> Self {
+        Self {
+            http,
+            direct,
+            proxy_url,
+        }
     }
+}
+
+/// 代理与直连都失败时的错误文案：显式点名代理地址并给出关闭开关
+fn proxy_fallback_error(proxy: &str, proxy_err: &str, direct_err: &str) -> String {
+    format!(
+        "请求失败：经代理 {proxy} 失败（{proxy_err}）；已回退直连仍失败（{direct_err}）。\
+若代理不可用，可在 config.toml 把 [proxy.rules] 的 web_fetch 设为 false 后重试"
+    )
 }
 
 #[async_trait]
@@ -1451,12 +1468,39 @@ impl Tool for WebFetch {
             .and_then(|v| v.as_u64())
             .unwrap_or(5000) as usize;
 
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(format!("请求失败: {e}")))?;
+        let resp = match self.http.get(&url).send().await {
+            Ok(resp) => resp,
+            Err(proxy_err) => match self.proxy_url.as_deref() {
+                // 代理已配置但请求失败（常见：代理进程退出、订阅节点失效）：
+                // 回退直连一次，避免整个 web_fetch 不可用；仍失败则两条错误都报。
+                Some(proxy) => {
+                    tracing::warn!(
+                        url = %url,
+                        proxy = proxy,
+                        error = %proxy_err,
+                        "web_fetch 代理请求失败，回退直连"
+                    );
+                    match self.direct.get(&url).send().await {
+                        Ok(resp) => {
+                            tracing::info!(url = %url, proxy = proxy, "web_fetch 直连回退成功");
+                            resp
+                        }
+                        Err(direct_err) => {
+                            return Err(ToolError::ExecutionFailed(proxy_fallback_error(
+                                proxy,
+                                &proxy_err.to_string(),
+                                &direct_err.to_string(),
+                            )));
+                        }
+                    }
+                }
+                None => {
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "请求失败: {proxy_err}"
+                    )));
+                }
+            },
+        };
 
         let status = resp.status();
         let content_type = resp
@@ -2449,11 +2493,19 @@ use crate::tools::ToolRegistry;
 
 /// 创建包含所有内置工具的注册表
 pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
+    // web_fetch：按代理规则创建主客户端，同时准备显式直连客户端用于回退
+    let fetch_proxy = if config.proxy.need_proxy("web_fetch") {
+        config.proxy.url.clone()
+    } else {
+        None
+    };
     let fetch_client = crate::core::http_client::create_proxied_client(
         &config.proxy,
         "web_fetch",
         std::time::Duration::from_secs(30),
     );
+    let direct_fetch_client =
+        crate::core::http_client::create_direct_client(std::time::Duration::from_secs(30));
     let command_proxy = if config.proxy.need_proxy("command") {
         config.proxy.url.clone()
     } else {
@@ -2473,7 +2525,11 @@ pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
         .register(SkillCreate)
         .register(SkillPatch)
         .register(WebSearch)
-        .register(WebFetch::new(fetch_client))
+        .register(WebFetch::new(
+            fetch_client,
+            direct_fetch_client,
+            fetch_proxy,
+        ))
         .register(DelegateTask)
         .register(ReadPdf)
         .register(SkillManage)
@@ -3274,6 +3330,34 @@ pub async fn full_registry(
                     registry = registry.register(remote_tool);
                 }
 
+                // ── MCP resources 包装为工具（resources/list 成功才注册两个）──
+                let resource_source: Arc<dyn crate::mcp::McpResourceSource> =
+                    adapter_arc.clone();
+                crate::mcp::register_resource_tools(&registry, name, resource_source).await;
+
+                // ── 工具列表热刷新：适配器 watch → ToolRegistry upsert/remove ──
+                // 注册表克隆共享内部工具表，热同步结果对 GLOBAL_REGISTRY /
+                // ACP base_registry（及以其为 fallback 的会话注册表）即时可见。
+                let registry_for_watch = registry.clone();
+                let adapter_for_watch = Arc::clone(&adapter_arc);
+                let watch_server = name.clone();
+                let per_tool_for_watch = tool_parallel_config.clone();
+                let mut watch_rx = adapter_arc.subscribe_tools();
+                tokio::spawn(async move {
+                    // 初始快照已在上面注册，仅处理后续 list_changed 刷新
+                    while watch_rx.changed().await.is_ok() {
+                        let snapshot = watch_rx.borrow_and_update().clone();
+                        crate::mcp::sync_server_tools(
+                            &registry_for_watch,
+                            &watch_server,
+                            &adapter_for_watch,
+                            &snapshot,
+                            parallel_safe,
+                            &per_tool_for_watch,
+                        );
+                    }
+                });
+
                 manager.adapters_mut().push(adapter_arc);
             }
             Err(e) => {
@@ -3366,6 +3450,20 @@ pub async fn shutdown_mcp() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 代理+直连都失败时，错误信息必须点名代理地址并给出关闭开关
+    #[test]
+    fn test_proxy_fallback_error_mentions_proxy_and_hint() {
+        let msg = super::proxy_fallback_error(
+            "socks5://127.0.0.1:7891",
+            "error sending request",
+            "connection refused",
+        );
+        assert!(msg.contains("socks5://127.0.0.1:7891"));
+        assert!(msg.contains("error sending request"));
+        assert!(msg.contains("connection refused"));
+        assert!(msg.contains("web_fetch 设为 false"));
+    }
 
     /// 知识图谱文件名清洗：中文/Unicode 字母数字保留，非法字符替换（修复：中文曾全部变下划线）
     #[test]

@@ -1,6 +1,6 @@
 # Provider 层（`src/provider/`）
 
-> 4 个文件 · 1,201 行。把「调 AI」抽象为 `Transport` trait，再叠加**熔断 + 加权轮询**的 `ProviderPool`。
+> 4 个文件 · 1,649 行。把「调 AI」抽象为 `Transport` trait，再叠加**粘性调度 + 熔断 + 加权轮询**的 `ProviderPool`。
 > 代码：`provider/mod.rs` · `provider/transport.rs`（`Transport` + `DeepSeekTransport`）·
 > `provider/pool.rs`（`ProviderPool` + `CircuitBreaker`）· `provider/factory.rs`（`create_transport` / `create_main_transport`）
 > 相关：`api/mod.rs`（请求/响应/事件类型）· 代理见 `docs/proxy.md`
@@ -28,13 +28,14 @@ HTTP 客户端由 `create_proxied_client(&config.proxy, "llm", timeout)` 创建�
 
 持有 `Vec<ProviderEntry>`，每个条目 = `transport + CircuitBreaker + weight`。
 
-### 选择策略：**加权轮询（smooth WRR）+ 熔断降级**
+### 选择策略：**粘性优先 + 加权轮询（smooth WRR）+ 熔断降级**
 
 ```
 next_healthy():
-  ① 用 nginx 平滑加权轮询算法在健康 provider 中选一个（weight 越大，分到的请求越多）
-  ② weight = 0 的 provider 被排除在轮询之外
-  ③ 全部不健康（熔断中）→ None
+  ① 粘性：上次成功的节点仍健康且 weight > 0 → 直接复用（不消耗 WRR 状态，保证 Agent Loop 工具轮不中途换模型）
+  ② 否则用 nginx 平滑加权轮询算法在健康 provider 中选一个（weight 越大，分到的请求越多；选中即成为新的粘性节点）
+  ③ weight = 0 的 provider 被排除在轮询之外
+  ④ 全部不健康（熔断中）→ None
 ```
 
 > `ProviderEntry.weight` 是**生效的配置**：`factory.rs` 从 `[providers.<name>].weight` 读取——
@@ -52,15 +53,15 @@ next_healthy():
 - `record_success()`：立刻回 `Closed` 且 `failure_count = 0`
 - 阈值/冷却来自 `[provider_pool]`：`circuit_breaker_threshold`（默认 3）/ `circuit_breaker_cooldown_secs`（默认 30）
 
-### 重试与退避（仅 `chat()` 非流式路径）
+### 重试与退避（`chat()` 与 `chat_stream()` 同语义）
 
 - `max_retries()` 当前**硬编码返回 3**（注释标注「可配置化」）
 - 退避：第 `attempt` 次前 sleep `500ms × 2^(attempt-1)`（即 500ms / 1s / 2s）
-- **非可重试错误（`!e.is_retryable()`，如 400/401/403/429）立即返回，不消耗重试**
+- **非可重试错误（`!e.is_retryable()`，如 400/401/403）立即返回，不消耗重试**；408/429 可重试
 - 每次失败都会 `entry.breaker.record_failure()` —— 重试会**换 provider**（因为 `next_healthy()` 每轮重算）
 
-> ⚠️ `chat_stream()` **没有重试循环**：选一次 provider，成功记 success、失败记 failure 后直接返回 `Err`。
-> 且流式路径会用选中 provider 的 `model_name()` **覆盖 `request.model`**（跨 provider 模型名不同）。
+> ✅ `chat_stream()` 与 `execute_chat()` 共用同一套重试循环（`pool.rs:373-399`；此前流式路径单发单选，Agent Loop 工具轮中途换模型导致上下文断裂）。
+> 流式路径会用选中 provider 的 `model_name()` **覆盖 `request.model`**（跨 provider 模型名不同）。
 
 ## 工厂（`create_transport`）
 
@@ -97,13 +98,12 @@ Provider 名解析优先级：
 `chat_stream` 通过 `UnboundedSender<ApiEvent>` 发：`Usage` / `StreamChunk` / `ToolCalls`；
 DSML 检测：正文里一旦出现 `DSML` 标记，**停止发文本**并累积到 `dsml_buffer`，流末用 `parse_dsml_tool_calls` 解析成 `tool_calls`。
 
-**已知死链路**（详见审计报告 A1）：`ApiEvent::Thinking` 与 `ApiEvent::ProviderMeta` **有消费者、无生产者**——
-`transport.rs` 里 `choice.delta.reasoning_content` 的分发分支是**空块**，且**没有**解析 `x-omniroute-*` 响应尾注的代码。
-`Usage.cached_tokens` / `reasoning_tokens` 字段已解析但无消费方。
+**事件分发现状**：`choice.delta.reasoning_content` 非空时分发 `ApiEvent::Thinking`（`transport.rs:248-256`，SessionRouter `session.rs:511` 与 TUI `tui/mod.rs:962` 均消费）；
+`x-omniroute-*` 响应尾注解析进 `provider_meta`（`transport.rs:207-213`）后，流结束前、`Done` 之前只要任一字段存在就发送 `ApiEvent::ProviderMeta`（`transport.rs:330-339`）。
+`Usage.cached_tokens` / `reasoning_tokens` 字段已解析；TUI 经 `stats.update_from_usage()` 消费 `Usage` 事件（`tui/mod.rs:960`）。
 
 ## 已知边界
 
 - **`max_retries()` 硬编码 3**，不受配置影响。
-- **流式无重试**（见上）。
-- **`ProviderMeta` 无生产者**：`ApiEvent::ProviderMeta` 结构已定义、TUI 有渲染分支，但 transport 从不发送。
+- **`ProviderMeta` 仅 TUI 直连通道消费**：TUI 有渲染分支（`tui/mod.rs:967`）；SessionRouter 路径 `agent/session.rs:542` 直接丢弃，`EventSink` 也无 `on_provider_meta`，渠道侧看不到路由元数据。
 - **`api/mod.rs::DeepSeekClient` 是另一套旧客户端**（未被 `provider/` 使用），属历史遗留。

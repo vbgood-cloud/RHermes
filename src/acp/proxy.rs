@@ -388,47 +388,52 @@ pub fn build_session_registry(
     gate: Arc<PermissionGate>,
     cwd: &std::path::Path,
 ) -> ToolRegistry {
-    let mut tools: Vec<Arc<dyn Tool>> = base
-        .all_entries()
-        .into_iter()
-        .map(|(_, t)| t)
-        .collect();
-    for t in tools.iter_mut() {
-        match t.name().as_str() {
-            "read_file" if caps.fs_read => {
-                *t = Arc::new(FsReadProxy::new(conn.clone(), session_id.clone()));
-            }
-            "write_file" if caps.fs_write => {
-                *t = Arc::new(FsWriteProxy::new(
-                    conn.clone(),
-                    session_id.clone(),
-                    Arc::clone(&gate),
-                ));
-            }
-            "write_file" => {
-                *t = Arc::new(GatedTool {
-                    inner: Arc::clone(t),
-                    gate: Arc::clone(&gate),
-                    summary_key: "path",
-                });
-            }
-            "run_command" if caps.terminal => {
-                *t = Arc::new(TermProxy::new(
-                    conn.clone(),
-                    session_id.clone(),
-                    Arc::clone(&gate),
-                    cwd.to_path_buf(),
-                ));
-            }
-            "run_command" => {
-                *t = Arc::new(GatedTool {
-                    inner: Arc::clone(t),
-                    gate: Arc::clone(&gate),
-                    summary_key: "command",
-                });
-            }
-            _ => {}
-        }
+    // 以进程级注册表为回退链：本会话只覆盖 fs/terminal 代理工具，
+    // 其余工具（含 MCP 远程工具）实时取 base —— MCP 工具列表热刷新
+    // （base 上 upsert/remove）对本会话无需重建即可生效。
+    let registry = ToolRegistry::with_fallback(base);
+
+    if caps.fs_read && base.get("read_file").is_some() {
+        registry.upsert(Arc::new(FsReadProxy::new(
+            conn.clone(),
+            session_id.clone(),
+        )));
     }
-    ToolRegistry::new().register_all(tools)
+
+    if let Some(inner) = base.get("write_file") {
+        let replacement: Arc<dyn Tool> = if caps.fs_write {
+            Arc::new(FsWriteProxy::new(
+                conn.clone(),
+                session_id.clone(),
+                Arc::clone(&gate),
+            ))
+        } else {
+            Arc::new(GatedTool {
+                inner,
+                gate: Arc::clone(&gate),
+                summary_key: "path",
+            })
+        };
+        registry.upsert(replacement);
+    }
+
+    if let Some(inner) = base.get("run_command") {
+        let replacement: Arc<dyn Tool> = if caps.terminal {
+            Arc::new(TermProxy::new(
+                conn.clone(),
+                session_id.clone(),
+                Arc::clone(&gate),
+                cwd.to_path_buf(),
+            ))
+        } else {
+            Arc::new(GatedTool {
+                inner,
+                gate: Arc::clone(&gate),
+                summary_key: "command",
+            })
+        };
+        registry.upsert(replacement);
+    }
+
+    registry
 }

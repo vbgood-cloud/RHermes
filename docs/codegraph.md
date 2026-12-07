@@ -1,6 +1,6 @@
 # RHermes Codegraph
 
-> 版本: v0.8.2 · 生成日期: 2026-11-21
+> 版本: v0.8.6 · 生成日期: 2026-12-07
 
 > 自动生成：`python3 docs/codegraph_gen.py`（或让 Agent 重新生成）—— **请勿手工编辑本文件**
 
@@ -8,11 +8,11 @@
 
 | 指标 | 值 |
 |------|-----|
-| 源文件 | 83 |
-| 总行数 | 38,732 |
-| pub fn | 449 |
-| 单元测试 | 323 |
-| 核心 trait | Channel · EventSink · MemoryProvider · Plugin · SearchEngine · Tool · Transport · WeComStreamApi |
+| 源文件 | 95 |
+| 总行数 | 50,488 |
+| pub fn | 554 |
+| 单元测试 | 551 |
+| 核心 trait | Channel · EventSink · McpResourceSource · MemoryProvider · Plugin · SearchEngine · Tool · Transport · WeComStreamApi |
 
 > 「单元测试」= `src/` 内 `#[test]` / `#[tokio::test]` 属性的**静态计数**，
 > 不含由宏批量生成的用例、`#[ignore]` 用例与 `tests/` 下的集成测试；
@@ -22,10 +22,11 @@
 
 ```mermaid
 graph TD
-    agent["agent<br/>11f/6k行"]
+    acp["acp<br/>4f/1k行"]
+    agent["agent<br/>11f/8k行"]
     api["api<br/>1f/1k行"]
     channel["channel<br/>11f/4k行"]
-    core["core<br/>7f/3k行"]
+    core["core<br/>10f/5k行"]
     debug["debug<br/>1f/0k行"]
     gateway["gateway<br/>2f/0k行"]
     init["init<br/>1f/0k行"]
@@ -37,9 +38,14 @@ graph TD
     plugin["plugin<br/>4f/0k行"]
     provider["provider<br/>4f/1k行"]
     scheduler["scheduler<br/>1f/0k行"]
-    tools["tools<br/>17f/7k行"]
-    tui["tui<br/>5f/3k行"]
+    tools["tools<br/>18f/9k行"]
+    tui["tui<br/>9f/6k行"]
 
+    acp --> agent
+    acp --> api
+    acp --> core
+    acp --> mcp
+    acp --> tools
     agent --> api
     agent --> channel
     agent --> core
@@ -73,6 +79,7 @@ graph TD
     tools --> core
     tools --> knowledge
     tools --> mcp
+    tools --> tui
     tui --> agent
     tui --> api
     tui --> channel
@@ -85,18 +92,19 @@ graph TD
 
 | 模块 | 文件 | 行数 | pub fn | 测试 | traits | 依赖 |
 |------|-----:|-----:|-------:|-----:|--------|------|
-| `tools/` | 17 | 7,922 | 62 | 49 | Tool, SearchEngine | api, core, knowledge, mcp |
-| `agent/` | 11 | 6,861 | 99 | 71 | EventSink, MemoryProvider | api, channel, core, knowledge, provider, tools |
-| `channel/` | 11 | 4,745 | 49 | 34 | Channel, WeComStreamApi | agent, api, core |
-| `tui/` | 5 | 3,790 | 23 | 33 | — | agent, api, channel, core, knowledge, tools |
-| `core/` | 7 | 3,435 | 51 | 44 | — | tui |
-| `knowledge/` | 5 | 2,809 | 42 | 38 | — | — |
-| `mcp/` | 8 | 2,199 | 51 | 11 | — | core, tools |
-| `provider/` | 4 | 1,197 | 12 | 7 | Transport | api, core |
-| `api/` | 1 | 1,051 | 11 | 8 | — | core, provider |
-| `gateway/` | 2 | 917 | 2 | 0 | — | channel, core |
+| `tools/` | 18 | 9,255 | 70 | 75 | Tool, SearchEngine | api, core, knowledge, mcp, tui |
+| `agent/` | 11 | 8,637 | 103 | 108 | EventSink, MemoryProvider | api, channel, core, knowledge, provider, tools |
+| `tui/` | 9 | 6,980 | 65 | 120 | — | agent, api, channel, core, knowledge, tools |
+| `core/` | 10 | 5,999 | 80 | 89 | — | tui |
+| `channel/` | 11 | 4,742 | 49 | 34 | Channel, WeComStreamApi | agent, api, core |
+| `knowledge/` | 5 | 2,806 | 42 | 38 | — | — |
+| `mcp/` | 8 | 2,737 | 59 | 22 | McpResourceSource | core, tools |
+| `acp/` | 4 | 1,730 | 11 | 7 | — | agent, api, core, mcp, tools |
+| `provider/` | 4 | 1,649 | 15 | 18 | Transport | api, core |
+| `api/` | 1 | 1,127 | 11 | 9 | — | core, provider |
+| `lib/` | 1 | 933 | 3 | 3 | — | channel, core, tui |
+| `gateway/` | 2 | 918 | 2 | 0 | — | channel, core |
 | `init/` | 1 | 869 | 1 | 0 | — | core |
-| `lib/` | 1 | 831 | 3 | 0 | — | channel, core, tui |
 | `plugin/` | 4 | 777 | 16 | 11 | Plugin | tools |
 | `judge/` | 3 | 728 | 17 | 10 | — | core |
 | `debug/` | 1 | 360 | 8 | 6 | — | — |
@@ -107,6 +115,7 @@ graph TD
 
 - **`Channel`** — `channel/mod.rs`
 - **`EventSink`** — `agent/event_sink.rs`
+- **`McpResourceSource`** — `mcp/adapter.rs`
 - **`MemoryProvider`** — `agent/memory_manager.rs`
 - **`Plugin`** — `plugin/mod.rs`
 - **`SearchEngine`** — `tools/search/mod.rs`
@@ -116,16 +125,17 @@ graph TD
 
 ## 关键类型（跨模块 pub struct/enum，按模块）
 
-- **tools/**: `ReadFile`, `SearchContent`, `ReadPdf`, `Glob`, `WriteFile`, `RunCommand`, `GetCurrentTime`, `WebSearch`, `WebFetch`, `DelegateTask` (+43)
+- **tools/**: `BcpCompress`, `BcpDecompress`, `BcpSearchContext`, `BcpStatus`, `ReadFile`, `SearchContent`, `ReadPdf`, `Glob`, `WriteFile`, `RunCommand` (+47)
 - **agent/**: `UmbrellaAction`, `SkillStatus`, `Curator`, `CuratorReport`, `TuiSink`, `ChannelSink`, `ValidationError`, `ValidationResult`, `ResponseValidator`, `NudgeBuilder` (+26)
-- **channel/**: `ChannelManager`, `ChannelStatus`, `ChannelState`, `QqApi`, `QqError`, `GroupMessage`, `GroupAuthor`, `C2cMessage`, `C2cAuthor`, `QqChannel` (+17)
-- **tui/**: `TuiChannel`, `AppCommand`, `Role`, `Message`, `Stats`, `App`, `Fingerprint`, `RenderedMessage`, `RenderCache`
-- **core/**: `Config`, `ProxyMode`, `ProxyConfig`, `JevConfig`, `ChannelsConfig`, `WeComConfig`, `WeComMode`, `WeChatConfig`, `TelegramConfig`, `QqConfig` (+23)
+- **tui/**: `TuiChannel`, `CommandSource`, `CommandEntry`, `LookupResult`, `Composer`, `AppCommand`, `Role`, `Message`, `Stats`, `App` (+7)
+- **core/**: `Config`, `ProxyMode`, `ProxyConfig`, `JevConfig`, `ChannelsConfig`, `WeComConfig`, `WeComMode`, `WeChatConfig`, `TelegramConfig`, `QqConfig` (+32)
+- **channel/**: `ChannelManager`, `ChannelStatus`, `ChannelState`, `QqApi`, `QqError`, `GroupMessage`, `GroupAuthor`, `C2cMessage`, `C2cAuthor`, `QqChannel` (+16)
 - **knowledge/**: `NodeIn`, `EdgeIn`, `NodeRow`, `EdgeRow`, `GraphSnapshot`, `NextNode`, `KbStats`, `KbExport`, `TopicOut`, `GraphOut` (+7)
-- **mcp/**: `McpLogLevel`, `McpToolInfo`, `McpResourceInfo`, `McpAdapter`, `McpAdapterManager`, `McpSseTransport`, `McpDirectTransport`, `McpTransportWrapper`, `McpRemoteTool`, `McpError` (+1)
+- **mcp/**: `McpLogLevel`, `McpToolInfo`, `McpResourceInfo`, `McpAdapter`, `McpAdapterManager`, `McpSseTransport`, `McpDirectTransport`, `McpTransportWrapper`, `McpRemoteTool`, `McpListResourcesTool` (+3)
+- **acp/**: `SessionMcp`, `PermissionGate`, `FsReadProxy`, `FsWriteProxy`, `TermProxy`, `ClientCaps`, `AcpSink`
 - **provider/**: `ProviderPool`, `DeepSeekTransport`
 - **api/**: `ChatRequest`, `ToolDef`, `ToolFunction`, `ChatResponse`, `Choice`, `ResponseMessage`, `ResponseToolCall`, `ResponseToolFunction`, `Usage`, `StreamEvent` (+7)
-- **lib/**: `Cli`, `CommonCommands`
+- **lib/**: `LogMode`, `Cli`, `CommonCommands`, `ConfigCommand`, `McpCommand`, `GatewayCommand`, `GatewayChannelCommand`, `DebugCommand`
 - **plugin/**: `ExtismPlugin`, `PluginRouter`, `SkillMdPlugin`, `PluginDescriptor`, `PluginSource`, `PluginOutput`, `PluginError`, `PluginEntry`, `RegistryToml`, `WasmSandboxConfig`
 - **judge/**: `JudgeError`, `JudgeClient`, `Judge`, `Question`, `JudgeRequest`, `TypedAnswer`, `JudgeUsage`, `JudgeResponse`
 - **debug/**: `DebugEntry`, `SessionDebug`, `DebugStats`, `DebugError`
@@ -135,18 +145,18 @@ graph TD
 
 | 文件 | 行数 | pub fn | 测试 |
 |------|-----:|-------:|-----:|
-| `tools/builtin.rs` | 3,607 | 22 | 21 |
-| `tui/mod.rs` | 2,707 | 14 | 9 |
-| `core/config.rs` | 2,139 | 8 | 12 |
-| `knowledge/store.rs` | 1,787 | 28 | 19 |
+| `tui/mod.rs` | 4,204 | 14 | 58 |
+| `tools/builtin.rs` | 3,893 | 25 | 24 |
+| `core/config.rs` | 2,330 | 8 | 15 |
+| `core/context.rs` | 2,258 | 29 | 51 |
+| `agent/session.rs` | 2,116 | 10 | 20 |
+| `knowledge/store.rs` | 1,786 | 28 | 19 |
 | `channel/wecom/stream.rs` | 1,373 | 9 | 14 |
-| `agent/memory.rs` | 1,199 | 23 | 15 |
-| `agent/session.rs` | 1,108 | 8 | 6 |
-| `channel/wechat/mod.rs` | 1,098 | 3 | 8 |
-| `api/mod.rs` | 1,051 | 11 | 8 |
-| `agent/router.rs` | 1,041 | 6 | 0 |
-| `agent/skill.rs` | 983 | 29 | 11 |
+| `agent/router.rs` | 1,304 | 6 | 12 |
+| `agent/memory.rs` | 1,272 | 24 | 16 |
+| `api/mod.rs` | 1,127 | 11 | 9 |
+| `channel/wechat/mod.rs` | 1,099 | 3 | 8 |
+| `agent/skill.rs` | 1,066 | 30 | 14 |
+| `lib.rs` | 933 | 3 | 3 |
 | `init.rs` | 869 | 1 | 0 |
-| `lib.rs` | 831 | 3 | 0 |
-| `agent/repair.rs` | 787 | 7 | 17 |
-| `core/context.rs` | 710 | 19 | 21 |
+| `tools/bcp_tools.rs` | 846 | 1 | 19 |

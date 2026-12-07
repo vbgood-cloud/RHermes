@@ -214,7 +214,7 @@
   - 子任务 panic 会产出 `ToolResult::error("unknown","unknown", …)`（此时 call_id 丢失）
   - 全局工具定义获取（`all_tool_defs()`）
 
-### 3.3 内置工具 — 33 个（+MCP 动态 +Wasm 插件）
+### 3.3 内置工具 — 37 个（+MCP 动态 +Wasm 插件）
 
 | 工具名 | 描述 | 源文件 |
 |--------|------|--------|
@@ -222,7 +222,7 @@
 | `write_file` | 写入文件（创建或覆盖，自动创建父目录） | `src/tools/builtin.rs` |
 | `search_content` | 搜索文件内容（正则表达式，支持目录递归） | `src/tools/builtin.rs` |
 | `glob` | 使用 glob 模式查找文件 | `src/tools/builtin.rs` |
-| `run_command` | 执行 shell 命令（受沙箱限制，危险命令检测黑名单 70+ 模式） | `src/tools/builtin.rs` |
+| `run_command` | 执行 shell 命令（受沙箱限制，危险命令检测黑名单 75 条） | `src/tools/builtin.rs` |
 | **AI 自装工具** | `home/bin` 统一目录；`run_command` 子进程 PATH 前缀；启动默认预装 `uv` / `node.exe` / `npm.cmd` / `npx.cmd`（`agent.bootstrap_tools` 控制） | `src/core/path.rs` / `src/core/tool_bootstrap.rs` / `src/tools/builtin.rs` |
 | `get_current_time` | 获取当前时间（可指定时区） | `src/tools/builtin.rs` |
 | `web_search` | 搜索引擎搜索（多引擎：Bing/DuckDuckGo/SearXNG/Serper/百度） | `src/tools/builtin.rs` |
@@ -252,9 +252,13 @@
 | `parse_document` | LiteParse 文档解析（PDF/DOCX/图片 → 文本/Markdown） | `src/tools/liteparse.rs` |
 | `screenshot_document` | 文档页面截图 | `src/tools/liteparse.rs` |
 | `check_document_complexity` | 判断文档是否需要 OCR | `src/tools/liteparse.rs` |
+| `compress` | 折叠旧历史区间为可逆摘要（D23 上下文折叠账本） | `src/tools/bcp_tools.rs` |
+| `decompress` | 按 block id 恢复折叠的原文 | `src/tools/bcp_tools.rs` |
+| `search_context` | 在折叠摘要中检索 | `src/tools/bcp_tools.rs` |
+| `bcp_status` | 查看折叠账本状态与缓存计量 | `src/tools/bcp_tools.rs` |
 | `run_plugin` | 调用已加载插件（`__list__` 列出；Wasm 沙盒/SKILL.md 技能）。⚠️ **仅在确实加载到插件时才注册** | `src/tools/builtin.rs` |
 
-> 另有动态注册：MCP 工具前缀 `mcp__{server}__{tool}`、Wasm 插件工具前缀 `wasm_{name}`。
+> 另有动态注册：MCP 工具前缀 `mcp__{server}__{tool}`（含 `list_resources` / `read_resource` 资源工具）、Wasm 插件工具前缀 `wasm_{name}`。
 > 注：3 个 LiteParse 工具（`parse_document` / `screenshot_document` / `check_document_complexity`）**无条件注册**，是否可用取决于运行时 `init_liteparse()` 是否成功；这与 D35 文档描述的「enabled=false 则不注册」不同。
 
 ### 3.4 文档解析（LiteParse）
@@ -422,7 +426,7 @@
   - 断线 **Resume/Identify 重连**（记录 `session_id`/`resume_gateway_url`，心跳 ticker 按世代退出，不残留不叠加）
   - `state_connected()` 基于 `ChannelState`，`status()` 如实反映连接状态
   - 沙箱环境开关（`sandbox.api.sgroup.qq.com` ↔ `api.sgroup.qq.com`）
-- ⚠️ **已知缺口**：① setup 向导与 `gateway channel list` 不含 QQ（配置模板已含 `[channels.qq]` 节，凭证走 `.env`）；② 仅 gateway 模式注册（TUI 模式不加载）
+- ⚠️ **已知缺口**：① `gateway setup` 向导不含 QQ（`gateway channel list` / `channel enable qq` 与配置模板 `[channels.qq]` 均已支持，凭证走 `.env`）；② 仅 gateway 模式注册（TUI 模式不加载）
 
 ### 6.7 Web 通道（❌ 已删除）
 - **状态**：**v0.8.2 整体删除**。原为 axum HTTP 接口半成品（`send_message` 空实现、回复缓存只读不写、无任何调用方、`admin_token` 从不校验），`src/channel/web/` 已不存在。当前通道共五种：TUI / 微信 / 企微 / Telegram / QQ
@@ -451,7 +455,9 @@
   - `McpDirectTransport` — SSE 探测失败时回退，直接 POST JSON-RPC（兼容非标准 Server）
   - 握手 `initialize`（protocolVersion 2024-11-05）→ `notifications/initialized` → `tools/list`；调用 `tools/call`
   - 请求超时 120s，超时发 `notifications/cancelled`
-  - ⚠️ **热刷新有局限**：`notifications/tools/list_changed` 只更新 adapter 内部快照，**已注册进 ToolRegistry 的工具条目不会增删**，需重启才生效
+  - ✅ **工具列表热刷新**：`notifications/tools/list_changed` → adapter 重新 `tools/list` 并经 `watch` 广播 → 同步任务对 ToolRegistry `upsert`/`remove`（注册表内部可变、克隆共享），无需重启
+  - ✅ **resources 工具化**：`resources/list` 探测成功的 Server 自动注册 `mcp__<server>__list_resources` / `mcp__<server>__read_resource`；同名冲突时跳过
+  - ⚠️ Server 配置增删仍需重启（热刷新只覆盖已连接 Server 的工具列表）
   - 健康检查：首次等 30s，之后每 300s 一轮；调用失败自动重连一次再重试
 
 ### 7.3 McpToolWrapper — MCP 工具包装器
@@ -460,6 +466,7 @@
 - **功能点**：
   - `mcp__` 前缀命名空间（自动避免工具名冲突）
   - 无缝融入 ToolRegistry + ToolDispatcher
+  - resources 两工具（`McpListResourcesTool` / `McpReadResourceTool`）与 `sync_server_tools` 增删同步
 
 ### 7.4 MCP 配置与导入
 - **描述**：MCP Server 配置管理
@@ -551,6 +558,7 @@
 ```bash
 rhermes                         # TUI 交互模式
 rhermes --resume                # 恢复上次会话
+rhermes acp                     # ACP Agent 模式（stdio，被 Zed 等编辑器拉起，D26）
 rhermes init                    # 初始化向导
 rhermes debug export <id>       # 导出调试报告
 rhermes gateway start           # 启动守护进程
@@ -559,13 +567,26 @@ rhermes gateway status          # 查看状态
 rhermes gateway channel list    # 列出通道
 rhermes gateway channel enable  # 启用通道
 rhermes gateway channel disable # 禁用通道
-rhermes mcp add                 # 添加 MCP Server
+rhermes mcp setup               # 添加 MCP Server（向导）
 rhermes mcp remove              # 移除 MCP Server
 rhermes mcp list                # 列出 MCP Server
 rhermes mcp import              # 从 .mcp.json 导入
 rhermes config init             # 生成配置模板
 rhermes config check            # 检查配置完整性
+rhermes config save             # 保存带注释配置
 ```
+
+---
+
+## 15. ACP Agent 模式 (acp/)
+- **描述**：`rhermes acp` 子命令——stdio JSON-RPC 服务器（官方 `agent-client-protocol` SDK），被 Zed / JetBrains / Neovim 等 ACP 客户端拉起（D26）
+- **源文件**：`src/acp/mod.rs`（协议骨架 / dispatch）、`src/acp/proxy.rs`（fs/terminal 工具代理 + 权限闸门 + 会话注册表）、`src/acp/sink.rs`（EventSink → `session/update`）、`src/acp/mcp_attach.rs`（会话级 MCP 接入）
+- **功能点**：
+  - `initialize` / `session/new` / `session/prompt` / `session/cancel` / `session/load` / `session/set_mode` 全链路；流式输出与工具调用三态映射
+  - fs/terminal 工具代理给编辑器客户端（diff 呈现；客户端未声明能力时回退内置实现）
+  - `request_permission` 标准分级闸门：写/命令必问、读类放行，`allow_always` 会话记忆
+  - 客户端下发的 stdio `mcpServers` 会话级接入（工具 + resources 两工具注册进 `ToolRegistry::with_fallback(base)`）
+  - ⚠️ 未实现：`session/list|resume|close` 等可选能力；mcpServers 的 http/sse 形态
 
 ---
 
@@ -573,13 +594,13 @@ rhermes config check            # 检查配置完整性
 
 | 维度 | 数量 |
 |------|------|
-| 顶层模块 | 13 个目录 + debug.rs / init.rs / lib.rs / main.rs |
-| 代码规模 | 83 个 `.rs` / 38,732 行（v0.8.2，`wc -l` 口径，见 `docs/codegraph.md`） |
-| 内置工具 | 33 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
+| 顶层模块 | 14 个目录 + debug.rs / init.rs / lib.rs / main.rs |
+| 代码规模 | 95 个 `.rs` / 50,488 行（v0.8.6，`wc -l` 口径，见 `docs/codegraph.md`） |
+| 内置工具 | 37 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
 | 通信通道 | 5 种（TUI/微信/企微/Telegram/QQ）；QQ 官方 Bot 支持群聊 + C2C + 被动回复；Web 通道已随 v0.8.2 删除 |
 | MCP 传输 | 3 种（stdio/SSE/Direct） |
-| 测试 | 静态计数 323 个单测（`src/`）+ 2 集成；v0.8.2 `cargo test` 实测 325（323+2） |
+| 测试 | 静态计数 552 个单测（`src/`）+ 2 集成；v0.8.6 `cargo test` 实测 554（552+2），另 3 个 jev 集成测试默认 `#[ignore]` |
 | 危险命令黑名单 | 75 条（48 危险模式 + 27 链式绕过） |
 | 学习模式 | 3 种（explore/scaffold/locked） |
 | 代理模式 | 3 种（all/off/auto） |

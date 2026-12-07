@@ -42,9 +42,9 @@ API 响应 → RepairPipeline (修复) → ResponseValidator (校验) → 执行
 - `FlattenRepair::flatten(args)` — 递归压平
 - `FlattenRepair::unflatten(flat)` — 递归还原
 
-> ⚠️ **该工序未接入生产路径**：`RepairPipeline::repair_with_api()` 只调用 Scavenge / Truncation / Storm，
-> 从不调用 `FlattenRepair`。因此 `RepairAction::Flattened` / `RestoredNested` 在生产运行中
-> **永不产生**，仅有单测覆盖。本节描述的是**设计意图**，不是当前行为。
+> ✅ **已接入生产路径（v0.8.1）**：`RepairPipeline::repair_with_api()` 在 Scavenge 之后对含 dot-key 的参数
+> 调用 `FlattenRepair::unflatten()` 还原嵌套结构并记录 `RepairAction::RestoredNested`（`repair.rs:555-567`，配 2 条单测）。
+> 还原只在对象里确实存在含 `.` 的键时触发，避免误伤正常含点键名的工具。
 
 ### 工序 2：Scavenge（工具调用回收）
 

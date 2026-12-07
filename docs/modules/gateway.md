@@ -1,6 +1,6 @@
 # Gateway 守护进程（`src/gateway/`）
 
-> 2 个文件 · 917 行。**无 TUI 的后台运行模式**：把 Channel 系统（微信/企微/TG/QQ）与 Agent Loop 接起来，长期挂机。
+> 2 个文件 · 918 行。**无 TUI 的后台运行模式**：把 Channel 系统（微信/企微/TG/QQ）与 Agent Loop 接起来，长期挂机。
 > 代码：`gateway/mod.rs`（`handle_command` + start/stop/status/channel）· `gateway/setup.rs`（交互式配置）
 > 命令：`rhermes gateway <setup|start|stop|status|channel <list|enable|disable>>`
 
@@ -42,7 +42,7 @@
 | `start` | 检查 PID → 写 PID → 初始化 → 阻塞跑 `inbound_rx` 循环 |
 | `stop` | 读 PID → `taskkill /F /PID <pid>`（Windows）→ 成功则删 PID 文件；失败也删（视为 PID 过期） |
 | `status` | 检查进程存活；存活则读 `home/channel_status.json`（含 `updated_at` / 每通道 `connected`/`detail`/`msg_count`/`last_error`）；未运行则只按配置列出通道 |
-| `channel list` | 打印 wechat / wecom / telegram 的启用状态与关键字段（⚠️ **不含 qq**） |
+| `channel list` | 打印 wechat / wecom / telegram / qq 的启用状态与关键字段 |
 | `channel enable\|disable <名>` | 改 `[channels.<名>].enabled` 并 `config.save()`，**下次 `gateway start` 生效** |
 
 ## 已知边界与缺陷

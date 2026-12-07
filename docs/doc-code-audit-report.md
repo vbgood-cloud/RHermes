@@ -5,6 +5,8 @@
 > **方法**：逐模块通读源码 + 交叉核对文档陈述；对可疑数据（cron 段数、工具数、硬编码处数）做**脚本重算**或**实证检索**
 > **产出**：① 修正/补写文档（见 §一）② 发现但**未改动代码**的缺陷清单（见 §二，供决策）
 >
+> **复核记录（2026-12-07，v0.8.6）**：**A1 已解决**——`provider/transport.rs:248-256` 分发 `ApiEvent::Thinking`，流结束前、`Done` 之前发送 `ApiEvent::ProviderMeta`（此前为空 `if` 块，本轮补齐）；仅 SessionRouter 路径 `agent/session.rs:542` 仍丢弃 `ProviderMeta`。**A4 仍成立**（`DeepSeekClient` 现位于 `api/mod.rs:509`，生产代码无引用）。**B4 部分解决**：`gateway channel list` 与配置模板已含 QQ，`gateway setup` 向导仍未纳入。本报告正文保持 v0.7.27 原貌，不改写。
+>
 > **复核记录（2026-10-09，v0.7.40 / HEAD `0bbb529`）**：本报告写于 **v0.7.27**。此后 v0.7.28–v0.7.40 已发布了 13 个版本（含 D19 企微长连接、删 `cost.rs`），故逐条重新核对：**A3 已解决；A9 经复核为误判（已更正）；其余 A/B/C 条目结论均仍成立**。本轮同时修正了 D19 文档、`wechat-setup.md` 企微段、`architecture.md`、`config.template.toml` 的企微过时描述（见 §1.1）。
 
 ---

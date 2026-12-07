@@ -473,7 +473,10 @@ impl AgentSession {
                 stream: true, // P0: 流式
                 max_tokens: Some(4096),
                 temperature: None,
-                tools: Some(select_tools(user_msg)), // P1: 动态筛选
+                tools: Some(select_tools_with(
+                    self.dispatcher.as_ref().map(|d| d.registry()),
+                    user_msg,
+                )), // P1: 动态筛选
                 reasoning_effort: infer_reasoning_effort(user_msg).map(|s| s.to_string()),
             };
 
@@ -1295,8 +1298,18 @@ fn infer_reasoning_effort(user_msg: &str) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 
 /// P1: 按消息内容动态筛选工具列表，减少 prompt token 开销
-fn select_tools(user_msg: &str) -> Vec<crate::api::ToolDef> {
-    let all = crate::tools::all_tool_defs();
+///
+/// `registry = None` 时回退到进程级注册表（`all_tool_defs()`）；
+/// ACP 传入会话注册表（以 base 为 fallback），因此会话级 MCP 工具、
+/// 以及 MCP 工具列表热刷新产生的增删都能进入本次请求。
+fn select_tools_with(
+    registry: Option<&crate::tools::ToolRegistry>,
+    user_msg: &str,
+) -> Vec<crate::api::ToolDef> {
+    let all = match registry {
+        Some(registry) => crate::api::tools_from_registry(registry),
+        None => crate::tools::all_tool_defs(),
+    };
     let msg = user_msg.to_lowercase();
     let mut wanted: Vec<&str> = vec![
         "read_file",
@@ -1372,7 +1385,12 @@ fn select_tools(user_msg: &str) -> Vec<crate::api::ToolDef> {
     }
     let filtered: Vec<crate::api::ToolDef> = all
         .iter()
-        .filter(|t| wanted.contains(&t.function.name.as_str()))
+        .filter(|t| {
+            let name = t.function.name.as_str();
+            // MCP 远程工具 / 资源工具按 Server 配置整体保留：白名单无法预知
+            // 其名称，漏发即等于模型不可见（热刷新后新工具也随之下发）。
+            wanted.contains(&name) || name.starts_with("mcp__")
+        })
         .cloned()
         .collect();
     if filtered.len() >= 5 {
@@ -1808,7 +1826,7 @@ mod context_fold_tests {
     /// P1：BCP 四工具必须随请求下发，否则软 nudge 引导调用时模型看不到定义
     #[test]
     fn test_select_tools_includes_bcp_tools() {
-        let names: Vec<String> = select_tools("随便聊聊")
+        let names: Vec<String> = select_tools_with(None, "随便聊聊")
             .iter()
             .map(|t| t.function.name.clone())
             .collect();
@@ -1819,6 +1837,49 @@ mod context_fold_tests {
             );
         }
         assert!(names.iter().any(|n| n == "read_file"));
+    }
+
+    /// 会话注册表中的 MCP 工具（含热刷新新增、资源工具）必须随请求下发；
+    /// 白名单外的普通内置工具仍应被过滤（保持 P1 的省 token 语义）
+    struct McpNamedTool(&'static str);
+
+    #[async_trait::async_trait]
+    impl crate::tools::Tool for McpNamedTool {
+        fn name(&self) -> String {
+            self.0.to_string()
+        }
+        fn description(&self) -> String {
+            "mcp tool".into()
+        }
+        fn parallel_safe(&self) -> bool {
+            true
+        }
+        fn parameters(&self) -> Vec<crate::tools::ParamDef> {
+            Vec::new()
+        }
+        async fn execute(
+            &self,
+            _args: serde_json::Value,
+        ) -> Result<String, crate::tools::ToolError> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn test_select_tools_with_includes_mcp_tools() {
+        let registry = crate::tools::builtin_registry(&crate::core::Config::default());
+        registry.upsert(Arc::new(McpNamedTool("mcp__srv__alpha")));
+        registry.upsert(Arc::new(McpNamedTool("mcp__srv__list_resources")));
+
+        let names: Vec<String> = select_tools_with(Some(&registry), "随便聊聊")
+            .iter()
+            .map(|t| t.function.name.clone())
+            .collect();
+        assert!(names.iter().any(|n| n == "mcp__srv__alpha"));
+        assert!(names.iter().any(|n| n == "mcp__srv__list_resources"));
+        assert!(names.iter().any(|n| n == "read_file"));
+        // skill_list 属白名单外（消息未提“技能”），应仍被过滤
+        assert!(!names.iter().any(|n| n == "skill_list"));
     }
 
     // ---- ACP session/load：历史回灌 ----

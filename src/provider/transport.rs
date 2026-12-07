@@ -333,7 +333,10 @@ impl Transport for DeepSeekTransport {
             || provider_meta.latency_ms.is_some()
             || provider_meta.cost.is_some()
             || provider_meta.cache_hit.is_some()
-        {}
+        {
+            // 任一尾注字段存在才发送；须在 Done 之前，消费者按事件顺序更新状态栏
+            let _ = tx.send(ApiEvent::ProviderMeta(provider_meta));
+        }
         let _ = tx.send(ApiEvent::Done);
         Ok(())
     }

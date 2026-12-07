@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+### 新增
+- **MCP 工具列表热刷新（无需重启）**：`McpAdapter` 新增 `watch` 广播，收到 `notifications/tools/list_changed` 刷新后推送新快照；`full_registry` 为每个 Server 派生同步任务，把新增/删除/变更的工具直接 `upsert`/`remove` 进 `ToolRegistry`（注册表改为内部可变、克隆共享同一工具表）。后续 `all_tool_defs()`、`tool_list_prompt()` 与会话请求即时看到新工具，无需重启进程。
+- **MCP resources 包装为工具**：每个支持 `resources/list` 的 Server 自动注册 `mcp__<server>__list_resources`（无参）与 `mcp__<server>__read_resource`（必填 `uri`）；`resources/read` 多段内容按 uri/mime 分段输出，`blob` 资源输出 base64 长度占位而非丢弃。进程级 MCP 与 ACP 会话级 MCP 均接入，与 Server 自有同名工具冲突时跳过不覆盖。
+- **会话/ACP 工具可见性**：`select_tools` 拆出 `select_tools_with(registry)`，白名单过滤时始终纳入 `mcp__*`；ACP 会话注册表改为 `ToolRegistry::with_fallback(base)`，本会话只覆盖 fs/terminal 代理工具，MCP 热刷新与会话级 MCP 工具都能实时进入 LLM tools。
+- **测试**：新增 15 项单测（注册表 3 / MCP 资源与热同步 11 / 工具筛选 1）；`cargo test` 551 单测 + 2 集成全绿，编译告警保持 0。
+
+### 修复
+- **`web_fetch` 代理失效导致所有站点失败（2026-12-07）**：部署配置 `[proxy.rules] web_fetch = true` 指向 `socks5://127.0.0.1:7891`，该端口在监听但上游已失效（curl 经它 15s 超时，直连 200），而 `WebFetch` 直接复用代理客户端、失败即报 `error sending request`。修复：`WebFetch` 同时持有显式直连客户端（`create_direct_client`，`.no_proxy()`），代理请求失败时回退直连一次并告警；代理与直连都失败时错误文案点名代理地址与 `web_fetch = false` 开关；HTTP 客户端统一 `connect_timeout(10s)`，避免半死代理长时间挂起。新增 1 项单测；冒烟：失效代理下约 10.6s 回退直连取得 HTTP 200。当前 552 单测 + 2 集成全绿，告警 0；release 已部署 `e:\ai\new\`（SHA256 `03CBC653B32402382AD12BDB6BC53E1E968233D2F0F6B3483F414EC64A983A7E`）。部署配置同步把 `web_fetch` 规则改为 false（备份 `config.toml.bak-20261207`）。
+- **`ApiEvent::ProviderMeta` 从不发送**：`provider/transport.rs` 流式路径已解析 `x-omniroute-*` 响应尾注，但流结束前的 `if provider_meta.*.is_some() … {}` 是空块（git 历史显示该发送行在 `33f015e` 中被移除后遗留），路由元数据永远到不了界面。补齐 `tx.send(ApiEvent::ProviderMeta(provider_meta))`（任一字段存在才发，位于 `Done` 之前），TUI 直连通道状态栏分支（`tui/mod.rs:967`）由此收到事件。已知边界：SessionRouter 路径 `agent/session.rs:542` 仍直接丢弃，`EventSink` 无 `on_provider_meta`，渠道侧暂不可见。`cargo test` 551 单测 + 2 集成全绿，编译告警 0；release 产物已重新构建并部署 `e:\ai\new\`（SHA256 `44D51D10CB13AC14F3348D46FA8967277666B5669B7D06ACCA74D391AF8F4E66`；部署时按约定终止了占用旧二进制的 `rhermes acp` 进程）。
+- **历史文档补复核记录**：`docs/doc-code-audit-report.md` 新增 2026-12-07 复核记录（A1 已解决 / A4 仍成立 / B4 部分解决，正文保持 v0.7.27 原貌不改写）；`docs/code-review-report.md` 头部现状更新为 v0.8.6 / 95 文件 / 50,488 行；CHANGELOG 历史条目经核对无需勘误（保持不可变）。相关现行文档（`architecture.md` §3.3/§5.2/§十五、`modules/provider.md`、`OMNIROUTE_INTEGRATION.md`）同步为「transport 已发送、仅 TUI 直连通道消费」。
+
 ### 变更
 - **编译告警清零（26 → 0）**：删除死代码 `OutboundMessage` / `collect_files` / `map_mcp_log_level` / `ENV_KEY_NAME` 与 TUI 未用字段，协议兼容字段（Telegram/OpenAI 流式）标注 `#[allow(dead_code)]`，子命令枚举改 `pub` 修复私有类型泄漏；测试专用 `urlencoding` 加 `cfg(test)`。
 - **文档同步**：`AGENTS.md`/`README.md` 测试计数修正为 538（536 lib + 2 集成）；D26 §8 改为 v0.8.5 留档并更新「下一步」。
+- **文档-代码一致性同步（2026-12-07）**：`README.md` 版本徽章 / 代码规模（95 文件 / 50,488 行）/ 内置工具数 / 顶层模块数对齐 v0.8.6，近期亮点补 v0.8.4–v0.8.6 与未发版项，QQ 行改为「`gateway channel list|enable|disable` 已支持、`gateway setup` 向导未纳入」；`CLAUDE.md` 测试计数 518 → 553 并补 `acp` / MCP 热刷新；`AGENTS.md` 补 D25/D26 决策、`tool_bootstrap.rs`、注册表约定；`docs/architecture.md` 全面核对（模块行数、行号引用、MCP 热刷新与 resources、Flatten 已接生产、Thinking/ProviderMeta 生产者现状、粘性调度与流式重试、`[context]` 配置、命令树与技术栈补 acp）；`docs/modules/mcp.md` 按热刷新 + resources 工具重写，`provider.md` 修正粘性调度 / 流式重试 / 事件分发，7 篇模块文档行数更新；`docs/guardrails.md`、`docs/OMNIROUTE_INTEGRATION.md` 修正过期结论；`docs/codegraph.md` / `.json` 重新生成（v0.8.6，95 文件，50,488 行）。
 
 ## v0.8.6 — 2026-12-06
 

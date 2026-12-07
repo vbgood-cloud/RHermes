@@ -162,6 +162,6 @@ ALTER TABLE nodes ADD COLUMN easiness REAL DEFAULT 2.5;
 - `test_bento_html` / `test_terminal_bento`：2×4 网格与新「待复习 / 平均保持率」渲染
 - `kb_e2e::kb_full_workflow`：端到端验证 build → learn → quiz → graph → stats 全链路
 
-合计 **414 单元测试 + 6 集成测试 = 420** 全通过。
+合计 **551 单元测试 + 2 集成测试 = 553** 全通过（2026-12-07 复跑，v0.8.6）。
 
 > 计数口径：2026-10-02 按 `grep -c '#\[test\]|#\[tokio::test\]'` 实测。本文写作时（v0.7.8）计数为 307 + 2。

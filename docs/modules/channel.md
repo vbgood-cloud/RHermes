@@ -1,6 +1,6 @@
 # 消息通道抽象层（`src/channel/`）
 
-> 11 个文件 · 4,756 行。把「消息从哪来、往哪回」抽象为 `Channel` trait，由 `ChannelManager` 统一管理生命周期。
+> 11 个文件 · 4,742 行。把「消息从哪来、往哪回」抽象为 `Channel` trait，由 `ChannelManager` 统一管理生命周期。
 > 代码：`channel/mod.rs`（trait + `ChannelStatus` + `ChannelState`）· `channel/manager.rs` · `channel/types.rs`
 > 子通道：`wechat/` · `wecom/` · `telegram/` · `qq/`
 > 相关：微信/企微配置见 `docs/wechat-setup.md`；代理见 `docs/proxy.md`；Gateway 见 `docs/modules/gateway.md`

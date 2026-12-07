@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use super::config::McpServerConfig;
 use super::sse_transport::McpTransportWrapper;
@@ -59,12 +59,21 @@ pub struct McpResourceInfo {
     pub mime_type: Option<String>,
 }
 
+/// MCP 资源读写来源（抽象为 trait 便于单测注入 stub）
+#[async_trait::async_trait]
+pub trait McpResourceSource: Send + Sync {
+    async fn list_resources(&self) -> Result<Vec<McpResourceInfo>, McpError>;
+    async fn read_resource(&self, uri: &str) -> Result<String, McpError>;
+}
+
 /// 管理与一个 MCP Server 的完整生命周期
 pub struct McpAdapter {
     server_name: String,
     config: McpServerConfig,
     transport: Arc<Mutex<McpTransportWrapper>>,
     tools: Arc<std::sync::RwLock<Vec<McpToolInfo>>>,
+    /// 工具列表变更广播（`tools/list_changed` 刷新成功后 send）
+    tools_watch: watch::Sender<Vec<McpToolInfo>>,
     parallel_safe: bool,
 }
 
@@ -131,6 +140,7 @@ impl McpAdapter {
 
         // 构造共享 transport/tools（后台热刷新用）
         let transport_arc = Arc::new(Mutex::new(transport));
+        let (tools_watch, _initial_rx) = watch::channel(tools.clone());
         let tools_shared = Arc::new(std::sync::RwLock::new(tools));
 
         // 从 transport 取出 notification 接收端并启动后台处理 task
@@ -139,6 +149,7 @@ impl McpAdapter {
         if let Some(mut notif_rx) = notification_rx {
             let transport_for_refresh = transport_arc.clone();
             let tools_for_refresh = tools_shared.clone();
+            let tools_watch_for_refresh = tools_watch.clone();
             tokio::spawn(async move {
                 // tools_for_refresh 与 McpAdapter.tools 指向同一 RwLock（Arc 共享）
                 // 生命周期：McpAdapterManager 持有 adapter 至 shutdown，本 task 随 rx 关闭而结束
@@ -163,7 +174,9 @@ impl McpAdapter {
                                 Ok(result) => {
                                     let new_tools = McpAdapter::parse_tools_list(&result);
                                     let n = new_tools.len();
-                                    *tools_for_refresh.write().unwrap() = new_tools;
+                                    *tools_for_refresh.write().unwrap() = new_tools.clone();
+                                    // 广播给 ToolRegistry 同步任务（无需重启即生效）
+                                    let _ = tools_watch_for_refresh.send_replace(new_tools);
                                     tracing::info!(
                                         "MCP [{}] 工具列表已热更新: {} 个工具",
                                         server_name_clone,
@@ -178,6 +191,14 @@ impl McpAdapter {
                                     );
                                 }
                             }
+                        }
+                        "notifications/resources/list_changed" => {
+                            // 资源工具（list_resources/read_resource）每次调用都实时查询，
+                            // 不存在需要刷新的注册表缓存，仅记录日志便于排查
+                            tracing::debug!(
+                                "MCP [{}] 资源列表已变更（资源工具实时查询，无需刷新）",
+                                server_name_clone
+                            );
                         }
                         "notifications/message" => {
                             // MCP 日志通知 — 转发到 tracing
@@ -224,6 +245,7 @@ impl McpAdapter {
             config: config.clone(),
             transport: transport_arc,
             tools: tools_shared,
+            tools_watch,
             parallel_safe: config.parallel_safe,
         })
     }
@@ -312,6 +334,11 @@ impl McpAdapter {
     /// 获取工具列表快照（支持热更新后读取）
     pub fn tools(&self) -> Vec<McpToolInfo> {
         self.tools.read().unwrap().clone()
+    }
+
+    /// 订阅工具列表变更（`tools/list_changed` 刷新成功后收到新快照）
+    pub fn subscribe_tools(&self) -> watch::Receiver<Vec<McpToolInfo>> {
+        self.tools_watch.subscribe()
     }
     pub fn server_name(&self) -> &str {
         &self.server_name
@@ -417,24 +444,36 @@ impl McpAdapter {
     pub async fn read_resource(&self, uri: &str) -> Result<String, McpError> {
         let transport = self.transport.lock().await;
         let result = transport
-            .send_request(
-                "resources/read",
-                serde_json::json!({
-                    "uri": uri,
-                }),
-            )
+            .send_request("resources/read", serde_json::json!({ "uri": uri }))
             .await?;
         // MCP 协议: { contents: [ { uri, mimeType?, text | blob } ] }
         if let Some(contents) = result.get("contents").and_then(|c| c.as_array()) {
-            let texts: Vec<String> = contents
-                .iter()
-                .filter_map(|c| c.get("text").and_then(|t| t.as_str()).map(String::from))
-                .collect();
-            if !texts.is_empty() {
-                return Ok(texts.join(
-                    "
-",
-                ));
+            let multi = contents.len() > 1;
+            let mut parts = Vec::new();
+            for c in contents {
+                let item_uri = c.get("uri").and_then(|u| u.as_str()).unwrap_or("");
+                let mime = c.get("mimeType").and_then(|m| m.as_str());
+                if let Some(text) = c.get("text").and_then(|t| t.as_str()) {
+                    if multi {
+                        let tag = match mime {
+                            Some(m) => format!("{item_uri} ({m})"),
+                            None => item_uri.to_string(),
+                        };
+                        parts.push(format!("[{tag}]\n{text}"));
+                    } else {
+                        parts.push(text.to_string());
+                    }
+                } else if let Some(blob) = c.get("blob").and_then(|b| b.as_str()) {
+                    // 二进制资源不静默丢弃：输出带长度的占位说明
+                    parts.push(format!(
+                        "[blob 资源 {}: base64 {} 字符]",
+                        item_uri,
+                        blob.len()
+                    ));
+                }
+            }
+            if !parts.is_empty() {
+                return Ok(parts.join("\n\n"));
             }
         }
         Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
@@ -484,6 +523,21 @@ impl McpAdapter {
             }
         }
         Ok(serde_json::to_string_pretty(result).unwrap_or_else(|_| result.to_string()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// McpResourceSource 实现（供资源工具经 trait 对象调用）
+// ---------------------------------------------------------------------------
+
+#[async_trait::async_trait]
+impl McpResourceSource for McpAdapter {
+    async fn list_resources(&self) -> Result<Vec<McpResourceInfo>, McpError> {
+        McpAdapter::list_resources(self).await
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<String, McpError> {
+        McpAdapter::read_resource(self, uri).await
     }
 }
 

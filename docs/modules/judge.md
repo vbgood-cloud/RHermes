@@ -1,6 +1,6 @@
 # Jev 判断层（`src/judge/`）— D18
 
-> 3 个文件 · 702 行。定位：与**生成层**（`provider/`，DeepSeek 对话）互补的**高频结构化判断层**。
+> 3 个文件 · 728 行。定位：与**生成层**（`provider/`，DeepSeek 对话）互补的**高频结构化判断层**。
 > 代码：`judge/mod.rs`（门面 + 全局单例）· `judge/client.rs`（HTTP）· `judge/types.rs`（serde 类型）
 > 配置：`[jev]`（`core/config.rs::JevConfig`）· 设计依据：`docs/decisions/D18-jev-judge.md`
 

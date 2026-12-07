@@ -19,7 +19,11 @@ pub fn create_proxied_client(
 ) -> reqwest::Client {
     let need_proxy = proxy_config.need_proxy(feature);
 
-    let mut builder = reqwest::Client::builder().timeout(timeout);
+    // connect_timeout 限定建连阶段（含代理握手），避免代理半死不活时
+    // 一个请求长时间挂起；总超时仍由 timeout 兜底。
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10));
 
     if need_proxy {
         if let Some(ref url) = proxy_config.url {
@@ -42,4 +46,17 @@ pub fn create_proxied_client(
     }
 
     builder.build().expect("创建 HTTP 客户端失败")
+}
+
+/// 创建显式直连客户端（忽略配置代理与环境变量代理）
+///
+/// 供 `web_fetch` 在代理不可用时回退使用：代理配置存在但请求失败时，
+/// 直连一次可避免“代理进程挂了 → 所有网页都打不开”。
+pub fn create_direct_client(timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10))
+        .no_proxy()
+        .build()
+        .expect("创建直连 HTTP 客户端失败")
 }

@@ -185,6 +185,18 @@ async fn attach_stdio_server(
             }
         ));
     }
+
+    // resources → 两个工具（resources/list 成功才注册；不支持则静默跳过）
+    let resource_source: Arc<dyn crate::mcp::McpResourceSource> = adapter.clone();
+    if crate::mcp::register_resource_tools(registry, &name, resource_source).await {
+        briefs.push(format!(
+            "- mcp__{name}__list_resources: 列出该 Server 暴露的资源（只读）"
+        ));
+        briefs.push(format!(
+            "- mcp__{name}__read_resource: 读取资源内容（参数 uri，URI 来自 list_resources）"
+        ));
+    }
+
     tracing::info!(
         "ACP 会话 MCP [{}] 已接入 {} 个工具 (command={})",
         name,
