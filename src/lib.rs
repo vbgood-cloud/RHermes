@@ -545,11 +545,14 @@ async fn run_code(resume: bool) {
     };
 
     // AI 自装工具目录（home/bin）；预装 uv / node，失败不阻断启动
-    if config.agent.bootstrap_tools {
+    let bootstrap_report = if config.agent.bootstrap_tools {
         let tools_bin = path_mgr.tools_bin_dir();
         let report = crate::core::ensure_tools(&tools_bin, true).await;
         tracing::info!("AI 自装工具预检: {report}");
-    }
+        Some(report)
+    } else {
+        None
+    };
 
     // 初始化 LiteParse 文档解析引擎
     crate::tools::liteparse::init_liteparse(&config.liteparse);
@@ -677,6 +680,13 @@ async fn run_code(resume: bool) {
         memories_dir,
         session_debug.clone(),
     );
+
+    // 工具预检结果直接显示在启动横幅下方（不写死日志里）
+    if let Some(report) = bootstrap_report {
+        app.messages.push(crate::tui::Message::system(format!(
+            "🔧 工具预检：{report}"
+        )));
+    }
 
     // 将 TUI 接入 Channel 系统
     let inbound_tx = channel_mgr.inbound_tx();
@@ -823,6 +833,10 @@ async fn run_code(resume: bool) {
         } else {
             full_prompt
         };
+        // 1.8：TUI ↔ Router 共享取消信号（Ctrl+C 中止当前轮）
+        let cancel_signal = crate::agent::CancelSignal::new();
+        app.set_cancel_signal(cancel_signal.clone());
+
         let mut router = crate::agent::SessionRouter::new(
             Some(router_dispatcher),
             router_memory,
@@ -843,8 +857,11 @@ async fn run_code(resume: bool) {
         if !volatile.is_empty() {
             router.set_volatile_text(volatile);
         }
+        // 3.4：--resume 恢复的屏幕历史回填模型上下文（首个 TUI 会话创建时灌入）
+        router.set_resume_history(app.take_resume_history());
         // 切入 channel 模式：Enter 消息走 SessionRouter
         app.set_tui_router_mode(true);
+        router.set_cancel_signal(cancel_signal);
 
         tokio::spawn(async move {
             tracing::info!("[TUI+Router] SessionRouter 后台 task 已启动");

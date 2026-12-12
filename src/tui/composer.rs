@@ -12,10 +12,12 @@
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
+
+use crate::tui::theme::Theme;
 
 // ---------------------------------------------------------------------------
 // Composer 结构
@@ -277,13 +279,13 @@ impl Composer {
     /// 渲染到给定区域：Rounded 边框（标题「输入」）+ 软折行内容 + 可视光标定位。
     ///
     /// - running = 请求进行中：内容照常显示但灰暗、不设光标（沿用 P2 前行为）；
-    /// - 空 + 非 running：首行显示 placeholder（DarkGray DIM）；
+    /// - 空 + 非 running：首行显示 placeholder（dim + DIM）；
     /// - 可视行超出区域高度时内部滚动（简单平移，保证光标可见）。
-    pub fn render(&self, frame: &mut Frame, area: Rect, running: bool) {
+    pub fn render(&self, frame: &mut Frame, area: Rect, running: bool, theme: &Theme) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::DarkGray))
+            .border_style(Style::default().fg(theme.c.border))
             .title(" 输入 ");
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -295,19 +297,19 @@ impl Composer {
         let vlines = self.visual_lines(inner.width);
         let (cur_row, cur_col) = self.cursor_visual(inner.width);
 
-        // 内容样式：运行中灰暗（对应旧 input_style），平时白字
+        // 内容样式：运行中灰暗（对应旧 input_style），平时用主题正文色
         let style = if running {
             Style::default()
-                .fg(Color::Gray)
+                .fg(theme.c.muted)
                 .add_modifier(Modifier::DIM)
         } else {
-            Style::default().fg(Color::White)
+            Style::default().fg(theme.c.fg)
         };
         let lines: Vec<Line> = if self.is_empty() && !running {
             vec![Line::from(Span::styled(
                 self.placeholder.clone(),
                 Style::default()
-                    .fg(Color::DarkGray)
+                    .fg(theme.c.dim)
                     .add_modifier(Modifier::DIM),
             ))]
         } else {

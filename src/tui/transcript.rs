@@ -6,11 +6,13 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
+
+use crate::tui::theme::Theme;
 
 /// 完整记录弹窗：打开时持有消息快照，滚动独立于主面板。
 #[derive(Debug, Clone)]
@@ -23,28 +25,30 @@ pub struct TranscriptPopup {
 
 impl TranscriptPopup {
     /// 从消息快照构建内容。
-    pub fn from_messages(messages: &[crate::tui::Message]) -> Self {
+    pub fn from_messages(messages: &[crate::tui::Message], theme: &Theme) -> Self {
         let mut lines = Vec::new();
         for message in messages {
             let (label, style) = match message.role {
                 crate::tui::Role::User => (
                     "用户",
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme.c.user).add_modifier(Modifier::BOLD),
                 ),
                 crate::tui::Role::Assistant => (
                     "AI",
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme.c.assistant)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 crate::tui::Role::System => (
                     "系统",
-                    Style::default().fg(Color::Yellow).add_modifier(Modifier::DIM),
+                    Style::default().fg(theme.c.system).add_modifier(Modifier::DIM),
                 ),
             };
             lines.push(Line::from(Span::styled(format!("【{label}】"), style)));
             if let Some(output) = &message.tool_output {
                 lines.push(Line::from(Span::styled(
                     "── 完整工具输出 ──",
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(theme.c.dim),
                 )));
                 lines.extend(output.lines().map(|content| Line::from(content.to_string())));
                 lines.push(Line::from(String::new()));
@@ -81,8 +85,12 @@ impl TranscriptPopup {
     }
 
     /// 渲染全屏弹窗。
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         frame.render_widget(Clear, area);
+        frame.render_widget(
+            Block::default().style(Style::default().bg(theme.c.panel_bg)),
+            area,
+        );
         let inner_width = area.width.saturating_sub(2) as usize;
         let mut wrapped = Vec::new();
         for line in &self.lines {
@@ -113,7 +121,7 @@ impl TranscriptPopup {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Cyan))
+            .border_style(Style::default().fg(theme.c.border_focus))
             .title(format!(" 会话记录 · {} 行 ", wrapped.len()));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -130,7 +138,7 @@ impl TranscriptPopup {
             .cloned()
             .collect();
         let body = if visible.is_empty() {
-            Paragraph::new("暂无消息").style(Style::default().fg(Color::DarkGray))
+            Paragraph::new("暂无消息").style(Style::default().fg(theme.c.dim))
         } else {
             Paragraph::new(visible).wrap(Wrap { trim: false })
         };

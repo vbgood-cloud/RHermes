@@ -12,35 +12,60 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Color as SynColor, Theme, ThemeSet};
+use syntect::highlighting::{Color as SynColor, Theme as SynTheme, ThemeSet};
 use syntect::parsing::{SyntaxSet, SyntaxReference};
 use std::sync::OnceLock;
 
+use crate::tui::theme::{Theme, ThemeMode};
+
 // ---------------------------------------------------------------------------
-// 样式常量（与旧版保持一致的视觉语言）
+// 渲染样式（由主题色板派生，视觉语言沿旧版）
 // ---------------------------------------------------------------------------
 
-/// 代码块背景（主题背景缺失时的兜底色）
-const CODE_BG: Color = Color::DarkGray;
-/// 行内代码前景色
-const INLINE_CODE_FG: Color = Color::Cyan;
-/// 标题前景色
-const HEADING_FG: Color = Color::LightYellow;
-/// 普通文本前景色
-const NORMAL_FG: Color = Color::White;
-/// 引用样式（灰 + 暗淡）
-const QUOTE_STYLE: Style = Style::new().fg(Color::Gray).add_modifier(Modifier::DIM);
-/// 分隔线样式
-const HR_STYLE: Style = Style::new().fg(Color::DarkGray);
-/// 代码块头尾装饰样式
-const CODE_FRAME_STYLE: Style = Style::new().fg(Color::LightCyan).bg(CODE_BG);
-/// 列表圆点样式
-const BULLET_STYLE: Style = Style::new().fg(Color::Green);
-/// 行内代码样式（青色加粗 + 暗灰背景）
-const INLINE_CODE_STYLE: Style = Style::new()
-    .fg(INLINE_CODE_FG)
-    .bg(CODE_BG)
-    .add_modifier(Modifier::BOLD);
+/// 由主题色板派生的 Markdown 样式集合（取代原先的 9 个硬编码常量）
+struct MdStyles {
+    /// 正文
+    normal: Style,
+    /// 标题基样式（加粗/下划线由 heading_style 叠加）
+    heading: Style,
+    /// 引用（灰 + 暗淡）
+    quote: Style,
+    /// 分隔线
+    hr: Style,
+    /// 代码块头尾装饰
+    code_frame: Style,
+    /// 列表圆点/编号
+    bullet: Style,
+    /// 行内代码（加粗 + 底色）
+    inline_code: Style,
+    /// 弱化文本（块级 HTML 兜底）
+    dim: Style,
+    /// 代码块兜底背景
+    code_bg: Color,
+}
+
+impl MdStyles {
+    fn from_theme(theme: &Theme) -> Self {
+        Self {
+            normal: Style::new().fg(theme.c.fg),
+            heading: Style::new().fg(theme.c.heading),
+            quote: Style::new()
+                .fg(theme.c.quote_fg)
+                .add_modifier(Modifier::DIM),
+            hr: Style::new().fg(theme.c.hr_fg),
+            code_frame: Style::new()
+                .fg(theme.c.accent_frame)
+                .bg(theme.c.code_bg),
+            bullet: Style::new().fg(theme.c.bullet_fg),
+            inline_code: Style::new()
+                .fg(theme.c.code_fg)
+                .bg(theme.c.code_bg)
+                .add_modifier(Modifier::BOLD),
+            dim: Style::new().fg(theme.c.dim),
+            code_bg: theme.c.code_bg,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // syntect / two-face 全局单例（首次使用时初始化，加载内嵌语法包约数百毫秒）
@@ -66,15 +91,36 @@ fn theme_set() -> &'static ThemeSet {
     THEME_SET.get_or_init(|| two_face::theme::extra().into())
 }
 
-/// 取当前渲染主题（暗色优先；找不到首选主题时用第一个可用主题）
-fn current_theme() -> &'static Theme {
+/// 取语法高亮主题：请求名 → 明暗方向的回退链 → 首选列表 → 主题集首个
+///
+/// 主题文件里的 `syntax` 可能拼错或随 two-face 版本变化而消失，
+/// 这里统一兜底并只记一条 debug 日志，不让渲染失败。
+pub(crate) fn syntect_theme(requested: &str, mode: ThemeMode) -> &'static SynTheme {
     let ts = theme_set();
-    for name in PREFERRED_THEMES {
+    let mode_fallbacks: [&str; 3] = match mode {
+        ThemeMode::Light => ["InspiredGitHub", "base16-ocean.light", "Solarized (light)"],
+        ThemeMode::Dark => ["base16-ocean.dark", "Nord", "Solarized (dark)"],
+    };
+    for name in std::iter::once(requested)
+        .chain(mode_fallbacks)
+        .chain(PREFERRED_THEMES)
+    {
         if let Some(t) = ts.themes.get(name) {
+            if name != requested {
+                tracing::debug!(requested, actual = name, "语法主题回退生效");
+            }
             return t;
         }
     }
+    tracing::debug!(requested, "语法主题全部未命中，使用主题集首个");
     ts.themes.values().next().expect("two-face 主题集为空")
+}
+
+/// 可用语法主题名（`/theme syntax` 展示）
+pub fn available_syntax_themes() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = theme_set().themes.keys().map(|s| s.as_str()).collect();
+    names.sort_unstable();
+    names
 }
 
 /// syntect 颜色 → ratatui 颜色
@@ -82,13 +128,13 @@ fn to_ratatui_color(c: SynColor) -> Color {
     Color::Rgb(c.r, c.g, c.b)
 }
 
-/// 解析代码行高亮后的背景色（透明时回退到主题背景 → DarkGray）
-fn resolve_bg(style_bg: SynColor, theme: &Theme) -> Color {
+/// 解析代码行高亮后的背景色（透明时回退到语法主题背景 → 模板背景 token）
+fn resolve_bg(style_bg: SynColor, theme: &SynTheme, fallback: Color) -> Color {
     if style_bg.a == 0 {
         if let Some(bg) = theme.settings.background {
             return to_ratatui_color(bg);
         }
-        return CODE_BG;
+        return fallback;
     }
     to_ratatui_color(style_bg)
 }
@@ -101,8 +147,8 @@ fn resolve_bg(style_bg: SynColor, theme: &Theme) -> Color {
 ///
 /// 支持：标题、粗体/斜体/删除线、行内代码、围栏代码块（语法高亮）、
 /// 有序/无序列表、引用、分隔线、自动链接等 CommonMark 元素。
-pub fn render_markdown(content: &str) -> Vec<Line<'static>> {
-    let mut renderer = MarkdownRenderer::new();
+pub fn render_markdown(content: &str, theme: &Theme) -> Vec<Line<'static>> {
+    let mut renderer = MarkdownRenderer::new(theme);
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     let parser = Parser::new_ext(content, opts);
@@ -121,13 +167,14 @@ pub fn render_markdown(content: &str) -> Vec<Line<'static>> {
 ///
 /// 流式内容逐 chunk 追加，若走完整 Markdown 渲染会每帧重复高亮计算；
 /// 完成后再用 [`render_markdown`] 渲染一次并入缓存。
-pub fn render_plain(content: &str) -> Vec<Line<'static>> {
+pub fn render_plain(content: &str, theme: &Theme) -> Vec<Line<'static>> {
     if content.is_empty() {
         return vec![Line::from("")];
     }
+    let style = Style::new().fg(theme.c.fg);
     content
         .lines()
-        .map(|l| Line::from(vec![Span::styled(l.to_string(), Style::new().fg(NORMAL_FG))]))
+        .map(|l| Line::from(vec![Span::styled(l.to_string(), style)]))
         .collect()
 }
 
@@ -162,6 +209,10 @@ impl ModifierStack {
 
 /// Markdown 事件驱动的渲染器
 struct MarkdownRenderer {
+    /// 由主题派生的样式集合
+    styles: MdStyles,
+    /// 解析好的语法高亮主题（构造时按主题的 syntax/mode 查一次）
+    syn_theme: &'static SynTheme,
     /// 已完成的输出行
     lines: Vec<Line<'static>>,
     /// 当前正在累积的行内 spans
@@ -181,8 +232,10 @@ struct MarkdownRenderer {
 }
 
 impl MarkdownRenderer {
-    fn new() -> Self {
+    fn new(theme: &Theme) -> Self {
         Self {
+            styles: MdStyles::from_theme(theme),
+            syn_theme: syntect_theme(&theme.syntax, theme.mode),
             lines: Vec::new(),
             current: Vec::new(),
             mods: ModifierStack::default(),
@@ -204,7 +257,7 @@ impl MarkdownRenderer {
                 // 行内代码：带前导空格的青色代码芯片（沿用旧版视觉）
                 self.current.push(Span::styled(
                     format!(" {code}"),
-                    INLINE_CODE_STYLE,
+                    self.styles.inline_code,
                 ));
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -216,7 +269,7 @@ impl MarkdownRenderer {
                 self.push_line();
                 self.lines.push(Line::from(Span::styled(
                     format!("{:━^width$}", "", width = 40),
-                    HR_STYLE,
+                    self.styles.hr,
                 )));
             }
             Event::Html(html) => {
@@ -225,7 +278,7 @@ impl MarkdownRenderer {
                     self.push_line();
                     self.lines.push(Line::from(Span::styled(
                         l.to_string(),
-                        Style::new().fg(Color::DarkGray),
+                        self.styles.dim,
                     )));
                 }
             }
@@ -306,12 +359,12 @@ impl MarkdownRenderer {
                     Some(n) => {
                         self.current.push(Span::styled(
                             format!("{n}. "),
-                            BULLET_STYLE,
+                            self.styles.bullet,
                         ));
                         self.ordered_next = Some(n + 1);
                     }
                     None => {
-                        self.current.push(Span::styled(" • ", BULLET_STYLE));
+                        self.current.push(Span::styled(" • ", self.styles.bullet));
                     }
                 }
             }
@@ -374,9 +427,9 @@ impl MarkdownRenderer {
         let style = if self.heading_level > 0 {
             self.heading_style()
         } else if self.quote_depth > 0 {
-            QUOTE_STYLE
+            self.styles.quote
         } else {
-            Style::new().fg(NORMAL_FG)
+            self.styles.normal
         }
         .add_modifier(self.mods.current());
         self.current
@@ -385,7 +438,7 @@ impl MarkdownRenderer {
 
     /// 标题样式：1|2 级加粗下划线，其余加粗（沿用旧版）
     fn heading_style(&self) -> Style {
-        let base = Style::new().fg(HEADING_FG);
+        let base = self.styles.heading;
         if self.heading_level <= 2 {
             base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
@@ -410,7 +463,7 @@ impl MarkdownRenderer {
         }
         let mut spans = Vec::with_capacity(self.current.len() + 1);
         if self.quote_depth > 0 {
-            spans.push(Span::styled(" ▌ ", QUOTE_STYLE));
+            spans.push(Span::styled(" ▌ ", self.styles.quote));
         }
         spans.append(&mut self.current);
         self.lines.push(Line::from(spans));
@@ -441,7 +494,7 @@ impl MarkdownRenderer {
 
     /// 代码块落盘：头饰 + syntect 高亮行 + 尾饰
     fn flush_code_block(&mut self, lang: Option<&str>, code: &str) {
-        let frame = CODE_FRAME_STYLE;
+        let frame = self.styles.code_frame;
         // 头饰（沿用旧版宽度 30 的 ━ 装饰）
         let header = match lang {
             Some(l) => format!(
@@ -455,7 +508,7 @@ impl MarkdownRenderer {
 
         // 语法查找：token 精确匹配 → 纯文本兜底
         let ss = syntax_set();
-        let theme = current_theme();
+        let theme = self.syn_theme;
         let syntax: &SyntaxReference = lang
             .and_then(|l| ss.find_syntax_by_token(l))
             .unwrap_or_else(|| ss.find_syntax_plain_text());
@@ -477,7 +530,7 @@ impl MarkdownRenderer {
             spans.push(Span::raw(" "));
             for (style, text) in regions {
                 let fg = to_ratatui_color(style.foreground);
-                let bg = resolve_bg(style.background, theme);
+                let bg = resolve_bg(style.background, theme, self.styles.code_bg);
                 let span_style = Style::new().fg(fg).bg(bg);
                 spans.push(Span::styled(text.to_string(), span_style));
             }
@@ -505,6 +558,15 @@ impl MarkdownRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 测试便捷：默认主题渲染（遮蔽 `use super::*` 引入的同名函数）
+    fn render_markdown(content: &str) -> Vec<Line<'static>> {
+        super::render_markdown(content, &Theme::default())
+    }
+
+    fn render_plain(content: &str) -> Vec<Line<'static>> {
+        super::render_plain(content, &Theme::default())
+    }
 
     #[test]
     fn test_bold_markdown() {
@@ -640,5 +702,70 @@ mod tests {
         // 流式中途的未闭合围栏：pulldown 按代码块处理，不应 panic
         let lines = render_markdown("```python\nprint('hi')");
         assert!(lines.len() >= 2);
+    }
+
+    // ---- 主题化渲染（D27）----
+
+    fn red_theme() -> Theme {
+        let mut theme = Theme::default();
+        theme.c.fg = Color::Red;
+        theme.c.code_fg = Color::Magenta;
+        theme.c.code_bg = Color::Blue;
+        theme.c.heading = Color::Green;
+        theme.c.bullet_fg = Color::Yellow;
+        theme
+    }
+
+    #[test]
+    fn render_plain_uses_theme_fg() {
+        let theme = red_theme();
+        let lines = super::render_plain("hello\nworld", &theme);
+        assert_eq!(lines.len(), 2);
+        for line in &lines {
+            assert_eq!(line.spans[0].style.fg, Some(Color::Red));
+        }
+    }
+
+    #[test]
+    fn render_markdown_inline_code_uses_tokens() {
+        let theme = red_theme();
+        let lines = super::render_markdown("use `tokio`", &theme);
+        let span = lines[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains("tokio"))
+            .expect("应含行内代码 span");
+        assert_eq!(span.style.fg, Some(Color::Magenta));
+        assert_eq!(span.style.bg, Some(Color::Blue));
+    }
+
+    #[test]
+    fn heading_and_bullet_use_tokens() {
+        let theme = red_theme();
+        let heading = super::render_markdown("## Hi", &theme);
+        let text_span = heading[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains("Hi"))
+            .expect("应含标题正文 span");
+        assert_eq!(text_span.style.fg, Some(Color::Green));
+
+        let list = super::render_markdown("- item", &theme);
+        let bullet = list[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains('•'))
+            .expect("应含列表圆点 span");
+        assert_eq!(bullet.style.fg, Some(Color::Yellow));
+    }
+
+    #[test]
+    fn syntect_theme_falls_back_by_mode() {
+        // 不存在的名字不应 panic，且能回退到可用主题
+        let _ = syntect_theme("绝对不存在的语法主题", ThemeMode::Light);
+        let _ = syntect_theme("绝对不存在的语法主题", ThemeMode::Dark);
+        let names = available_syntax_themes();
+        assert!(names.len() >= 5, "可用语法主题过少: {names:?}");
+        assert!(names.contains(&"base16-ocean.dark"));
     }
 }

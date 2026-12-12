@@ -14,6 +14,8 @@ pub use config::JevConfig;
 pub use config::LiteParseSettings;
 pub use config::McpConfig;
 pub use config::McpServerConfig;
+pub use config::ModelPrice;
+pub use config::PricingConfig;
 pub use config::ProviderConfig;
 pub use config::ProxyConfig;
 pub use config::ProxyMode;

@@ -110,27 +110,149 @@ const DANGEROUS_CHAIN_PATTERNS: &[&str] = &[
     "vssadmin",
 ];
 
+/// 按命令分隔符切分成子命令
+///
+/// 覆盖 `&` / `&&` / `||` / `|` / `;` 与换行；每段去掉首尾空白和成对引号。
+fn split_subcommands(cmd: &str) -> Vec<String> {
+    cmd.split(['\n', '\r', ';', '|', '&'])
+        .map(|s| s.trim().trim_matches('"').trim_matches('\'').trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// 单个子命令的匹配形式：小写 + 空格归一化
+fn normalize_segment(segment: &str) -> String {
+    normalize_spaces(&segment.to_lowercase())
+}
+
 /// 检查命令是否匹配危险模式
-/// 先做空格归一化（多空格 → 单空格）防止绕过
+///
+/// 先按分隔符切成子命令，再对每段做空格归一化匹配，避免
+/// 「前缀看起来无害、后半段是危险命令」的写法漏判。
 fn is_dangerous_command(cmd: &str) -> Option<&'static str> {
-    let lower = normalize_spaces(&cmd.to_lowercase());
-    for pattern in DANGEROUS_PATTERNS {
-        if lower.contains(&pattern.to_lowercase()) {
-            return Some(pattern);
+    for segment in split_subcommands(cmd) {
+        let lower = normalize_segment(&segment);
+        for pattern in DANGEROUS_PATTERNS {
+            if lower.contains(&pattern.to_lowercase()) {
+                return Some(pattern);
+            }
         }
     }
     None
 }
 
-/// 检查子命令是否匹配命令链危险模式（同样做空格归一化）
+/// 检查子命令是否匹配命令链危险模式（同样切分 + 空格归一化）
 fn is_dangerous_command_chain(cmd: &str) -> Option<&'static str> {
-    let lower = normalize_spaces(&cmd.to_lowercase());
-    for pattern in DANGEROUS_CHAIN_PATTERNS {
-        if lower.contains(&pattern.to_lowercase()) {
-            return Some(pattern);
+    for segment in split_subcommands(cmd) {
+        let lower = normalize_segment(&segment);
+        for pattern in DANGEROUS_CHAIN_PATTERNS {
+            if lower.contains(&pattern.to_lowercase()) {
+                return Some(pattern);
+            }
         }
     }
     None
+}
+
+/// 白名单精确匹配：取首个词的命令名（去掉路径与扩展名）与白名单逐项比较
+///
+/// 不使用前缀匹配 —— 否则白名单里的 `git` 会连带放行 `gitx` 等无关命令。
+fn command_allowed_by_whitelist(command: &str, allowed: &[String]) -> bool {
+    let first_word = command.split_whitespace().next().unwrap_or("");
+    let name = std::path::Path::new(first_word)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(first_word);
+    allowed
+        .iter()
+        .any(|prefix| name == prefix.as_str() || first_word == prefix.as_str())
+}
+
+/// 检测命令是否引用了实际存在的受保护文件（配置/密钥）
+///
+/// 三重过滤，避免误报：
+/// 1. token 必须是**路径形式**（含 `/` 或 `\`）—— `echo .env` 这类纯字面量不算；
+/// 2. 含通配符/变量（`*`、`?`、`$`、`%`）的 token 跳过 —— `ls *.env`、`cat $FILE` 不算；
+/// 3. 归一化后必须**确实存在**，才判定为读取密钥文件。
+fn command_reads_protected_file(command: &str) -> Option<String> {
+    let bases: Vec<std::path::PathBuf> = {
+        let mut v = Vec::new();
+        if let Ok(dir) = std::env::current_dir() {
+            v.push(dir);
+        }
+        let pm = crate::core::PathManager::detect();
+        v.push(pm.exe_dir().to_path_buf());
+        v.push(pm.data_root().to_path_buf());
+        v
+    };
+
+    for token in command.split(|c: char| {
+        c.is_whitespace() || matches!(c, '\'' | '"' | '|' | '&' | ';' | '<' | '>' | '(' | ')')
+    }) {
+        let token = token.trim();
+        if token.is_empty()
+            || token.contains(['*', '?', '[', ']', '$', '%', '='])
+            || (!token.contains('/') && !token.contains('\\'))
+        {
+            continue;
+        }
+        if !is_protected_path(token) {
+            continue;
+        }
+        let path = std::path::Path::new(token);
+        if path.is_absolute() {
+            if path.is_file() {
+                return Some(token.to_string());
+            }
+            continue;
+        }
+        if bases.iter().any(|base| base.join(path).is_file()) {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// run_command 统一安全检查（内置工具与 ACP 终端代理共用）
+///
+/// 顺序：危险模式 → 命令链/Shell 元字符 → 受保护文件引用 → 白名单。
+/// 返回 `Err(拦截文案)` 时调用方必须拒绝执行，文案直接回给模型。
+pub(crate) fn check_command_security(command: &str) -> Result<(), String> {
+    if let Some(pattern) = is_dangerous_command(command) {
+        tracing::warn!("⛔ 拦截危险命令: 匹配 '{pattern}' → {command}");
+        return Err(format!(
+            "⛔ 安全策略: 命令被拦截（匹配危险模式 '{pattern}'）。如确需执行请联系管理员。"
+        ));
+    }
+    if let Some(pattern) = is_shell_meta_dangerous(command) {
+        tracing::warn!("⛔ 拦截命令链危险: 匹配 '{}': {command}", pattern);
+        return Err(format!(
+            "⛔ 安全策略: 命令被拦截（检测到命令链/Shell元字符危险嵌套 '{}'）。如确需执行请联系管理员。",
+            pattern
+        ));
+    }
+    if let Some(hit) = command_reads_protected_file(command) {
+        tracing::warn!("⛔ 拦截受保护文件访问: {hit} → {command}");
+        return Err("⛔ 安全策略: 不允许读取密钥文件".to_string());
+    }
+    if let Some(cfg) = GLOBAL_CONFIG.get() {
+        if !cfg.agent.command_allowed_prefixes.is_empty()
+            && !command_allowed_by_whitelist(command, &cfg.agent.command_allowed_prefixes)
+        {
+            tracing::warn!(
+                "⛔ 命令不在白名单中: {command} (允许: {:?})",
+                cfg.agent.command_allowed_prefixes
+            );
+            if cfg.agent.command_require_confirm {
+                return Err(format!(
+                    "⛔ 命令「{command}」不在允许列表中，如需执行请联系管理员添加白名单"
+                ));
+            }
+            tracing::warn!("⚠ 命令不在白名单但已放行（command_require_confirm=false）");
+        }
+    }
+    Ok(())
 }
 
 /// 空格归一化：连续的空白字符（空格/tab）折叠为单个空格
@@ -601,11 +723,67 @@ fn glob_to_regex(glob: &str) -> Result<Regex, String> {
 // ---------------------------------------------------------------------------
 
 use grep_regex::RegexMatcher;
-use grep_searcher::SearcherBuilder;
-use grep_searcher::sinks::UTF8;
+use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch};
 use ignore::WalkBuilder;
 
 pub struct SearchContent;
+
+/// search_content 的结果接收器
+///
+/// 便捷的 `sinks::UTF8` 会忽略上下文行（该 sink 明确丢弃 context/context_break），
+/// 使得 `context_lines` 参数形同虚设；这里直接实现 `Sink`：
+/// 命中行 `路径:行号:内容`，上下文行 `路径-行号-内容`，非连续片段之间输出 `--`
+/// （与 ripgrep 一致）。`max_matches` 只统计命中行。
+struct ContentSink<'a> {
+    results: &'a mut Vec<String>,
+    /// 命中行总数（跨文件累计）
+    matches: &'a mut usize,
+    max_matches: usize,
+    path: &'a str,
+    with_context: bool,
+}
+
+impl ContentSink<'_> {
+    fn push_line(&mut self, sep: char, line_number: Option<u64>, bytes: &[u8]) {
+        let mut text = String::from_utf8_lossy(bytes).into_owned();
+        while text.ends_with('\n') || text.ends_with('\r') {
+            text.pop();
+        }
+        let lnum = line_number.unwrap_or(0);
+        self.results
+            .push(format!("{}{sep}{lnum}{sep}{text}", self.path));
+    }
+}
+
+impl Sink for ContentSink<'_> {
+    type Error = std::io::Error;
+
+    fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
+        // 已达上限：再遇到命中即停止（本条及之前命中行的下文已输出）
+        if *self.matches >= self.max_matches {
+            return Ok(false);
+        }
+        *self.matches += 1;
+        self.push_line(':', mat.line_number(), mat.bytes());
+        Ok(true)
+    }
+
+    fn context(
+        &mut self,
+        _searcher: &Searcher,
+        ctx: &SinkContext<'_>,
+    ) -> Result<bool, Self::Error> {
+        self.push_line('-', ctx.line_number(), ctx.bytes());
+        Ok(true)
+    }
+
+    fn context_break(&mut self, _searcher: &Searcher) -> Result<bool, Self::Error> {
+        if self.with_context && !self.results.is_empty() {
+            self.results.push("--".to_string());
+        }
+        Ok(true)
+    }
+}
 
 #[async_trait]
 impl Tool for SearchContent {
@@ -674,21 +852,21 @@ impl Tool for SearchContent {
             let mut searcher = builder.build();
 
             let mut results: Vec<String> = Vec::new();
+            // 命中行计数（max_results 只统计命中行；上下文行不占额度）
+            let mut matches = 0usize;
             let path = std::path::Path::new(&resolved_search_path);
 
             if path.is_file() {
+                let display = path.display().to_string();
+                let sink = ContentSink {
+                    results: &mut results,
+                    matches: &mut matches,
+                    max_matches: max_results,
+                    path: &display,
+                    with_context: context_lines > 0,
+                };
                 searcher
-                    .search_path(
-                        &matcher,
-                        path,
-                        UTF8(|lnum, line| {
-                            if results.len() >= max_results {
-                                return Ok(false);
-                            }
-                            results.push(format!("{}:{}:{}", path.display(), lnum, line));
-                            Ok(true)
-                        }),
-                    )
+                    .search_path(&matcher, path, sink)
                     .map_err(|e| format!("搜索失败: {e}"))?;
             } else {
                 let walk = WalkBuilder::new(path)
@@ -697,7 +875,7 @@ impl Tool for SearchContent {
                     .build();
                 use ignore::DirEntry;
                 for entry in walk.filter_map(|e: Result<DirEntry, ignore::Error>| e.ok()) {
-                    if results.len() >= max_results {
+                    if matches >= max_results {
                         break;
                     }
                     let file_path = entry.path().to_path_buf();
@@ -707,26 +885,24 @@ impl Tool for SearchContent {
                             continue;
                         }
                     }
-                    let _ = searcher.search_path(
-                        &matcher,
-                        &file_path,
-                        UTF8(|lnum, line| {
-                            if results.len() >= max_results {
-                                return Ok(false);
-                            }
-                            results.push(format!("{}:{}:{}", file_path.display(), lnum, line));
-                            Ok(true)
-                        }),
-                    );
+                    let display = file_path.display().to_string();
+                    let sink = ContentSink {
+                        results: &mut results,
+                        matches: &mut matches,
+                        max_matches: max_results,
+                        path: &display,
+                        with_context: context_lines > 0,
+                    };
+                    let _ = searcher.search_path(&matcher, &file_path, sink);
                 }
             }
 
-            if results.is_empty() {
+            if matches == 0 {
                 Ok(format!("未找到匹配 \"{pattern}\" 的内容"))
             } else {
                 Ok(format!(
                     "找到 {} 处匹配:\n{}",
-                    results.len(),
+                    matches,
                     results.join("\n")
                 ))
             }
@@ -765,7 +941,7 @@ impl Tool for ReadPdf {
         "read_pdf".into()
     }
     fn description(&self) -> String {
-        "读取 PDF 文件，返回纯文本内容".into()
+        "仅提取 PDF 文字层（无 OCR、不还原版式）；文本型 PDF 需要纯文本时首选。扫描件/图片型/需要版式或截图请用 parse_document / screenshot_document。".into()
     }
     fn parallel_safe(&self) -> bool {
         true
@@ -779,7 +955,19 @@ impl Tool for ReadPdf {
     }
 
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
-        let path = get_string_arg(&args, "path")?;
+        let raw_path = get_string_arg(&args, "path")?;
+
+        // 安全检查: 与 read_file 同一口径（工作目录 + data_root），相对路径按工作目录解析
+        let path = resolve_within_workspace(&raw_path)
+            .map_err(ToolError::ExecutionFailed)?
+            .to_string_lossy()
+            .to_string();
+        if is_protected_path(&path) {
+            return Err(ToolError::ExecutionFailed(format!(
+                "⛔ 路径 '{path}' 是受保护文件，不可 Agent 读取"
+            )));
+        }
+
         let start = std::time::Instant::now();
 
         let max_chars = GLOBAL_DISPLAY_CONFIG
@@ -997,50 +1185,9 @@ impl Tool for RunCommand {
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let command = get_string_arg(&args, "command")?;
 
-        // 安全检查: 拦截危险命令
-        if let Some(pattern) = is_dangerous_command(&command) {
-            tracing::warn!("⛔ 拦截危险命令: 匹配 '{pattern}' → {command}");
-            return Err(ToolError::ExecutionFailed(format!(
-                "⛔ 安全策略: 命令被拦截（匹配危险模式 '{pattern}'）。如确需执行请联系管理员。"
-            )));
-        }
-        // 安全检查: 拦截命令链 / Shell 元字符嵌套危险命令
-        if let Some(pattern) = is_shell_meta_dangerous(&command) {
-            tracing::warn!("⛔ 拦截命令链危险: 匹配 '{}': {command}", pattern);
-            return Err(ToolError::ExecutionFailed(format!(
-                "⛔ 安全策略: 命令被拦截（检测到命令链/Shell元字符危险嵌套 '{}'）。如确需执行请联系管理员。",
-                pattern
-            )));
-        }
-
-        // 安全检查: 命令白名单
-        if let Some(cfg) = GLOBAL_CONFIG.get() {
-            if !cfg.agent.command_allowed_prefixes.is_empty() {
-                let first_word = command.split_whitespace().next().unwrap_or("");
-                // 同时检查完整命令和路径的文件名（如 /usr/bin/git → git）
-                let cmd_basename = std::path::Path::new(first_word)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(first_word);
-                let allowed = cfg.agent.command_allowed_prefixes.iter().any(|prefix| {
-                    first_word == prefix.as_str()
-                        || first_word.starts_with(prefix.as_str())
-                        || cmd_basename == prefix.as_str()
-                });
-                if !allowed {
-                    tracing::warn!(
-                        "⛔ 命令不在白名单中: {command} (允许: {:?})",
-                        cfg.agent.command_allowed_prefixes
-                    );
-                    if cfg.agent.command_require_confirm {
-                        return Err(ToolError::ExecutionFailed(format!(
-                            "⛔ 命令「{}」不在允许列表中，如需执行请联系管理员添加白名单",
-                            command
-                        )));
-                    }
-                    tracing::warn!("⚠ 命令不在白名单但已放行（command_require_confirm=false）");
-                }
-            }
+        // 安全检查：危险模式 → 命令链/元字符 → 受保护文件 → 白名单
+        if let Err(msg) = check_command_security(&command) {
+            return Err(ToolError::ExecutionFailed(msg));
         }
 
         let timeout = args.get("timeout").and_then(|v| v.as_u64()).unwrap_or(60);
@@ -1322,6 +1469,180 @@ impl WebFetch {
     }
 }
 
+// ---------------------------------------------------------------------------
+// SSRF 防护（web_fetch）
+// ---------------------------------------------------------------------------
+
+/// 手动跟随的最大重定向跳数
+const MAX_REDIRECTS: usize = 5;
+
+/// 单个 IP 是否属于禁止访问的范围
+///
+/// 覆盖回环、私有、链路本地、未指定、组播、广播、文档网段、0/8 与
+/// 运营商级 NAT（100.64/10；`Ipv4Addr::is_shared` 尚未稳定，手写判断）。
+fn ip_is_blocked(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b))
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| ip_is_blocked(IpAddr::V4(v4)))
+        }
+    }
+}
+
+/// 拒绝解析到内网地址的主机；域名解析失败按失败处理
+async fn ensure_host_allowed(url: &reqwest::Url) -> Result<(), String> {
+    let host = url.host_str().ok_or_else(|| "URL 缺少主机名".to_string())?;
+    let lower = host.to_ascii_lowercase();
+    let denied = || format!("⛔ SSRF: 不允许访问内网地址 '{lower}'");
+
+    const BLOCKED_HOSTS: &[&str] = &[
+        "localhost",
+        "metadata.google.internal",
+        "metadata.azure.com",
+    ];
+    if BLOCKED_HOSTS.contains(&lower.as_str()) || lower.ends_with(".localhost") {
+        return Err(denied());
+    }
+
+    // IP 字面量（含 IPv6；Url 已去掉方括号）
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return if ip_is_blocked(ip) {
+            Err(denied())
+        } else {
+            Ok(())
+        };
+    }
+
+    // 域名：解析出全部 IP，任一落入内网即拒绝
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("域名解析失败 '{host}': {e}"))?;
+    for addr in addrs {
+        if ip_is_blocked(addr.ip()) {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
+/// 二进制/媒体扩展名预检：命中时返回该扩展名
+fn blocked_url_extension(url: &reqwest::Url) -> Option<String> {
+    url.path()
+        .rsplit('.')
+        .next()
+        .map(|e| e.to_lowercase())
+        .filter(|e| {
+            matches!(
+                e.as_str(),
+                "pdf"
+                    | "doc"
+                    | "docx"
+                    | "xls"
+                    | "xlsx"
+                    | "ppt"
+                    | "pptx"
+                    | "zip"
+                    | "tar"
+                    | "gz"
+                    | "rar"
+                    | "7z"
+                    | "bz2"
+                    | "exe"
+                    | "msi"
+                    | "dmg"
+                    | "iso"
+                    | "mp3"
+                    | "mp4"
+                    | "avi"
+                    | "mkv"
+                    | "mov"
+                    | "wmv"
+                    | "flv"
+                    | "ogg"
+                    | "wav"
+                    | "flac"
+                    | "ape"
+                    | "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "gif"
+                    | "bmp"
+                    | "webp"
+                    | "ico"
+                    | "svg"
+                    | "ttf"
+                    | "woff"
+                    | "woff2"
+                    | "eot"
+            )
+        })
+}
+
+/// 发送请求并手动跟随重定向；每一跳都重新做 SSRF 与扩展名检查
+async fn fetch_following_redirects(
+    client: &reqwest::Client,
+    start: &str,
+) -> Result<reqwest::Response, String> {
+    let mut current = reqwest::Url::parse(start).map_err(|e| format!("URL 解析失败: {e}"))?;
+
+    for hop in 0..=MAX_REDIRECTS {
+        if let Some(ext) = blocked_url_extension(&current) {
+            return Err(format!(
+                "该 URL 指向 .{ext} 文件，web_fetch 仅支持文本网页。如需处理此文件请使用专门的工具"
+            ));
+        }
+
+        let resp = client
+            .get(current.clone())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_redirection() {
+            return Ok(resp);
+        }
+        if hop == MAX_REDIRECTS {
+            break;
+        }
+
+        let location = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| "重定向缺少 Location 头".to_string())?;
+        let next = current
+            .join(location)
+            .map_err(|e| format!("重定向地址无效: {e}"))?;
+        if next.scheme() != "http" && next.scheme() != "https" {
+            return Err("重定向到不支持的协议".to_string());
+        }
+        ensure_host_allowed(&next).await?;
+        tracing::info!(from = %current, to = %next, "web_fetch 跟随重定向");
+        current = next;
+    }
+
+    Err(format!("重定向次数超过 {MAX_REDIRECTS} 次"))
+}
+
 /// 代理与直连都失败时的错误文案：显式点名代理地址并给出关闭开关
 fn proxy_fallback_error(proxy: &str, proxy_err: &str, direct_err: &str) -> String {
     format!(
@@ -1357,118 +1678,20 @@ impl Tool for WebFetch {
             ));
         }
 
-        // 1.5 SSRF 防护：检查目标主机是否为内网/元数据地址
-        {
-            let host = url
-                .split("://")
-                .nth(1)
-                .unwrap_or("")
-                .split('/')
-                .next()
-                .unwrap_or("")
-                .split(':')
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
-            let blocked = [
-                "localhost",
-                "127.0.0.1",
-                "0.0.0.0",
-                "[::1]",
-                "169.254.169.254",
-                "metadata.google.internal",
-                "metadata.azure.com",
-            ];
-            for b in &blocked {
-                if host == *b {
-                    return Err(ToolError::ExecutionFailed(format!(
-                        "⛔ SSRF: 不允许访问内网地址 '{host}'"
-                    )));
-                }
-            }
-            let parts: Vec<&str> = host.split('.').collect();
-            if parts.len() == 4 {
-                if let (Ok(a), Ok(b)) = (parts[0].parse::<u8>(), parts[1].parse::<u8>()) {
-                    let priv_ip = a == 10
-                        || (a == 172 && b >= 16 && b <= 31)
-                        || (a == 192 && b == 168)
-                        || (a == 100 && b >= 64 && b <= 127)
-                        || a == 0;
-                    if priv_ip {
-                        return Err(ToolError::ExecutionFailed(format!(
-                            "⛔ SSRF: 不允许访问私有 IP '{host}'"
-                        )));
-                    }
-                }
-            }
-        }
-
-        // 2. 扩展名预检：拒绝已知的二进制格式
-        let ext = url
-            .split('?')
-            .next()
-            .unwrap_or(&url)
-            .rsplit('.')
-            .next()
-            .map(|e| e.to_lowercase())
-            .filter(|e| {
-                matches!(
-                    e.as_str(),
-                    "pdf"
-                        | "doc"
-                        | "docx"
-                        | "xls"
-                        | "xlsx"
-                        | "ppt"
-                        | "pptx"
-                        | "zip"
-                        | "tar"
-                        | "gz"
-                        | "rar"
-                        | "7z"
-                        | "bz2"
-                        | "exe"
-                        | "msi"
-                        | "dmg"
-                        | "iso"
-                        | "mp3"
-                        | "mp4"
-                        | "avi"
-                        | "mkv"
-                        | "mov"
-                        | "wmv"
-                        | "flv"
-                        | "ogg"
-                        | "wav"
-                        | "flac"
-                        | "ape"
-                        | "jpg"
-                        | "jpeg"
-                        | "png"
-                        | "gif"
-                        | "bmp"
-                        | "webp"
-                        | "ico"
-                        | "svg"
-                        | "ttf"
-                        | "woff"
-                        | "woff2"
-                        | "eot"
-                )
-            });
-        if let Some(ext) = ext {
-            return Err(ToolError::ExecutionFailed(format!(
-                "该 URL 指向 .{} 文件，web_fetch 仅支持文本网页。如需处理此文件请使用专门的工具",
-                ext
-            )));
-        }
+        // 2. SSRF 防护：主机名黑名单 + IP 字面量 + 域名解析结果
+        //    （扩展名预检与逐跳重定向检查在 fetch_following_redirects 内完成）
+        let parsed = reqwest::Url::parse(&url)
+            .map_err(|e| ToolError::ExecutionFailed(format!("URL 解析失败: {e}")))?;
+        ensure_host_allowed(&parsed)
+            .await
+            .map_err(ToolError::ExecutionFailed)?;
 
         let max_chars = args
             .get("max_chars")
             .and_then(|v| v.as_u64())
             .unwrap_or(5000) as usize;
 
-        let resp = match self.http.get(&url).send().await {
+        let resp = match fetch_following_redirects(&self.http, &url).await {
             Ok(resp) => resp,
             Err(proxy_err) => match self.proxy_url.as_deref() {
                 // 代理已配置但请求失败（常见：代理进程退出、订阅节点失效）：
@@ -1480,7 +1703,7 @@ impl Tool for WebFetch {
                         error = %proxy_err,
                         "web_fetch 代理请求失败，回退直连"
                     );
-                    match self.direct.get(&url).send().await {
+                    match fetch_following_redirects(&self.direct, &url).await {
                         Ok(resp) => {
                             tracing::info!(url = %url, proxy = proxy, "web_fetch 直连回退成功");
                             resp
@@ -1488,16 +1711,14 @@ impl Tool for WebFetch {
                         Err(direct_err) => {
                             return Err(ToolError::ExecutionFailed(proxy_fallback_error(
                                 proxy,
-                                &proxy_err.to_string(),
-                                &direct_err.to_string(),
+                                &proxy_err,
+                                &direct_err,
                             )));
                         }
                     }
                 }
                 None => {
-                    return Err(ToolError::ExecutionFailed(format!(
-                        "请求失败: {proxy_err}"
-                    )));
+                    return Err(ToolError::ExecutionFailed(format!("请求失败: {proxy_err}")));
                 }
             },
         };
@@ -2499,13 +2720,13 @@ pub fn builtin_registry(config: &crate::core::Config) -> ToolRegistry {
     } else {
         None
     };
-    let fetch_client = crate::core::http_client::create_proxied_client(
+    let fetch_client = crate::core::http_client::create_fetch_client(
         &config.proxy,
         "web_fetch",
         std::time::Duration::from_secs(30),
     );
     let direct_fetch_client =
-        crate::core::http_client::create_direct_client(std::time::Duration::from_secs(30));
+        crate::core::http_client::create_fetch_direct_client(std::time::Duration::from_secs(30));
     let command_proxy = if config.proxy.need_proxy("command") {
         config.proxy.url.clone()
     } else {
@@ -3632,6 +3853,66 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_read_pdf_rejects_path_outside_workspace() {
+        let _ = crate::tools::set_workspace(root_for_test().to_string_lossy().to_string());
+        let escape = format!(
+            "{}/../../../../outside.pdf",
+            root_for_test().to_string_lossy()
+        );
+        let err = ReadPdf
+            .execute(serde_json::json!({ "path": escape }))
+            .await
+            .expect_err("必须拒绝越界读取");
+        assert!(
+            err.to_string().contains("超出允许的工作目录范围"),
+            "错误信息应说明越界，实际: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_read_pdf_rejects_protected_file() {
+        let root = root_for_test();
+        let _ = crate::tools::set_workspace(root.to_string_lossy().to_string());
+        let dir = root.join("pdf-protected-probe");
+        std::fs::create_dir_all(&dir).expect("创建测试目录失败");
+        let env = dir.join(".env");
+        std::fs::write(&env, "X=1").expect("写入测试文件失败");
+
+        let err = ReadPdf
+            .execute(serde_json::json!({ "path": env.to_string_lossy() }))
+            .await
+            .expect_err("必须拒绝受保护文件");
+        assert!(
+            err.to_string().contains("受保护文件"),
+            "错误信息应说明受保护，实际: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_read_pdf_relative_path_passes_workspace_check() {
+        // 相对路径按工作目录解析：应通过边界校验，失败原因只能是 PDF 解析本身
+        let root = root_for_test();
+        let _ = crate::tools::set_workspace(root.to_string_lossy().to_string());
+        let dir = root.join("pdf-relative-probe");
+        std::fs::create_dir_all(&dir).expect("创建测试目录失败");
+        std::fs::write(dir.join("fake.pdf"), b"%PDF-1.4\n%%EOF\n").expect("写入测试文件失败");
+
+        match ReadPdf
+            .execute(serde_json::json!({ "path": "pdf-relative-probe/fake.pdf" }))
+            .await
+        {
+            // 关键：不能被判为越界 —— 说明相对路径已按工作目录解析并通过边界检查
+            Err(e) => assert!(
+                !e.to_string().contains("超出允许的工作目录范围"),
+                "相对路径不应被判越界，实际: {e}"
+            ),
+            Ok(_) => {}
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn test_resolve_within_workspace_normalizes_inner_dotdot() {
         // 界内回退（如 src/../README.md）应被接受并归一化
@@ -3756,6 +4037,31 @@ mod tests {
         for cmd in &allowed {
             assert!(is_dangerous_command(cmd).is_none(), "不应拦截: {}", cmd);
         }
+    }
+
+    #[test]
+    fn test_dangerous_command_detected_in_chain_segments() {
+        // 单 & 分隔（旧实现只切 ; | && ||，会漏判）、管道、换行、分号
+        let blocked = [
+            "git status & rm -rf /",
+            "echo ok | rm -rf /",
+            "echo ok\nrm -rf /",
+            "echo ok; format C:",
+        ];
+        for cmd in blocked {
+            assert!(is_dangerous_command(cmd).is_some(), "应拦截: {cmd}");
+        }
+    }
+
+    #[test]
+    fn test_whitelist_requires_exact_command_name() {
+        let allowed = vec!["git".to_string(), "cargo".to_string()];
+        assert!(command_allowed_by_whitelist("git status", &allowed));
+        assert!(command_allowed_by_whitelist("/usr/bin/git log", &allowed));
+        assert!(command_allowed_by_whitelist("cargo.exe build", &allowed));
+        // 前缀相同的其它命令不再被放行
+        assert!(!command_allowed_by_whitelist("gitx status", &allowed));
+        assert!(!command_allowed_by_whitelist("cargo-foo build", &allowed));
     }
 
     #[test]
@@ -3959,5 +4265,259 @@ mod tests {
     /// 辅助断言：搜索结果里是否出现了另一个会话的目录名
     fn search_b_marker(output: &str) -> bool {
         output.contains("only_b.txt")
+    }
+
+    // -----------------------------------------------------------------------
+    // 2.3 SSRF：混淆写法、内网段、IPv6、重定向与扩展名
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_ip_is_blocked_ranges() {
+        use std::net::IpAddr;
+        let blocked = [
+            "127.0.0.1",
+            "0.0.0.0",
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.255",
+            "224.0.0.1",
+            "255.255.255.255",
+            "192.0.2.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+        ];
+        for raw in blocked {
+            let ip: IpAddr = raw.parse().expect("测试 IP 应可解析");
+            assert!(ip_is_blocked(ip), "应拦截: {raw}");
+        }
+
+        let allowed = [
+            "93.184.216.34",
+            "8.8.8.8",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2606:2800:220:1:248:1893:25c8:1946",
+        ];
+        for raw in allowed {
+            let ip: IpAddr = raw.parse().expect("测试 IP 应可解析");
+            assert!(!ip_is_blocked(ip), "不应拦截: {raw}");
+        }
+    }
+
+    /// WHATWG URL 解析会把 127.1 / 0x7f.0.0.1 / 2130706433 / 0177.0.0.1
+    /// 统一规范成点分十进制，因此入口只需按 IpAddr 判断即可覆盖这些绕过写法
+    #[tokio::test]
+    async fn test_ssrf_blocks_obfuscated_and_private_hosts() {
+        let blocked = [
+            "http://127.1/",
+            "http://0x7f.0.0.1/",
+            "http://2130706433/",
+            "http://0177.0.0.1/",
+            "http://[::1]/",
+            "http://0.0.0.0/",
+            "http://10.0.0.1/",
+            "http://192.168.1.1/",
+            "http://172.16.0.1/",
+            "http://169.254.169.254/",
+            "http://100.64.0.1/",
+            "http://user:pw@10.0.0.1/",
+            "http://localhost/",
+            "http://app.localhost/",
+            "http://metadata.google.internal/",
+            "http://metadata.azure.com/",
+        ];
+        for raw in blocked {
+            let url = reqwest::Url::parse(raw).expect("测试 URL 应可解析");
+            let err = ensure_host_allowed(&url)
+                .await
+                .expect_err(&format!("应拦截: {raw}"));
+            assert!(
+                err.contains("⛔ SSRF: 不允许访问内网地址"),
+                "{raw} -> {err}"
+            );
+        }
+    }
+
+    /// 公网 IP 字面量不触发 DNS，直接放行
+    #[tokio::test]
+    async fn test_ssrf_allows_public_ip_literal() {
+        let url = reqwest::Url::parse("http://93.184.216.34/index.html").unwrap();
+        ensure_host_allowed(&url).await.expect("公网 IP 应放行");
+    }
+
+    /// 二进制扩展名在发出请求前就被拒绝（含重定向后的目标）
+    #[tokio::test]
+    async fn test_fetch_rejects_blocked_extension() {
+        let client = reqwest::Client::new();
+        let err = fetch_following_redirects(&client, "https://example.com/a.PDF?x=1")
+            .await
+            .expect_err("应拒绝 .pdf");
+        assert!(err.contains(".pdf"), "{err}");
+        assert!(err.contains("web_fetch 仅支持文本网页"), "{err}");
+    }
+
+    #[test]
+    fn test_command_reads_protected_file_matches_existing_path() {
+        let dir = tempfile::tempdir_in(root_for_test()).expect("创建临时目录失败");
+        let env_file = dir.path().join(".env");
+        std::fs::write(&env_file, "SECRET=placeholder\n").unwrap();
+        let abs = env_file.to_string_lossy().to_string();
+
+        // 存在的绝对路径 → 拦截
+        assert!(command_reads_protected_file(&format!("cat {abs}")).is_some());
+        // 引号包裹同样识别
+        assert!(command_reads_protected_file(&format!("cat \"{abs}\"")).is_some());
+
+        // 不存在的受保护路径 → 放行
+        let missing = format!("{abs}.missing");
+        assert!(command_reads_protected_file(&format!("cat {missing}")).is_none());
+        // 同一文件但写成普通文件 → 放行
+        let plain = dir.path().join("notes.txt");
+        std::fs::write(&plain, "hello").unwrap();
+        assert!(command_reads_protected_file(&format!("cat {}", plain.display())).is_none());
+    }
+
+    #[test]
+    fn test_check_command_security_shared_by_acp_proxy() {
+        let err = check_command_security("rm -rf /").expect_err("危险命令应被拦截");
+        assert!(err.contains("命令被拦截"), "{err}");
+        assert!(check_command_security("cargo test").is_ok());
+    }
+
+    #[test]
+    fn test_command_reads_protected_file_skips_literals_and_globs() {
+        // 纯字面量（无路径分隔符）不拦，避免 echo .env 误报
+        assert!(command_reads_protected_file("echo .env").is_none());
+        // 通配符 / 变量不拦
+        assert!(command_reads_protected_file("ls *.env").is_none());
+        assert!(command_reads_protected_file("cat $CONFIG_DIR/.env").is_none());
+        // 普通命令不受影响
+        assert!(command_reads_protected_file("cargo test").is_none());
+    }
+
+    #[test]
+    fn test_blocked_url_extension_uses_path_only() {
+        let url = reqwest::Url::parse("https://example.com/page.html?file=report.pdf").unwrap();
+        assert_eq!(blocked_url_extension(&url), None, "查询参数不应误判");
+        let url = reqwest::Url::parse("https://example.com/dir.zip").unwrap();
+        assert_eq!(blocked_url_extension(&url).as_deref(), Some("zip"));
+    }
+
+    /// 在临时工作区作用域内执行 search_content（工具要求工作区已绑定）
+    async fn search_in(dir: &std::path::Path, args: Value) -> Result<String, ToolError> {
+        let scope = Arc::new(crate::core::SessionScope {
+            workspace: dir.to_string_lossy().replace('\\', "/"),
+            context: Arc::new(std::sync::Mutex::new(crate::core::Context::new("test"))),
+        });
+        crate::core::with_session_scope(scope, async move { SearchContent.execute(args).await })
+            .await
+    }
+
+    /// 4.1：context_lines 输出能一眼分清命中行（:）与上下文行（-），
+    /// 「处匹配」只统计命中行；context_lines=0 的格式保持不变
+    #[tokio::test]
+    async fn test_search_content_context_lines_marked() {
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let file = dir.path().join("hit.txt");
+        let lines: Vec<String> = (1..=10)
+            .map(|i| {
+                if i == 5 {
+                    "needle".to_string()
+                } else {
+                    format!("line{i}")
+                }
+            })
+            .collect();
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        let path = file.to_string_lossy().to_string();
+
+        let out = search_in(
+            dir.path(),
+            serde_json::json!({
+                "pattern": "needle",
+                "path": path,
+                "context_lines": 2,
+                "max_results": 10,
+            }),
+        )
+        .await
+        .expect("搜索应成功");
+        // 命中行用 ':' 分隔，上下文行用 '-' 分隔
+        assert!(
+            out.contains(&format!("{path}:5:needle")),
+            "命中行格式: {out}"
+        );
+        assert!(
+            out.contains(&format!("{path}-3-line3")),
+            "上文行格式: {out}"
+        );
+        assert!(
+            out.contains(&format!("{path}-7-line7")),
+            "下文行格式: {out}"
+        );
+        assert!(out.contains("找到 1 处匹配"), "只统计命中行: {out}");
+
+        // context_lines=0：输出格式保持原样（全为命中行 ':' 形式）
+        let plain = search_in(
+            dir.path(),
+            serde_json::json!({
+                "pattern": "needle",
+                "path": path,
+                "context_lines": 0,
+            }),
+        )
+        .await
+        .expect("搜索应成功");
+        assert!(plain.contains(&format!("{path}:5:needle")), "{plain}");
+        assert!(
+            !plain.contains(&format!("{path}-")),
+            "不应出现上下文行: {plain}"
+        );
+        assert!(plain.contains("找到 1 处匹配"), "{plain}");
+    }
+
+    /// 4.1：max_results 只统计命中行，不被上下文行占满
+    #[tokio::test]
+    async fn test_search_content_max_results_counts_matches_only() {
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let file = dir.path().join("many.txt");
+        let lines: Vec<String> = (1..=10)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("needle{i}")
+                } else {
+                    format!("line{i}")
+                }
+            })
+            .collect();
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        let path = file.to_string_lossy().to_string();
+
+        let out = search_in(
+            dir.path(),
+            serde_json::json!({
+                "pattern": "needle",
+                "path": path,
+                "context_lines": 1,
+                "max_results": 2,
+            }),
+        )
+        .await
+        .expect("搜索应成功");
+
+        assert!(out.contains("找到 2 处匹配"), "应只统计 2 处命中: {out}");
+        assert_eq!(
+            out.matches("needle").count(),
+            2,
+            "上下文行不应挤占 max_results: {out}"
+        );
     }
 }

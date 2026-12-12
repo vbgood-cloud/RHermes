@@ -44,13 +44,19 @@ jobs:
       - name: Build release
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package (Windows)
+      - name: Package portable (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          mkdir dist
-          cp target/${{ matrix.target }}/release/rhermes.exe dist/
-          Compress-Archive -Path dist/* -DestinationPath rhermes-${{ matrix.suffix }}.zip
+          # vendor/ 不入库：从上游 release 取结巴分词扩展，与本地 vendor/simple 布局一致
+          $url = "https://github.com/wangfenjin/simple/releases/download/v0.7.1/libsimple-windows-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\simple.zip"
+          Expand-Archive "$env:RUNNER_TEMP\simple.zip" -DestinationPath "$env:RUNNER_TEMP\simple" -Force
+          New-Item -ItemType Directory -Path vendor/simple -Force | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\simple\libsimple-windows-x64\*" vendor/simple -Recurse -Force
+          # 与本地发布共用同一打包脚本，保证 exe + vendor/simple + .env.example + README-PORTABLE.md
+          pwsh -File scripts/package_portable.ps1 -ExePath "target/${{ matrix.target }}/release/rhermes.exe"
+          Move-Item dist/rhermes-portable.zip "rhermes-${{ matrix.suffix }}.zip"
 
       - name: Package (Unix)
         if: matrix.os != 'windows-latest'

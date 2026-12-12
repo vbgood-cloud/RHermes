@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use dialoguer::{Confirm, Input, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, Password, theme::ColorfulTheme};
 
 use crate::core::Config;
 use crate::core::PathManager;
@@ -169,10 +169,10 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     let api_key: String = if is_local_provider {
         println!("【步骤 4/5】API Key（本地服务，可跳过）");
         let theme = ColorfulTheme::default();
-        let input: String = Input::with_theme(&theme)
+        let input: String = Password::with_theme(&theme)
             .with_prompt("API Key（直接回车跳过）")
-            .allow_empty(true)
-            .interact_text()?;
+            .allow_empty_password(true)
+            .interact()?;
         input.trim().to_string()
     } else {
         println!("【步骤 4/5】配置 {provider_name} API Key");
@@ -205,10 +205,10 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
                 format!("请输入你的 {provider_name} API Key{key_hint}")
             };
             let theme = ColorfulTheme::default();
-            let input: String = Input::with_theme(&theme)
+            let input: String = Password::with_theme(&theme)
                 .with_prompt(&prompt_text)
-                .allow_empty(has_existing_key)
-                .interact_text()?;
+                .allow_empty_password(has_existing_key)
+                .interact()?;
 
             let trimmed = input.trim().to_string();
             if trimmed.is_empty() && has_existing_key {
@@ -315,6 +315,13 @@ pub fn run_init() -> Result<(), Box<dyn std::error::Error>> {
                 .collect()
         };
     }
+    println!();
+
+    // ── 大项 A2: 工具链自动安装（默认关闭，避免首次启动联网阻塞）──
+    agent_config.bootstrap_tools = Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("是否自动安装 uv / Node（首次启动需要联网下载）？")
+        .default(false)
+        .interact()?;
     println!();
 
     // ── 大项 B: 网络代理 ──
@@ -818,6 +825,13 @@ fn run_init_skip_provider(
             .interact_text()?;
         agent_config.workspace = workspace.trim().to_string();
     }
+    println!();
+
+    // 大项 A2: 工具链自动安装（默认关闭）
+    agent_config.bootstrap_tools = Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt("是否自动安装 uv / Node（首次启动需要联网下载）？")
+        .default(false)
+        .interact()?;
     println!();
 
     // 大项 B: 网络代理

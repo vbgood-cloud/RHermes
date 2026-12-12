@@ -153,6 +153,11 @@ impl PathManager {
         self.data_root.join("bin")
     }
 
+    /// TUI 主题目录（`home/themes`）；用户自编主题放这里
+    pub fn themes_dir(&self) -> PathBuf {
+        self.data_root.join("themes")
+    }
+
     // ---- 目录创建 ----
 
     /// 确保所有标准子目录存在
@@ -166,6 +171,7 @@ impl PathManager {
             self.logs_dir(),
             self.cache_dir(),
             self.workspace_dir(),
+            self.themes_dir(),
         ];
         for dir in &dirs {
             fs::create_dir_all(dir)?;
@@ -295,5 +301,16 @@ mod tests {
         // 日志/二维码等运行时产物应落到 exe_dir，而不是 CWD
         let log = pm.exe_dir().join("rhermes.log");
         assert!(log.starts_with(&root));
+    }
+
+    #[test]
+    fn test_themes_dir_under_data_root() {
+        let tmp = setup_temp_dir();
+        let root = tmp.path().join("portable3");
+        fs::create_dir_all(&root).unwrap();
+        let pm = PathManager::with_root(root);
+
+        assert_eq!(pm.themes_dir(), pm.data_root().join("themes"));
+        assert!(pm.themes_dir().ends_with("themes"));
     }
 }

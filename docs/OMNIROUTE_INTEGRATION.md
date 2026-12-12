@@ -51,7 +51,7 @@ model = "glm-cn/glm-5.2"   # 走 omniroute 显式指定，不用 auto（auto 实
 
 [providers.omniroute]
 api_type = "openai"
-base_url = "http://10.126.126.220:20128/v1"
+base_url = "http://localhost:20128/v1"
 model = "glm-cn/glm-5.2"
 # .env: OMNIROUTE_API_KEY=<你的 OmniRoute API Key>
 ```

@@ -1,0 +1,14 @@
+[project]
+name = "rhermes-acp"
+version = "0.8.6"
+description = "codeg (ACP 客户端) 调用 RHermes 的 uvx 入口：把 stdio 原样转发给部署目录里的 rhermes.exe acp"
+requires-python = ">=3.8"
+dependencies = []
+
+# 用 uv 自带的原生构建后端：不联网、不在源码目录写 egg-info（setuptools 回退会污染部署目录）
+[build-system]
+requires = ["uv_build>=0.8.0,<100.0"]
+build-backend = "uv_build"
+
+[project.scripts]
+rhermes-acp = "rhermes_acp:main"

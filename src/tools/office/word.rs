@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::tools::office::check_workspace;
+use crate::tools::office::{check_workspace, ensure_parent_dir};
 use crate::tools::{ParamDef, ParamType, Tool, ToolError};
 
 // ---- read_docx ----
@@ -185,6 +185,9 @@ impl Tool for WriteDocx {
 
         let abs = check_workspace(&path).map_err(ToolError::ExecutionFailed)?;
 
+        // 边界校验之后再建目录，避免新建目录放宽工作目录限制
+        ensure_parent_dir(&abs).await?;
+
         let result = tokio::task::spawn_blocking(move || -> Result<usize, String> {
             use docx_rs::{Docx, Paragraph};
 
@@ -357,5 +360,52 @@ mod tests {
         assert!(content.contains("项目1"), "内容缺少项目1: {content}");
 
         // TempDir Drop 时自动清理
+    }
+
+    #[test]
+    fn test_write_docx_creates_missing_parent_dirs() {
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
+        let path_str = dir
+            .path()
+            .join("new_a")
+            .join("new_b")
+            .join("deep.docx")
+            .to_string_lossy()
+            .to_string();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(WriteDocx.execute(serde_json::json!({
+            "path": &path_str,
+            "content": "第一段"
+        })));
+        assert!(result.is_ok(), "多层目录下写入失败: {result:?}");
+        assert!(
+            std::path::Path::new(&path_str).exists(),
+            "文件未生成: {path_str}"
+        );
+    }
+
+    #[test]
+    fn test_write_docx_rejects_out_of_workspace_without_creating_dirs() {
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
+        let outside_dir = dir
+            .path()
+            .join("..")
+            .join("..")
+            .join("rhermes_escape_probe");
+        let path_str = outside_dir.join("x.docx").to_string_lossy().to_string();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt
+            .block_on(WriteDocx.execute(serde_json::json!({
+                "path": &path_str,
+                "content": "内容"
+            })))
+            .expect_err("必须拒绝越界写入");
+        assert!(
+            err.to_string().contains("超出允许的工作目录范围"),
+            "错误信息应说明越界，实际: {err}"
+        );
+        assert!(!outside_dir.exists(), "越界路径不应被创建目录");
     }
 }

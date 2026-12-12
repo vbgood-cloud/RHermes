@@ -1,7 +1,8 @@
 //! AI 自装工具预检
 //!
 //! 目标目录固定为 `home/bin`，仅通过子进程 PATH 前缀生效，不修改系统环境。
-//! 默认预装 uv 与 Node.js（Windows 用户级绿色安装）。
+//! 默认关闭，需在 init 向导里主动开启；开启后预装 uv 与 Node.js（Windows 用户级绿色安装）。
+//! 安装失败会留下 `home/bin/.bootstrap-failed` 标记，24 小时内不再重试。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +32,25 @@ pub fn tool_path(bin_dir: &Path, tool: BootstrapTool) -> PathBuf {
     bin_dir.join(tool.exe_name())
 }
 
+/// 安装失败标记文件名（位于 `home/bin`）
+const FAIL_MARKER: &str = ".bootstrap-failed";
+/// 失败后的冷却时间：24 小时内不再重试，避免每次启动都卡在同一处
+const RETRY_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn marker_path(bin_dir: &Path) -> PathBuf {
+    bin_dir.join(FAIL_MARKER)
+}
+
+/// 距离上次失败不足冷却时间时返回已过去的时长
+fn recent_failure(bin_dir: &Path) -> Option<Duration> {
+    let modified = std::fs::metadata(marker_path(bin_dir))
+        .ok()?
+        .modified()
+        .ok()?;
+    let age = std::time::SystemTime::now().duration_since(modified).ok()?;
+    (age < RETRY_COOLDOWN).then_some(age)
+}
+
 /// 逐个检查并安装缺失工具；返回人类可读结果。
 pub async fn ensure_tools(bin_dir: &Path, enabled: bool) -> String {
     if !enabled {
@@ -39,20 +59,41 @@ pub async fn ensure_tools(bin_dir: &Path, enabled: bool) -> String {
     if let Err(e) = std::fs::create_dir_all(bin_dir) {
         return format!("创建 {} 失败: {e}", bin_dir.display());
     }
+    if let Some(age) = recent_failure(bin_dir) {
+        return format!(
+            "上次安装失败（{} 小时前），24 小时内不再重试",
+            age.as_secs() / 3600
+        );
+    }
 
     let mut report = Vec::new();
+    let mut failed = false;
     for tool in [BootstrapTool::Uv, BootstrapTool::Node, BootstrapTool::Npm] {
         let path = tool_path(bin_dir, tool);
         if path.exists() {
-            report.push(format!("{}: 已存在 ({})", tool.exe_name(), path.display()));
+            report.push(format!("{} 已存在", tool.exe_name()));
             continue;
         }
         match install(bin_dir, tool).await {
             Ok(message) => report.push(message),
-            Err(error) => report.push(format!("{}: 安装失败 ({error})", tool.exe_name())),
+            Err(error) => {
+                failed = true;
+                report.push(format!("{} 安装失败: {error}", tool.exe_name()));
+            }
         }
     }
-    report.join("\n")
+
+    // 成功（或全部已存在）时清除标记，失败时刷新标记时间
+    if failed {
+        let _ = std::fs::write(
+            marker_path(bin_dir),
+            "上一次工具安装失败，24 小时内不再重试\n",
+        );
+    } else {
+        let _ = std::fs::remove_file(marker_path(bin_dir));
+    }
+
+    report.join("；")
 }
 
 async fn install(bin_dir: &Path, tool: BootstrapTool) -> Result<String, String> {
@@ -106,15 +147,6 @@ async fn install_npm(bin_dir: &Path) -> Result<String, String> {
     let archive = bin_dir.join(format!("npm-{VERSION}.tgz"));
     let extract_dir = bin_dir.join(format!("npm-{VERSION}"));
     let npm_root = extract_dir.join("package");
-    let npm_cmd = bin_dir.join("npm.cmd");
-    let npx_cmd = bin_dir.join("npx.cmd");
-
-    let npm_cli = npm_root.join("bin").join("npm-cli.js");
-    let npx_cli = npm_root.join("bin").join("npx-cli.js");
-    let npm_bootstrap = cli_bootstrap(&npm_cli);
-    let npx_bootstrap = cli_bootstrap(&npx_cli);
-    std::fs::write(&npm_cmd, npm_bootstrap).map_err(|e| format!("写入 npm.cmd 失败: {e}"))?;
-    std::fs::write(&npx_cmd, npx_bootstrap).map_err(|e| format!("写入 npx.cmd 失败: {e}"))?;
 
     let command = format!(
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Invoke-WebRequest -Uri '{URL}' -OutFile '{}'; tar -xzf '{}' -C '{}'\"",
@@ -123,18 +155,32 @@ async fn install_npm(bin_dir: &Path) -> Result<String, String> {
         extract_dir.display(),
     );
     run_installer(&command).await?;
-    if !npm_cmd.exists() || !npx_cmd.exists() {
-        return Err("下载或解压后未找到 npm 入口".into());
-    }
+    let _ = std::fs::remove_file(&archive);
+
+    // 先确认下载内容完整，再写转发脚本：
+    // 否则下载失败时残留的 npm.cmd/npx.cmd 会被下次预检判为「已存在」而永久跳过
+    install_npm_from(&npm_root, bin_dir)
+}
+
+/// 从已解压的 npm 包目录生成 `npm.cmd` / `npx.cmd`
+fn install_npm_from(npm_root: &Path, bin_dir: &Path) -> Result<String, String> {
+    let npm_cli = npm_root.join("bin").join("npm-cli.js");
+    let npx_cli = npm_root.join("bin").join("npx-cli.js");
     if !npm_cli.exists() {
         return Err("下载或解压后未找到 npm-cli.js".into());
     }
     if !npx_cli.exists() {
         return Err("下载或解压后未找到 npx-cli.js".into());
     }
-    let _ = std::fs::remove_file(&archive);
+
+    let npm_cmd = bin_dir.join("npm.cmd");
+    let npx_cmd = bin_dir.join("npx.cmd");
+    std::fs::write(&npm_cmd, cli_bootstrap(&npm_cli))
+        .map_err(|e| format!("写入 npm.cmd 失败: {e}"))?;
+    std::fs::write(&npx_cmd, cli_bootstrap(&npx_cli))
+        .map_err(|e| format!("写入 npx.cmd 失败: {e}"))?;
     Ok(format!(
-        "npm/npx: 已安装到 {} / {}",
+        "npm/npx 已安装到 {} / {}",
         npm_cmd.display(),
         npx_cmd.display()
     ))
@@ -210,5 +256,32 @@ mod tests {
         assert!(report.contains("已存在"), "got: {report}");
         assert!(!report.contains("安装失败"), "got: {report}");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_ensure_tools_respects_failure_marker() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(marker_path(tmp.path()), "上一次失败\n").unwrap();
+
+        let report = ensure_tools(tmp.path(), true).await;
+        assert!(report.contains("不再重试"), "got: {report}");
+        // 冷却期内不应尝试安装，也不应产生任何工具文件
+        assert!(!tool_path(tmp.path(), BootstrapTool::Uv).exists());
+        assert!(!tool_path(tmp.path(), BootstrapTool::Node).exists());
+        assert!(!tool_path(tmp.path(), BootstrapTool::Npm).exists());
+    }
+
+    #[test]
+    fn test_install_npm_from_missing_cli_leaves_no_shims() {
+        // 下载/解压不完整时必须直接失败，且不能留下 npm.cmd / npx.cmd，
+        // 否则下次预检会把残留桩判为「已存在」而永久跳过安装。
+        let tmp = tempfile::tempdir().unwrap();
+        let npm_root = tmp.path().join("package");
+        std::fs::create_dir_all(&npm_root).unwrap();
+
+        let err = install_npm_from(&npm_root, tmp.path()).expect_err("缺少 CLI 时必须失败");
+        assert!(err.contains("npm-cli.js"), "got: {err}");
+        assert!(!tmp.path().join("npm.cmd").exists(), "不应留下 npm.cmd");
+        assert!(!tmp.path().join("npx.cmd").exists(), "不应留下 npx.cmd");
     }
 }

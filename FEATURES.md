@@ -222,11 +222,11 @@
 | `write_file` | 写入文件（创建或覆盖，自动创建父目录） | `src/tools/builtin.rs` |
 | `search_content` | 搜索文件内容（正则表达式，支持目录递归） | `src/tools/builtin.rs` |
 | `glob` | 使用 glob 模式查找文件 | `src/tools/builtin.rs` |
-| `run_command` | 执行 shell 命令（受沙箱限制，危险命令检测黑名单 75 条） | `src/tools/builtin.rs` |
-| **AI 自装工具** | `home/bin` 统一目录；`run_command` 子进程 PATH 前缀；启动默认预装 `uv` / `node.exe` / `npm.cmd` / `npx.cmd`（`agent.bootstrap_tools` 控制） | `src/core/path.rs` / `src/core/tool_bootstrap.rs` / `src/tools/builtin.rs` |
+| `run_command` | 执行 shell 命令（以当前用户权限运行，不局限于工作目录；危险命令黑名单 75 条属误操作防护，不是安全边界；真正的访问控制是白名单 + `command_require_confirm`） | `src/tools/builtin.rs` |
+| **AI 自装工具** | `home/bin` 统一目录；`run_command` 子进程 PATH 前缀；`agent.bootstrap_tools` 默认 **false**，在 `rhermes init` 向导里开启后才于启动时预装 `uv` / `node.exe` / `npm.cmd` / `npx.cmd`（失败留 24 小时冷却标记） | `src/core/path.rs` / `src/core/tool_bootstrap.rs` / `src/tools/builtin.rs` |
 | `get_current_time` | 获取当前时间（可指定时区） | `src/tools/builtin.rs` |
 | `web_search` | 搜索引擎搜索（多引擎：Bing/DuckDuckGo/SearXNG/Serper/百度） | `src/tools/builtin.rs` |
-| `web_fetch` | 获取网页 HTML 内容并提取文本 | `src/tools/builtin.rs` |
+| `web_fetch` | 获取网页 HTML 内容并提取文本；代理请求失败回退直连一次 | `src/tools/builtin.rs` |
 | `delegate_task` | 子任务委托（调用子 Agent 系统） | `src/tools/builtin.rs` |
 | `run_skill` | 执行已注册的技能（inline/subagent 模式） | `src/tools/builtin.rs` |
 | `skill_list` | 列出所有可用技能（支持 tag 过滤） | `src/tools/builtin.rs` |
@@ -243,13 +243,13 @@
 | `kb_stats` | 学习统计（Bento 战绩面板） | `src/tools/builtin.rs` |
 | `kb_list` | 列出所有知识库 | `src/tools/builtin.rs` |
 | `kb_reset` | 复位学习进度 | `src/tools/builtin.rs` |
-| `read_pdf` | PDF 文件读取 | `src/tools/builtin.rs` |
+| `read_pdf` | 读取 PDF 文字层（无 OCR；扫描件用 `parse_document`） | `src/tools/builtin.rs` |
 | `read_excel` | 读取 Excel (.xlsx) 文件（calamine） | `src/tools/office/excel.rs` |
 | `write_excel` | 写入 Excel (.xlsx) 文件（rust_xlsxwriter） | `src/tools/office/excel.rs` |
 | `read_docx` | 读取 Word (.docx) 文件（docx-rs） | `src/tools/office/word.rs` |
 | `write_docx` | 写入 Word (.docx) 文件（docx-rs） | `src/tools/office/word.rs` |
 | `read_pptx` | 读取 PowerPoint (.pptx) 文件（zip+quick-xml） | `src/tools/office/pptx.rs` |
-| `parse_document` | LiteParse 文档解析（PDF/DOCX/图片 → 文本/Markdown） | `src/tools/liteparse.rs` |
+| `parse_document` | LiteParse 文档解析（PDF/DOCX/XLSX/PPTX/图片；OCR 需配置远程服务） | `src/tools/liteparse.rs` |
 | `screenshot_document` | 文档页面截图 | `src/tools/liteparse.rs` |
 | `check_document_complexity` | 判断文档是否需要 OCR | `src/tools/liteparse.rs` |
 | `compress` | 折叠旧历史区间为可逆摘要（D23 上下文折叠账本） | `src/tools/bcp_tools.rs` |
@@ -270,7 +270,8 @@
   - `check_document_complexity` — 判断文档是否需要 OCR
   - 支持格式：PDF / DOCX / XLSX / PPTX / 图片（PNG/JPEG）
   - 配置：OCR 语言、输出格式、最大页数、渲染 DPI
-  - 支持本地 Tesseract 或远程 OCR 服务
+  - OCR 默认关闭；本构建不含 Tesseract，需配置 `[liteparse] ocr_enabled = true` 与 `ocr_server_url`（远程 OCR 服务）
+  - 分工：文本型 PDF 要纯文本用 `read_pdf`；扫描件、需要版式/截图用 `parse_document` / `screenshot_document`
 
 ### 3.5 搜索引擎
 - **描述**：统一的搜索抽象层 + 多引擎降级
@@ -595,12 +596,12 @@ rhermes config save             # 保存带注释配置
 | 维度 | 数量 |
 |------|------|
 | 顶层模块 | 14 个目录 + debug.rs / init.rs / lib.rs / main.rs |
-| 代码规模 | 95 个 `.rs` / 50,488 行（v0.8.6，`wc -l` 口径，见 `docs/codegraph.md`） |
+| 代码规模 | 96 个 `.rs` / 55,222 行（v0.8.7，`wc -l` 口径，见 `docs/codegraph.md`） |
 | 内置工具 | 37 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
 | 通信通道 | 5 种（TUI/微信/企微/Telegram/QQ）；QQ 官方 Bot 支持群聊 + C2C + 被动回复；Web 通道已随 v0.8.2 删除 |
 | MCP 传输 | 3 种（stdio/SSE/Direct） |
-| 测试 | 静态计数 552 个单测（`src/`）+ 2 集成；v0.8.6 `cargo test` 实测 554（552+2），另 3 个 jev 集成测试默认 `#[ignore]` |
+| 测试 | 静态计数 653 个单测（`src/`）+ 2 集成；`cargo test` 实测 655（653+2），另 3 个 jev 集成测试默认 `#[ignore]` |
 | 危险命令黑名单 | 75 条（48 危险模式 + 27 链式绕过） |
 | 学习模式 | 3 种（explore/scaffold/locked） |
 | 代理模式 | 3 种（all/off/auto） |

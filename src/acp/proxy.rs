@@ -325,6 +325,8 @@ impl Tool for TermProxy {
     async fn execute(&self, args: Value) -> Result<String, ToolError> {
         let command = arg_str(&args, &["command", "cmd"])
             .ok_or_else(|| ToolError::MissingParam("command".into()))?;
+        // 与内置 run_command 共用同一套校验：危险模式 / 命令链 / 受保护文件 / 白名单
+        crate::tools::check_command_security(&command).map_err(ToolError::ExecutionFailed)?;
         self.gate
             .check("run_command", &format!("`{command}`（工作目录 {}）", self.cwd.display()))
             .await?;

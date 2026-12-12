@@ -1,18 +1,30 @@
 # CHANGELOG
 
-## Unreleased
+## v0.8.7 — 2026-12-12
 
 ### 新增
-- **codeg 接入（ACP）**：新增 `integrations/codeg/`——极小 uvx 包 `rhermes-acp`，把 stdio 原样转发给部署目录的 `rhermes.exe acp`（codeg 自定义 Agent 仅支持 npx / uvx / binary 分发，无法直接填本地命令）。构建后端用 uv 自带 `uv_build`，不联网、不污染部署目录；实测 `uvx --from E:/ai/new/acp-shim rhermes-acp --version` → `0.8.6`，经转发器的 `initialize` 握手返回 `agentInfo: RHermes 0.8.6`。codeg 内注册步骤（Settings → Agents → Add custom agent）见 `integrations/codeg/README.md`。：`McpAdapter` 新增 `watch` 广播，收到 `notifications/tools/list_changed` 刷新后推送新快照；`full_registry` 为每个 Server 派生同步任务，把新增/删除/变更的工具直接 `upsert`/`remove` 进 `ToolRegistry`（注册表改为内部可变、克隆共享同一工具表）。后续 `all_tool_defs()`、`tool_list_prompt()` 与会话请求即时看到新工具，无需重启进程。
+- **TUI 主题系统（D27）**：新增 `src/tui/theme.rs`——26 个语义颜色 token 的 `Palette`、4 套内置预设（`default` / `light` / `nord` / `gruvbox-dark`，`default` 与改造前逐像素一致）、自定义主题文件（`home/themes/<名字>.toml`，支持 `mode` / `extends` 链 / `syntax` 语法主题，颜色支持 `#rgb` / `#rrggbb` / ANSI 名 / `reset` / `idx:N`）。`App` 全局持有 `Theme`，标题栏、主面板、统计条、footer、输入栏、选择/记录弹窗与 Markdown 渲染（含 syntect 语法高亮）全部改为从主题取色；全屏画布只在 `bg != reset` 时铺底，浅色主题因此真正变白。渲染缓存 key 增加 `theme_gen`，切主题即刻重绘旧消息。`/theme` 命令七种形态（无参弹窗实时预览 / `list` / `set` / `new` / `reload` / `path` / `syntax`）+ `/config set ui.theme`；持久化只定向改写 `[ui].theme` 单键，`config.toml` 的其余内容与手写注释逐字节保留（`theme::persist_selection`）。配置新增 `[ui] theme = "default"` 段，`RHERMES_THEME` 环境变量可覆盖启动主题；`PathManager::themes_dir()` 纳入 `ensure_dirs`。用户指南见 [`docs/tui-themes.md`](tui-themes.md)。release 已构建并部署 `e:\ai\new\`（SHA256 `C395C2E1377F59B3FFA7C9E3D9E6C08AF16DFED2BC0C1BB0D06D195F1B73B620`；部署时终止了占用旧二进制的 `rhermes acp` 进程，编辑器下次调用会重新拉起）。
+- **测试**：主题相关新增 40 项单测（主题模块 21 / Markdown 与语法主题 4 / 渲染缓存 1 / App 接线与 `/theme` 命令 11 / config 2 / path 1），主题名白名单、`extends` 环与深度、颜色解析、注释保留持久化（含 CRLF）、弹窗预览/回滚/落盘均有覆盖；当前 602 单测 + 2 集成全绿，编译告警 0。
+- **codeg 接入（ACP）**：新增 `integrations/codeg/`——极小 uvx 包 `rhermes-acp`，把 stdio 原样转发给部署目录的 `rhermes.exe acp`（codeg 自定义 Agent 仅支持 npx / uvx / binary 分发，无法直接填本地命令）。构建后端用 uv 自带 `uv_build`，不联网、不污染部署目录；实测 `uvx --from E:/ai/new/acp-shim rhermes-acp --version` → `0.8.6`，经转发器的 `initialize` 握手返回 `agentInfo: RHermes 0.8.6`。codeg 内注册步骤（Settings → Agents → Add custom agent）见 `integrations/codeg/README.md`；本机已于 2026-12-07 直接写入 codeg 数据库完成注册（`custom_agent` + `agent_setting` 两行，`agent_type = custom:rhermes`，改前备份 `codeg.db.bak-20261207-2126`），重启 codeg 后生效。：`McpAdapter` 新增 `watch` 广播，收到 `notifications/tools/list_changed` 刷新后推送新快照；`full_registry` 为每个 Server 派生同步任务，把新增/删除/变更的工具直接 `upsert`/`remove` 进 `ToolRegistry`（注册表改为内部可变、克隆共享同一工具表）。后续 `all_tool_defs()`、`tool_list_prompt()` 与会话请求即时看到新工具，无需重启进程。
 - **MCP resources 包装为工具**：每个支持 `resources/list` 的 Server 自动注册 `mcp__<server>__list_resources`（无参）与 `mcp__<server>__read_resource`（必填 `uri`）；`resources/read` 多段内容按 uri/mime 分段输出，`blob` 资源输出 base64 长度占位而非丢弃。进程级 MCP 与 ACP 会话级 MCP 均接入，与 Server 自有同名工具冲突时跳过不覆盖。
 - **会话/ACP 工具可见性**：`select_tools` 拆出 `select_tools_with(registry)`，白名单过滤时始终纳入 `mcp__*`；ACP 会话注册表改为 `ToolRegistry::with_fallback(base)`，本会话只覆盖 fs/terminal 代理工具，MCP 热刷新与会话级 MCP 工具都能实时进入 LLM tools。
 - **ACP 使用教程**：新增 `docs/acp-guide.md`——按 Zed / JetBrains 系 / Neovim(CodeCompanion) / Emacs(agent-shell) / VS Code(ACP Client) / codeg 六类客户端给出可直接粘的配置片段、入口操作与日志位置，并附 12 项验收清单、故障排查表与已知限制；同步修正 D26 §7 中过期的 Zed `agent.agents` 配置形状为 `agent_servers`。
 - **测试**：新增 15 项单测（注册表 3 / MCP 资源与热同步 11 / 工具筛选 1）；`cargo test` 551 单测 + 2 集成全绿，编译告警保持 0。
 
 ### 修复
+- **流式死流不再盲重试（2026-12-08）**：上游只发 SSE keepalive、不给任何 `data:` 事件时（实测 `cjdx/DeepSeek-V4.1-Flash` 经 magpie 转发即如此，curl 60s 仅收到 `: keepalive`），`reqwest` 最终以 `error decoding response body` 结束，旧逻辑把它当普通网络错误重试 3 次、每次白等 60s。新增 `ApiError::StreamAborted { events, detail }`：零数据事件判为不可重试并给出「上游未返回任何数据，请换模型」的可行动提示，中途断流仍保留重试；`provider/transport.rs` 与 `api/mod.rs` 两条流式路径统一接入，另补 2 项单测。release 已重新构建并部署 `e:\ai\new\`（SHA256 `C6EB642D985EC1E12E48AF6883AB9AABE6935E1155E903AB0EF59F1AA7EB7390`）。
 - **`web_fetch` 代理失效导致所有站点失败（2026-12-07）**：部署配置 `[proxy.rules] web_fetch = true` 指向 `socks5://127.0.0.1:7891`，该端口在监听但上游已失效（curl 经它 15s 超时，直连 200），而 `WebFetch` 直接复用代理客户端、失败即报 `error sending request`。修复：`WebFetch` 同时持有显式直连客户端（`create_direct_client`，`.no_proxy()`），代理请求失败时回退直连一次并告警；代理与直连都失败时错误文案点名代理地址与 `web_fetch = false` 开关；HTTP 客户端统一 `connect_timeout(10s)`，避免半死代理长时间挂起。新增 1 项单测；冒烟：失效代理下约 10.6s 回退直连取得 HTTP 200。当前 552 单测 + 2 集成全绿，告警 0；release 已部署 `e:\ai\new\`（SHA256 `03CBC653B32402382AD12BDB6BC53E1E968233D2F0F6B3483F414EC64A983A7E`）。部署配置同步把 `web_fetch` 规则改为 false（备份 `config.toml.bak-20261207`）。
 - **`ApiEvent::ProviderMeta` 从不发送**：`provider/transport.rs` 流式路径已解析 `x-omniroute-*` 响应尾注，但流结束前的 `if provider_meta.*.is_some() … {}` 是空块（git 历史显示该发送行在 `33f015e` 中被移除后遗留），路由元数据永远到不了界面。补齐 `tx.send(ApiEvent::ProviderMeta(provider_meta))`（任一字段存在才发，位于 `Done` 之前），TUI 直连通道状态栏分支（`tui/mod.rs:967`）由此收到事件。已知边界：SessionRouter 路径 `agent/session.rs:542` 仍直接丢弃，`EventSink` 无 `on_provider_meta`，渠道侧暂不可见。`cargo test` 551 单测 + 2 集成全绿，编译告警 0；release 产物已重新构建并部署 `e:\ai\new\`（SHA256 `44D51D10CB13AC14F3348D46FA8967277666B5669B7D06ACCA74D391AF8F4E66`；部署时按约定终止了占用旧二进制的 `rhermes acp` 进程）。
 - **历史文档补复核记录**：`docs/doc-code-audit-report.md` 新增 2026-12-07 复核记录（A1 已解决 / A4 仍成立 / B4 部分解决，正文保持 v0.7.27 原貌不改写）；`docs/code-review-report.md` 头部现状更新为 v0.8.6 / 95 文件 / 50,488 行；CHANGELOG 历史条目经核对无需勘误（保持不可变）。相关现行文档（`architecture.md` §3.3/§5.2/§十五、`modules/provider.md`、`OMNIROUTE_INTEGRATION.md`）同步为「transport 已发送、仅 TUI 直连通道消费」。
+- **文档同步（2026-12-07 晚）**：测试计数统一为 554（552 单测 + 2 集成），代码规模 95 文件 / 50,578 行，`core` / `provider` / `tools` 行数更新，`web_fetch` 代理回退补入架构文档与 FEATURES；`codegraph.md` 重新生成。
+
+- **v0.8.7 发布前全量修复（21 项清单）**：
+  - **安全边界**：`read_pdf` 纳入工作目录与受保护文件校验；`run_command` 白名单改精确匹配（去前缀绕过）、黑名单分段匹配并拦截受保护文件；ACP `TermProxy` 复用同一套命令安全检查；`web_fetch`/`web_search` 的 URL 校验改用 `Url` + `IpAddr` + DNS 解析 + 逐跳重定向（≤5 跳），封堵 `127.1`、整数 IP、`user:pw@` 等 SSRF 绕过。
+  - **会话与交互**：`/clear` 只清屏，新增 `/new` 丢弃会话并轮换会话 ID；Ctrl+C 可取消当前轮（流式/工具派发/轮次顶部三处协作退出，取消后丢弃迟到事件）；`/help` 快捷键文案与 footer 对齐；`/recall` 剥离命令名后再检索。
+  - **上下文与计费**：工具关键词表收敛为单一来源并新增 `/tools`，每轮提示本轮筛选项且按词边界匹配；费用单价支持 `[pricing.models.<模型>]` 配置（未配置回落默认价，状态栏标注「估算」）；`--resume` 把历史回填进模型上下文（仅首个 TUI 本地会话一次）。
+  - **工具与文档解析**：`write_excel`/`write_docx` 自动创建父目录；`search_content` 的 `context_lines` 真正输出上下文；`screenshot_document` 截图落盘（`output_dir` 默认 `home/screenshots/`，`pages` 支持 `1-3`）；`parse_document` 临时配置继承 OCR 地址等全局项、不再隐式强开 OCR；`read_excel` 不再宣称支持 `.xls` 并给出另存提示；OCR 仅走远程服务的口径同步文档。
+  - **初始化与写入**：`rhermes init` 写 `.env` 改为合并（保留已有键与 0600 权限）；工具自动安装不再阻塞启动；`/learn` 读取空内容时明确报错而非静默空结果。
+  - **其他**：API Key 输入改为掩码；补标准 MIT LICENSE 文本（版权行占位待填）；README 补充 `/learn` / `/stop` 用法。
 
 ### 变更
 - **编译告警清零（26 → 0）**：删除死代码 `OutboundMessage` / `collect_files` / `map_mcp_log_level` / `ENV_KEY_NAME` 与 TUI 未用字段，协议兼容字段（Telegram/OpenAI 流式）标注 `#[allow(dead_code)]`，子命令枚举改 `pub` 修复私有类型泄漏；测试专用 `urlencoding` 加 `cfg(test)`。
@@ -81,12 +93,14 @@
 ## v0.8.2 — 2026-10-27
 
 ### 移除
-- **Web 通道整体删除**：src/channel/web/（axum 内嵌聊天页 + /api/chat + /api/reply）为不可用半成品（send_message 空实现、replies 缓存无写入方、全仓库无调用方、admin_token 从不校验、含教育版遗留 course_suffix），且 gateway 无注册分支、配置无 [channels.web]。文档同步为 5 渠道（TUI/微信/企微/Telegram/QQ）。
+- **Web 通道整体删除**：src/channel/web/（axum 内嵌聊天页 + /api/chat + /api/reply）为不可用半成品（send_message 空实现、
+replies 缓存无写入方、全仓库无调用方、admin_token 从不校验、含教育版遗留 course_suffix），且 gateway 无注册分支、配置无 [channels.web]。文档同步为 5 渠道（TUI/微信/企微/Telegram/QQ）。
 
 ## v0.8.1 — 2026-10-27
 
 ### 移除
-- **GUI 通道整体移除**（v0.7.41 引入的方案 A 图形客户端）：删除 src/channel/gui/（mod/page/sink）、src/bin/rhermes_gui.rs 与 [[bin]] rhermes-gui；run_gui_app() 入口、gateway 的 gui 通道注册/状态展示/启停命令、GuiConfig/[channels.gui] 配置段、GUI_TOKEN 读取、router 的 GuiSink 分支全部移除；axum 裁剪 ws feature。smoke-gui/ 冒烟目录随 GUI 一并废弃。
+- **GUI 通道整体移除**（v0.7.41 引入的方案 A 图形客户端）：删除 src/channel/gui/（mod/page/sink）、src/bin/rhermes_gui.rs 与 [[bin]] rhermes-gui；
+run_gui_app() 入口、gateway 的 gui 通道注册/状态展示/启停命令、GuiConfig/[channels.gui] 配置段、GUI_TOKEN 读取、router 的 GuiSink 分支全部移除；axum 裁剪 ws feature。smoke-gui/ 冒烟目录随 GUI 一并废弃。
 
 ## v0.8.0 — 2026-10-27
 

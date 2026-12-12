@@ -1,6 +1,6 @@
 //! Office 文档处理工具
 //!
-//! 支持 Excel(.xlsx)、Word(.docx)、PowerPoint(.pptx) 的读取和写入。
+//! 支持 Excel(.xlsx)、Word(.docx) 的读取和写入，以及 PowerPoint(.pptx) 的读取。
 //! - Excel: calamine (读) + rust_xlsxwriter (写)
 //! - Word: docx-rs (读写)
 //! - PPTX: zip + quick-xml (只读)
@@ -23,6 +23,19 @@ fn check_workspace(path: &str) -> Result<String, String> {
     // 传 false 保持原语义：只允许工作目录，不放行 data_root(home/)
     crate::tools::builtin::resolve_within_roots(path, false)
         .map(|p| p.to_string_lossy().to_string())
+}
+
+/// 确保目标文件的父目录存在（与 `write_file` 的行为一致）
+///
+/// 必须在 `check_workspace` **之后**调用：先做边界校验，建目录不会放宽工作目录限制。
+async fn ensure_parent_dir(path: &str) -> Result<(), crate::tools::ToolError> {
+    let parent = match std::path::Path::new(path).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => return Ok(()),
+    };
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(crate::tools::ToolError::Io)
 }
 
 // ---- 测试辅助：确定落在允许根内的临时目录 ----

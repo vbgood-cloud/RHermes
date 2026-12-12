@@ -1,6 +1,6 @@
 # Provider 层（`src/provider/`）
 
-> 4 个文件 · 1,649 行。把「调 AI」抽象为 `Transport` trait，再叠加**粘性调度 + 熔断 + 加权轮询**的 `ProviderPool`。
+> 4 个文件 · 1,652 行。把「调 AI」抽象为 `Transport` trait，再叠加**粘性调度 + 熔断 + 加权轮询**的 `ProviderPool`。
 > 代码：`provider/mod.rs` · `provider/transport.rs`（`Transport` + `DeepSeekTransport`）·
 > `provider/pool.rs`（`ProviderPool` + `CircuitBreaker`）· `provider/factory.rs`（`create_transport` / `create_main_transport`）
 > 相关：`api/mod.rs`（请求/响应/事件类型）· 代理见 `docs/proxy.md`
@@ -81,7 +81,7 @@ Provider 名解析优先级：
 
 | provider | base_url |
 |----------|----------|
-| omniroute | `http://10.126.126.220:20128/v1` |
+| omniroute | `http://localhost:20128/v1`（自建服务，实际以配置 `base_url` 为准） |
 | openai / openrouter | `https://api.openai.com/v1` |
 | deepseek | `https://api.deepseek.com` |
 | siliconflow | `https://api.siliconflow.cn/v1` |

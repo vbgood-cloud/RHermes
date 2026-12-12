@@ -56,6 +56,14 @@ pub struct Config {
     #[serde(default)]
     pub display: DisplayConfig,
 
+    /// TUI 主题配置（D27）
+    #[serde(default)]
+    pub ui: UiConfig,
+
+    /// 模型计价配置（元 / 百万 token，仅用于界面费用估算）
+    #[serde(default)]
+    pub pricing: PricingConfig,
+
     /// Agent 行为配置
     #[serde(default)]
     pub agent: AgentConfig,
@@ -862,6 +870,69 @@ fn default_read_pdf_max_chars() -> usize {
     30000
 }
 
+/// TUI 主题配置
+///
+/// 只存主题名；具体颜色由 `tui::theme` 解析（内置预设或 `<data_root>/themes/<name>.toml`）。
+/// 用 `save_annotated` 写回时保留本文件的注释。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiConfig {
+    /// 当前主题名（默认 "default"）
+    #[serde(default = "default_ui_theme")]
+    pub theme: String,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_ui_theme(),
+        }
+    }
+}
+
+fn default_ui_theme() -> String {
+    "default".to_string()
+}
+
+/// 模型计价配置（元 / 百万 token）
+///
+/// 仅用于 TUI 状态栏的费用估算，不参与实际计费；未配置的模型回落到内置常量。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PricingConfig {
+    /// 按模型名配置的单价（模型名与 `api.model` / `/model set` 的写法一致）
+    #[serde(default)]
+    pub models: HashMap<String, ModelPrice>,
+}
+
+impl PricingConfig {
+    /// 取指定模型的单价；未配置返回 None（调用方回落到内置常量）
+    pub fn price_for(&self, model: &str) -> Option<ModelPrice> {
+        self.models.get(model).copied()
+    }
+}
+
+/// 单个模型的三档单价（元 / 百万 token）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModelPrice {
+    /// 缓存未命中的输入价
+    pub input: f64,
+    /// 缓存命中的输入价
+    pub cache_hit: f64,
+    /// 输出价
+    pub output: f64,
+}
+
+impl Default for ModelPrice {
+    /// 内置默认价（DeepSeek flash 档，元 / 百万 token）：
+    /// 输入 $0.15 ≈ ¥1.08，缓存命中约为输入价 1 折，输出 $0.60 ≈ ¥4.32
+    fn default() -> Self {
+        Self {
+            input: 1.08,
+            cache_hit: 0.108,
+            output: 4.32,
+        }
+    }
+}
+
 /// Agent 行为配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
@@ -909,7 +980,7 @@ pub struct AgentConfig {
     #[serde(default = "default_guardrails_storm_max_repeats")]
     pub guardrails_storm_max_repeats: u32,
 
-    /// AI 自装工具自动预检 uv / nodejs（默认 true；安装到 home/bin，不改系统 PATH）
+    /// AI 自装工具自动预检 uv / nodejs（默认 false，需在 init 向导里主动开启；安装到 home/bin，不改系统 PATH）
     #[serde(default = "default_bootstrap_tools")]
     pub bootstrap_tools: bool,
 }
@@ -959,7 +1030,9 @@ fn default_guardrails_storm_max_repeats() -> u32 {
     3
 }
 fn default_bootstrap_tools() -> bool {
-    true
+    // 默认关闭：安装需要联网下载，阻塞式预检会拖慢首次启动；
+    // 由 init 向导主动询问后再开启
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,6 +1148,8 @@ impl Default for Config {
             memory: MemoryConfig::default(),
             debug: DebugConfig::default(),
             display: DisplayConfig::default(),
+            ui: UiConfig::default(),
+            pricing: PricingConfig::default(),
             agent: AgentConfig::default(),
             context: ContextConfig::default(),
             provider_pool: ProviderPoolConfig::default(),
@@ -1247,19 +1322,35 @@ impl Config {
     }
 
     /// 保存所有 Provider 的 API Key 到 `.env` 文件
+    ///
+    /// 采用**合并写入**：已有的同名键就地替换，其余行（消息通道 token、注释等）原样保留，
+    /// 避免重跑 `rhermes init` 时把用户手工维护的内容整体覆盖掉。
     pub fn save_api_key(&self, config_path: impl AsRef<Path>) -> Result<(), ConfigError> {
         let config_dir = config_path.as_ref().parent().unwrap_or(Path::new("."));
         let env_path = config_dir.join(ENV_FILE_NAME);
-        let mut content = String::new();
-        content.push_str("# RHermes Provider API Keys\n");
-        // 遍历所有 provider 写出对应的 {PROVIDER}_API_KEY
+
+        // 遍历所有 provider 得到本次要写入的 {PROVIDER}_API_KEY
         // （不再单独写顶层 api_key 到 DEEPSEEK_API_KEY，避免重复和错位）
-        for (name, provider) in &self.providers {
-            if !provider.api_key.is_empty() {
-                let env_var = format!("{}_API_KEY", name.to_uppercase());
-                content.push_str(&format!("{env_var}={}\n", provider.api_key));
-            }
-        }
+        let updates: Vec<(String, String)> = self
+            .providers
+            .iter()
+            .filter(|(_, p)| !p.api_key.is_empty())
+            .map(|(name, p)| {
+                (
+                    format!("{}_API_KEY", name.to_uppercase()),
+                    p.api_key.clone(),
+                )
+            })
+            .collect();
+
+        // 读旧内容；只有「文件不存在」才新建，其余读取错误直接上报，避免误清空
+        let existing = match std::fs::read_to_string(&env_path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(ConfigError::Io(e)),
+        };
+
+        let content = merge_env_content(existing.as_deref(), updates);
         std::fs::write(&env_path, &content).map_err(ConfigError::Io)?;
 
         // 安全: 设置 .env 文件权限为仅 owner 可读写（Unix）
@@ -1409,6 +1500,29 @@ impl Config {
             d.display.read_pdf_max_chars
         ));
 
+        // ── TUI 主题 ──
+        s.push_str("# ── TUI 主题（/theme 可切换，详见 docs/tui-themes.md）──\n");
+        s.push_str("[ui]\n");
+        s.push_str("# 内置：default / light / nord / gruvbox-dark\n");
+        s.push_str("# 自定义：放到 home/themes/<名字>.toml，此处填文件名\n");
+        s.push_str(&format!("theme = {:?}\n\n", d.ui.theme));
+
+        // ── 模型计价 ──
+        let default_price = ModelPrice::default();
+        s.push_str("# ── 模型计价（元 / 百万 token；状态栏金额为估算值）──\n");
+        s.push_str("# 按模型名配置三档单价；未列出的模型回落到内置默认价\n");
+        s.push_str("# 模型名含点号时需加引号，如 [pricing.models.\"glm-4.7\"]\n");
+        s.push_str("[pricing.models.deepseek-v4-flash]\n");
+        s.push_str(&format!(
+            "# 缓存未命中的输入价\ninput = {}\n",
+            default_price.input
+        ));
+        s.push_str(&format!(
+            "# 缓存命中的输入价\ncache_hit = {}\n",
+            default_price.cache_hit
+        ));
+        s.push_str(&format!("# 输出价\noutput = {}\n\n", default_price.output));
+
         // ── Agent 配置 ──
         s.push_str("# ── Agent 行为配置 ──\n");
         s.push_str("[agent]\n");
@@ -1462,6 +1576,7 @@ impl Config {
             d.agent.command_require_confirm
         ));
         s.push_str("# 启动时把 uv/Node.js 预装到 home/bin，并加入 run_command 子进程 PATH\n");
+        s.push_str("# 默认 false：需要联网下载，请在 rhermes init 向导里主动开启\n");
         s.push_str(&format!(
             "bootstrap_tools = {}\n\n",
             d.agent.bootstrap_tools
@@ -1710,7 +1825,7 @@ impl Config {
         s.push_str(&format!("max_pages = {}\n", d.liteparse.max_pages));
         s.push_str("# 渲染 DPI（截图和 OCR 用）\n");
         s.push_str(&format!("dpi = {}\n", d.liteparse.dpi));
-        s.push_str("# 是否启用 OCR（需要 tesseract 或远程 OCR 服务）\n");
+        s.push_str("# 是否启用 OCR（本构建不含 Tesseract，需配置下方 ocr_server_url）\n");
         s.push_str(&format!("ocr_enabled = {}\n", d.liteparse.ocr_enabled));
         s.push_str("# tessdata 目录路径（可选）\n");
         s.push_str("tessdata_path = \"\"\n");
@@ -1719,6 +1834,42 @@ impl Config {
 
         s
     }
+}
+
+/// 将 API Key 合并进 `.env` 文本
+///
+/// 已存在的同名键就地替换，其余行（注释、消息通道 token 等）原样保留；
+/// 旧内容里没有的键追加到末尾。`existing` 为 `None` 表示新建文件，此时写入表头。
+fn merge_env_content(existing: Option<&str>, updates: Vec<(String, String)>) -> String {
+    let mut pending = updates;
+    let mut out = String::new();
+
+    match existing {
+        Some(text) => {
+            for line in text.lines() {
+                // 只认 `KEY=...` 形式；以 `#` 开头的注释行不参与匹配
+                if !line.trim_start().starts_with('#') {
+                    if let Some((key, _)) = line.split_once('=') {
+                        let key = key.trim();
+                        if let Some(pos) = pending.iter().position(|(name, _)| name.as_str() == key)
+                        {
+                            let (name, value) = pending.remove(pos);
+                            out.push_str(&format!("{name}={value}\n"));
+                            continue;
+                        }
+                    }
+                }
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        None => out.push_str("# RHermes Provider API Keys\n"),
+    }
+
+    for (name, value) in pending {
+        out.push_str(&format!("{name}={value}\n"));
+    }
+    out
 }
 
 /// 将用户配置的值合并到带注释的模板中
@@ -1957,6 +2108,78 @@ mod tests {
     }
 
     #[test]
+    fn test_save_api_key_merges_existing_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml_path = tmp.path().join("config.toml");
+        let env_path = tmp.path().join(".env");
+
+        // 用户手工维护的 .env：通道 token、搜索 key、注释、旧的 provider key
+        fs::write(
+            &env_path,
+            "# 我自己的注释\nTELEGRAM_BOT_TOKEN=123:abc\nSEARCH_PROXY=http://127.0.0.1:7890\nDEEPSEEK_API_KEY=sk-old\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            providers: {
+                let mut m = std::collections::HashMap::new();
+                m.insert(
+                    "deepseek".into(),
+                    crate::core::ProviderConfig {
+                        api_key: "sk-new".into(),
+                        ..Default::default()
+                    },
+                );
+                m
+            },
+            ..Default::default()
+        };
+        cfg.save_api_key(&toml_path).unwrap();
+
+        let env_content = fs::read_to_string(&env_path).unwrap();
+        // 新值生效
+        assert!(env_content.contains("DEEPSEEK_API_KEY=sk-new"));
+        assert!(
+            !env_content.contains("sk-old"),
+            "旧值应被替换: {env_content}"
+        );
+        // 其余行原样保留
+        assert!(env_content.contains("# 我自己的注释"));
+        assert!(env_content.contains("TELEGRAM_BOT_TOKEN=123:abc"));
+        assert!(env_content.contains("SEARCH_PROXY="));
+        // 不产生重复键
+        assert_eq!(env_content.matches("DEEPSEEK_API_KEY=").count(), 1);
+    }
+
+    #[test]
+    fn test_save_api_key_appends_missing_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml_path = tmp.path().join("config.toml");
+        let env_path = tmp.path().join(".env");
+        fs::write(&env_path, "WECOM_BOT_SECRET=channel-placeholder").unwrap();
+
+        let cfg = Config {
+            providers: {
+                let mut m = std::collections::HashMap::new();
+                m.insert(
+                    "siliconflow".into(),
+                    crate::core::ProviderConfig {
+                        api_key: "sf-new".into(),
+                        ..Default::default()
+                    },
+                );
+                m
+            },
+            ..Default::default()
+        };
+        cfg.save_api_key(&toml_path).unwrap();
+
+        let env_content = fs::read_to_string(&env_path).unwrap();
+        assert!(env_content.contains("WECOM_BOT_SECRET=channel-placeholder"));
+        assert!(env_content.contains("SILICONFLOW_API_KEY=sf-new"));
+    }
+
+    #[test]
     fn test_config_toml_does_not_contain_api_key() {
         let tmp = tempfile::tempdir().unwrap();
         let toml_path = tmp.path().join("config.toml");
@@ -2061,6 +2284,10 @@ mod tests {
                 tool_result_max_chars: 15000,
                 read_pdf_max_chars: 30000,
             },
+            ui: UiConfig {
+                theme: "nord".into(),
+            },
+            pricing: PricingConfig::default(),
             agent: AgentConfig {
                 max_rounds: 50,
                 compression_ratio: 0.8,
@@ -2133,6 +2360,7 @@ mod tests {
             "[memory]",
             "[debug]",
             "[display]",
+            "[ui]",
             "[agent]",
             "[context]",
             "[provider_pool]",
@@ -2170,6 +2398,62 @@ mod tests {
         assert!(template.contains("nudge_ratio = 0.6"));
         assert!(template.contains("hard_ratio = 0.9"));
         assert!(template.contains("D23"));
+    }
+
+    #[test]
+    fn ui_section_defaults_and_roundtrips() {
+        // 缺 [ui] 整节 → serde 默认 "default"
+        let cfg: Config = toml::from_str("[api]\nmodel = \"m\"\n").unwrap();
+        assert_eq!(cfg.ui.theme, "default");
+
+        // 显式配置可读回
+        let cfg: Config =
+            toml::from_str("[api]\nmodel = \"m\"\n\n[ui]\ntheme = \"nord\"\n").unwrap();
+        assert_eq!(cfg.ui.theme, "nord");
+    }
+
+    #[test]
+    fn template_contains_ui_section() {
+        let template = Config::generate_annotated_template();
+        assert!(template.contains("[ui]"));
+        assert!(template.contains("theme = \"default\""));
+    }
+
+    /// 3.3：按模型配置单价可解析、可往返；未配置模型返回 None
+    #[test]
+    fn pricing_section_parses_and_roundtrips() {
+        let cfg: Config = toml::from_str(
+            "[api]\nmodel = \"glm-4.7\"\n\n\
+             [pricing.models.\"glm-4.7\"]\ninput = 2.0\ncache_hit = 0.2\noutput = 8.0\n",
+        )
+        .unwrap();
+        let p = cfg.pricing.price_for("glm-4.7").expect("应解析出模型单价");
+        assert_eq!(
+            p,
+            ModelPrice {
+                input: 2.0,
+                cache_hit: 0.2,
+                output: 8.0,
+            }
+        );
+        assert!(cfg.pricing.price_for("other").is_none());
+
+        let toml_str = toml::to_string_pretty(&cfg).unwrap();
+        let restored: Config = toml::from_str(&toml_str).unwrap();
+        assert_eq!(restored.pricing.price_for("glm-4.7"), Some(p));
+    }
+
+    #[test]
+    fn template_contains_pricing_section() {
+        let template = Config::generate_annotated_template();
+        assert!(template.contains("[pricing.models.deepseek-v4-flash]"));
+        assert!(template.contains("cache_hit = 0.108"));
+        // 整份模板必须能被解析（config init 直接写盘）
+        let cfg: Config = toml::from_str(&template).unwrap();
+        assert_eq!(
+            cfg.pricing.price_for("deepseek-v4-flash"),
+            Some(ModelPrice::default())
+        );
     }
 
     /// D23 迁移：旧 [agent].compression_ratio → [context].compress_ratio
@@ -2268,13 +2552,13 @@ pub struct LiteParseSettings {
     /// 渲染 DPI（截图和 OCR）
     #[serde(default = "default_liteparse_dpi")]
     pub dpi: f32,
-    /// 是否启用 OCR（需要 tesseract 或远程 OCR 服务）
+    /// 是否启用 OCR（本构建不含 Tesseract，需配置 `ocr_server_url`）
     #[serde(default)]
     pub ocr_enabled: bool,
     /// tessdata 目录路径（可选，默认从环境变量读取）
     #[serde(default)]
     pub tessdata_path: Option<String>,
-    /// 远程 OCR 服务 URL（可选，用于替代本地 tesseract）
+    /// 远程 OCR 服务 URL（本构建的 OCR 唯一引擎）
     #[serde(default)]
     pub ocr_server_url: Option<String>,
 }

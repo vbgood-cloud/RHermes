@@ -12,7 +12,7 @@ DeepSeek API 驱动的终端 AI Agent，Context 折叠账本（可逆压缩）�
 |------|------|
 | `cargo build` | 编译 debug |
 | `cargo build --release` | 编译 release |
-| `cargo test` | 运行全部 554 个测试（552 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
+| `cargo test` | 运行全部 655 个测试（653 单测 + 2 集成；另有 3 个 jev 测试需凭证默认忽略） |
 
 ### 应用命令
 
@@ -39,7 +39,7 @@ src/
 │   ├── context_fold.rs  FoldStore 持久化 (blocks.jsonl) + bcp 全局句柄
 │   ├── session_scope.rs 会话作用域 (D26 P2: task-local workspace + Context，全局单例降级为回退)
 │   ├── archive.rs    上下文压缩事件归档 (compressions/YYYY-MM-DD.jsonl)
-│   ├── tool_bootstrap.rs AI 自装工具目录 home/bin + 启动预装 uv/Node.js (D25)
+│   ├── tool_bootstrap.rs AI 自装工具目录 home/bin + 可选预装 uv/Node.js (D25)
 │   ├── path.rs       PathManager (可移动模式)
 │   ├── prefix_cache.rs  前缀缓存管理器 (DeepSeek prefix cache)
 │   └── http_client.rs   代理感知 HTTP 客户端工厂
@@ -74,8 +74,9 @@ src/
 ├── gateway/          守护进程模式
 ├── judge/            Jev 判断层 (D18: 门面 + 客户端 + 类型；纯增益非硬依赖, 失败即回退)
 ├── tui/             ratatui 终端 UI
-│   ├── mod.rs       主界面与事件循环 (~4200 行)
-│   ├── command_registry.rs  命令注册表 (D24: 23 项统一管理 + InputMode 状态机)
+│   ├── mod.rs       主界面与事件循环 (~4500 行；含 D27 主题接线与 `/theme` 命令)
+│   ├── theme.rs     主题系统 (D27: Palette 26 token / 内置预设 / extends 加载 / 定向持久化)
+│   ├── command_registry.rs  命令注册表 (D24: 25 项统一管理 + InputMode 状态机)
 │   ├── composer.rs  多行输入 composer (D24: 软折行/粘贴/历史)
 │   ├── selection.rs 选择弹窗 (D24: /model use 提供商切换)
 │   ├── transcript.rs 完整会话记录弹窗 (D24 P4: Ctrl+T 快照+完整工具输出)
@@ -111,8 +112,9 @@ src/
 - D22: Portable 可移动性收口（运行时路径全部锚定 exe 目录 + package_portable.ps1） — 详见 [`docs/decisions/D22-portable-exe-anchoring.md`](docs/decisions/D22-portable-exe-anchoring.md)
 - D23: Context 折叠账本（billion-context 式可逆压缩：FoldBlock/四工具/混合触发/缓存计量） — 详见 [`docs/decisions/D23-context-fold.md`](docs/decisions/D23-context-fold.md)
 - D24: TUI Codex CLI 化 P1–P5（命令注册表 / 多行 composer / 命令面板与选择弹窗 / transcript·footer·活计时 / 工具完整输出可诊断） — 详见 [`docs/decisions/D24-tui-codex-p123.md`](docs/decisions/D24-tui-codex-p123.md)
-- D25: AI 自装工具目录与默认预装（`home/bin` + uv/Node.js，启动预装） — 详见 [`docs/decisions/D25-ai-tool-bootstrap.md`](docs/decisions/D25-ai-tool-bootstrap.md)
+- D25: AI 自装工具目录与可选预装（`home/bin` + uv/Node.js；默认关闭，init 向导开启） — 详见 [`docs/decisions/D25-ai-tool-bootstrap.md`](docs/decisions/D25-ai-tool-bootstrap.md)
 - D26: ACP Agent 模式（stdio JSON-RPC / fs·terminal 代理 / request_permission 闸门 / mcpServers） — 详见 [`docs/decisions/D26-acp-agent.md`](docs/decisions/D26-acp-agent.md)
+- D27: TUI 主题系统（26 token 色板 / 4 套内置预设 / 自定义 `home/themes/*.toml` + extends / `/theme` 弹窗预览 / 只改单键的注释保留持久化） — 详见 [`docs/tui-themes.md`](docs/tui-themes.md)（设计稿在 `docs/superpowers/specs/2026-12-08-tui-theme-design.md`）
 
 ### 构建产物部署（每次编译后必须执行）
 
@@ -130,3 +132,4 @@ cp target/release/rhermes.exe /e/ai/new/
 - 文件被占用时先 `taskkill //F //IM <进程名>.exe`（Windows 下 taskkill 用双斜杠语法——仅适用于 Git Bash；PowerShell 里用 `/F /IM` 或 `Stop-Process -Id <pid> -Force`）再拷贝
 - `e:\ai\new\` 是独立的可移动模式部署（有 `config.toml` + `.env` + `home/`）
 - 历史 `e:\ai\stu\`、`e:\ai\teacher\` 目录为旧版（v0.7.x 教育版）遗留部署，保留不动，不再更新
+- codeg 接入：`integrations/codeg/`（uvx 转发器 `rhermes-acp`）随版本同步到 `e:\ai\new\acp-shim\`，codeg 侧注册步骤见其 README

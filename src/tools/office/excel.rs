@@ -1,17 +1,19 @@
 //! Excel 读写工具
 //!
-//! - read_excel: 使用 calamine 读取 .xlsx/.xls 文件
+//! - read_excel: 使用 calamine 读取 .xlsx 文件
 //! - write_excel: 使用 rust_xlsxwriter 写入 .xlsx 文件
+
+use std::path::Path;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::tools::office::check_workspace;
+use crate::tools::office::{check_workspace, ensure_parent_dir};
 use crate::tools::{ParamDef, ParamType, Tool, ToolError};
 
 // ---- read_excel ----
 
-/// 读取 Excel 文件（.xlsx/.xls），返回 CSV 格式的表格数据
+/// 读取 Excel 文件（.xlsx），返回表格数据
 pub struct ReadExcel;
 
 #[async_trait]
@@ -20,7 +22,7 @@ impl Tool for ReadExcel {
         "read_excel".into()
     }
     fn description(&self) -> String {
-        "读取 Excel 文件(.xlsx/.xls)，返回表格数据。可指定工作表名称".into()
+        "读取 Excel 文件(.xlsx)，返回表格数据。可指定工作表名称".into()
     }
     fn parallel_safe(&self) -> bool {
         true
@@ -43,8 +45,15 @@ impl Tool for ReadExcel {
         let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
             use calamine::{Reader, Xlsx, open_workbook};
 
-            let mut workbook: Xlsx<_> =
-                open_workbook(&abs).map_err(|e| format!("打开 Excel 失败: {e}"))?;
+            let mut workbook: Xlsx<_> = open_workbook(&abs).map_err(|e| {
+                // 旧版 .xls 不是 ZIP 容器，Xlsx reader 只会报底层 Zip 错误
+                let hint = if is_legacy_excel(Path::new(&abs)) {
+                    "（read_excel 仅支持 .xlsx，请先在 Excel/WPS 中另存为 .xlsx）"
+                } else {
+                    ""
+                };
+                format!("打开 Excel 失败: {e}{hint}")
+            })?;
 
             // 确定要读取的 sheet
             let sheet_names = workbook.sheet_names();
@@ -138,6 +147,13 @@ fn format_cell(data: &calamine::Data) -> String {
     }
 }
 
+/// 是否为旧版 Excel 格式（BIFF/OLE2，不是 ZIP）
+fn is_legacy_excel(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("xls") || e.eq_ignore_ascii_case("xla"))
+}
+
 // ---- write_excel ----
 
 /// 将 JSON 二维数组写入 Excel 文件
@@ -177,6 +193,9 @@ impl Tool for WriteExcel {
             .clone();
 
         let abs = check_workspace(&path).map_err(ToolError::ExecutionFailed)?;
+
+        // 边界校验之后再建目录，避免新建目录放宽工作目录限制
+        ensure_parent_dir(&abs).await?;
 
         let sheet_name_for_msg = sheet_name.clone();
         let result = tokio::task::spawn_blocking(move || -> Result<(usize, usize), String> {
@@ -316,5 +335,72 @@ mod tests {
         assert!(content.contains("员工"), "Sheet 名错误: {content}");
 
         // TempDir Drop 时自动清理
+    }
+
+    /// 4.3-B：.xls 不再宣称支持，打开失败时给出可行动提示
+    #[test]
+    fn test_read_excel_hints_legacy_xls() {
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
+        let path_str = dir.path().join("legacy.xls").to_string_lossy().to_string();
+        std::fs::write(&path_str, b"not a zip archive").expect("写测试文件失败");
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt
+            .block_on(ReadExcel.execute(serde_json::json!({ "path": &path_str })))
+            .expect_err(".xls 应打开失败");
+        assert!(
+            err.to_string().contains("仅支持 .xlsx"),
+            "错误信息应提示另存为 .xlsx，实际: {err}"
+        );
+    }
+
+    #[test]
+    fn test_write_excel_creates_missing_parent_dirs() {
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
+        let path_str = dir
+            .path()
+            .join("new_a")
+            .join("new_b")
+            .join("deep.xlsx")
+            .to_string_lossy()
+            .to_string();
+
+        let args = serde_json::json!({
+            "path": &path_str,
+            "data": [["姓名"], ["张三"]],
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(WriteExcel.execute(args));
+        assert!(result.is_ok(), "多层目录下写入失败: {result:?}");
+        assert!(
+            std::path::Path::new(&path_str).exists(),
+            "文件未生成: {path_str}"
+        );
+    }
+
+    #[test]
+    fn test_write_excel_rejects_out_of_workspace_without_creating_dirs() {
+        let dir = super::super::test_workspace_dir().expect("创建临时目录失败");
+        // `..` 逃逸到允许根之外：必须在校验阶段被拒绝，且不留下任何目录
+        let outside_dir = dir
+            .path()
+            .join("..")
+            .join("..")
+            .join("rhermes_escape_probe");
+        let path_str = outside_dir.join("x.xlsx").to_string_lossy().to_string();
+
+        let args = serde_json::json!({
+            "path": &path_str,
+            "data": [["姓名"]],
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let err = rt
+            .block_on(WriteExcel.execute(args))
+            .expect_err("必须拒绝越界写入");
+        assert!(
+            err.to_string().contains("超出允许的工作目录范围"),
+            "错误信息应说明越界，实际: {err}"
+        );
+        assert!(!outside_dir.exists(), "越界路径不应被创建目录");
     }
 }

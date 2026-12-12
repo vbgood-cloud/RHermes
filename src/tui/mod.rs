@@ -10,6 +10,7 @@ mod markdown;
 mod qrcode;
 mod render_cache;
 mod selection;
+pub mod theme;
 mod transcript;
 pub use command_registry::{CommandEntry, CommandSource, LookupResult};
 pub use composer::Composer;
@@ -51,6 +52,7 @@ use crate::agent::MemorySystem;
 use crate::channel::InboundMessage;
 use crate::core::Config;
 use crate::core::Context;
+use crate::tui::theme::Theme;
 use crate::tools::ToolDispatcher;
 use serde::{Deserialize, Serialize};
 
@@ -167,20 +169,30 @@ impl Default for Stats {
     }
 }
 
-/// DeepSeek 价格（人民币元/百万 token）
-const INPUT_PRICE_CNY: f64 = 1.08; // flash: $0.15 ≈ ¥1.08
-const OUTPUT_PRICE_CNY: f64 = 4.32; // flash: $0.60 ≈ ¥4.32
-
 impl Stats {
-    /// 根据 Token 用量估算成本（人民币）
-    fn update_from_usage(&mut self, usage: &Usage) {
+    /// 根据 Token 用量估算成本（人民币；界面显示为估算值）
+    ///
+    /// 单价优先取 `[pricing.models.<当前模型>]` 配置，未配置回落到内置默认价
+    /// （`core::ModelPrice::default`）。缓存命中的输入 token 按缓存价计，
+    /// 未命中按输入价；provider 未上报缓存拆分（hit+miss 均为 0）时，
+    /// 全部输入 token 按输入价计。
+    fn update_from_usage(&mut self, usage: &Usage, pricing: Option<&crate::core::PricingConfig>) {
         self.input_tokens = usage.prompt_tokens;
         self.output_tokens = usage.completion_tokens;
         self.cache_hit_tokens = usage.prompt_cache_hit_tokens;
         self.cache_miss_tokens = usage.prompt_cache_miss_tokens;
 
-        let input_cost = usage.prompt_tokens as f64 * INPUT_PRICE_CNY / 1_000_000.0;
-        let output_cost = usage.completion_tokens as f64 * OUTPUT_PRICE_CNY / 1_000_000.0;
+        let price = pricing
+            .and_then(|p| p.price_for(&self.model))
+            .unwrap_or_default();
+        let hit = usage.prompt_cache_hit_tokens as f64;
+        let miss = usage.prompt_cache_miss_tokens as f64;
+        let input_cost = if hit + miss > 0.0 {
+            (miss * price.input + hit * price.cache_hit) / 1_000_000.0
+        } else {
+            usage.prompt_tokens as f64 * price.input / 1_000_000.0
+        };
+        let output_cost = usage.completion_tokens as f64 * price.output / 1_000_000.0;
         self.round_cost_cny = input_cost + output_cost;
         self.total_cost_cny += self.round_cost_cny;
 
@@ -207,6 +219,10 @@ pub struct App {
     stats: Stats,
     /// 是否正在运行（API 请求中）
     pub running: bool,
+    /// 1.8：当前轮已取消（等待 Router 回执 Done，期间丢弃迟到的事件）
+    cancelled_turn: bool,
+    /// 1.8：取消信号（与 SessionRouter 共享；Ctrl+C 触发）
+    cancel_signal: Option<Arc<crate::agent::CancelSignal>>,
     /// 退出标志
     pub should_quit: bool,
     /// 知识库学习模式：当前库名（状态栏显示）
@@ -247,6 +263,8 @@ pub struct App {
     full_system_prompt: Option<String>,
     /// volatile 层文本（init_api 冻结，lib.rs 取走传给 SessionRouter）
     pending_volatile_text: Option<String>,
+    /// 3.4：--resume 恢复的屏幕历史（lib.rs 取走交给 Router 回填模型上下文）
+    resume_history: Vec<Message>,
 
     /// 工具调度器
     dispatcher: Option<ToolDispatcher>,
@@ -301,6 +319,16 @@ pub struct App {
     selection: Option<SelectionPopup>,
     /// P4 完整会话记录弹窗
     transcript: Option<TranscriptPopup>,
+    /// 当前主题（D27）
+    theme: Theme,
+    /// 主题代次：切换主题时递增，令渲染缓存整体失效
+    theme_gen: u64,
+    /// 主题目录（`home/themes`）
+    theme_dir: PathBuf,
+    /// 选择弹窗的业务语义（决定 Enter/Esc 的收尾动作）
+    selection_kind: SelectionKind,
+    /// 打开主题弹窗前的话题（Esc 回滚用）
+    theme_before_popup: Option<Theme>,
 
     // ---- 渲染缓存（P2b：避免每帧重复解析 Markdown / 重复计算行数） ----
     /// 消息渲染缓存：key = 消息内容指纹 + 宽度
@@ -320,6 +348,15 @@ pub enum InputMode {
     Selection,
     /// P4：完整会话记录弹窗（Ctrl+T 打开，Esc 关闭）
     Transcript,
+}
+
+/// 选择弹窗的业务语义：同一套 UI，确认/取消的收尾动作不同
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionKind {
+    /// `/model use` 提供商选择（Enter 转发给 SessionRouter）
+    Provider,
+    /// `/theme` 主题选择（Enter 落盘并保留，Esc 回滚预览）
+    Theme,
 }
 
 impl App {
@@ -374,6 +411,9 @@ impl App {
         };
         let has_session = !saved_messages.is_empty();
 
+        // 3.4：屏幕历史另存一份，由 Router 在首个 TUI 会话创建时回填模型上下文
+        let resume_history = saved_messages.clone();
+
         let mut app = Self {
             session_path,
             config_path,
@@ -383,10 +423,13 @@ impl App {
             debug: Some(debug),
             skill_engine,
             messages: saved_messages,
+            resume_history,
             composer: Composer::new("输入消息，/ 查看命令…"),
             scroll_offset: 0,
             stats: Stats::default(),
             running: false,
+            cancelled_turn: false,
+            cancel_signal: None,
             should_quit: false,
             learn_topic: None,
             outbound_rx: None,
@@ -418,13 +461,34 @@ impl App {
             input_mode: InputMode::Normal,
             selection: None,
             transcript: None,
+            theme: Theme::default(),
+            theme_gen: 0,
+            theme_dir: PathBuf::new(),
+            selection_kind: SelectionKind::Provider,
+            theme_before_popup: None,
             render_cache: crate::tui::render_cache::RenderCache::default(),
         };
         app.stats.mode = mode.to_string();
 
+        // D27：加载主题（RHERMES_THEME 覆盖 > [ui].theme > default），失败降级并提示
+        app.theme_dir = crate::core::PathManager::detect().themes_dir();
+        let configured_theme = std::env::var("RHERMES_THEME")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| {
+                Config::load(&app.config_path)
+                    .map(|cfg| cfg.ui.theme)
+                    .unwrap_or_else(|_| crate::tui::theme::DEFAULT_NAME.to_string())
+            });
+        let outcome = theme::load_in(&configured_theme, &app.theme_dir);
+        app.theme = outcome.theme;
+        if let Some(warning) = outcome.warning {
+            app.messages.push(Message::system(format!("⚠ {warning}")));
+        }
+
         if has_session {
             app.messages.push(Message::system(
-                "📂 已恢复上一次会话内容（输入 /clear 清空）",
+                "📂 已恢复上一次会话（模型已接续上下文；/new 可重新开始）",
             ));
         } else {
             app.messages.push(Message::system(format!(
@@ -877,6 +941,20 @@ impl App {
         }
 
         while let Ok(event) = self.event_rx.try_recv() {
+            // 1.8：取消后丢弃迟到的事件，等 Done 收尾（不再上屏半截回复）
+            if self.cancelled_turn {
+                if matches!(event, ApiEvent::Done) {
+                    self.cancelled_turn = false;
+                    self.running = false;
+                    self.streaming_buffer.clear();
+                    self.thinking_buffer.clear();
+                    self.messages.retain(|m| {
+                        !(m.role == Role::System
+                            && (m.content.starts_with("⏳") || m.content.starts_with("🔧")))
+                    });
+                }
+                continue;
+            }
             match event {
                 ApiEvent::StreamChunk(chunk) => {
                     // 移除之前的系统提示（⏳🔧），让位给实际回复
@@ -957,7 +1035,8 @@ impl App {
                     }
                 }
                 ApiEvent::Usage(usage) => {
-                    self.stats.update_from_usage(&usage);
+                    let pricing = self.current_config.as_ref().map(|c| &c.pricing);
+                    self.stats.update_from_usage(&usage, pricing);
                 }
                 ApiEvent::Thinking(text) => {
                     // 累积思考流到 buffer，Done 时一次性展示
@@ -1199,9 +1278,25 @@ impl App {
                 self.messages.clear();
                 // 渲染缓存同步失效：内容指纹虽防错配，但清屏后旧条目纯占内存
                 self.render_cache.clear();
-                self.messages.push(Message::system("对话已清空"));
+                self.messages.push(Message::system(
+                    "已清屏。模型仍记得之前的对话；要开新会话请输入 /new",
+                ));
                 // 删除会话文件
                 let _ = std::fs::remove_file(&self.session_path);
+                true
+            }
+            "/new" if rest.is_empty() => {
+                self.start_new_session();
+                // 通知 Router 丢弃会话（模型上下文 / 折叠账本 / 学习模式随之重建）；
+                // 回执由 Router 经 TUI 出站通道回到新会话的第一条消息。
+                match self.channel_inbound_tx.as_ref() {
+                    Some(tx) => {
+                        let _ = tx.send(InboundMessage::new("tui", "local", "/new"));
+                    }
+                    None => self.messages.push(Message::system(
+                        "🆕 已开始新会话（模拟模式，无远端会话需重置）",
+                    )),
+                }
                 true
             }
             "/thinking" if rest.is_empty() => {
@@ -1235,12 +1330,18 @@ impl App {
                 true
             }
             "/version" if rest.is_empty() => {
+                // 工具数从注册表实时统计，避免写死数字随版本漂移
+                let tool_count = crate::tools::builtin_registry(&crate::core::Config::default()).len();
                 self.messages.push(Message::system(format!(
-                    "🧬 RHermes v{} · {} 个内置工具 · {} 个测试",
+                    "🧬 RHermes v{} · {} 个内置工具",
                     env!("CARGO_PKG_VERSION"),
-                    17,
-                    119,
+                    tool_count,
                 )));
+                true
+            }
+            "/tools" if rest.is_empty() => {
+                self.messages
+                    .push(Message::system(crate::tools::tool_policy_text()));
                 true
             }
             "/compress" if rest.is_empty() => {
@@ -1293,7 +1394,7 @@ impl App {
                 true
             }
             "/回忆" | "/recall" | "/remember" if !rest.is_empty() => {
-                self.local_recall(&full);
+                self.local_recall(rest);
                 true
             }
             // 其余命令（精确与带参形态同臂处理，与原臂条件等价）
@@ -1315,6 +1416,10 @@ impl App {
             }
             "/config" => {
                 self.local_config_command(&full);
+                true
+            }
+            "/theme" => {
+                self.local_theme_command(&full);
                 true
             }
             "/skill" | "/skills" => {
@@ -1363,6 +1468,7 @@ impl App {
             if let Some(tx) = &self.channel_inbound_tx {
                 let _ = tx.send(InboundMessage::new("tui", "local", content));
                 self.running = true;
+                self.cancelled_turn = false;
                 // P4d：新一轮运行，重新武装"进行中"提示
                 self.running_hint_shown = false;
                 self.response_start = Some(Instant::now());
@@ -1382,6 +1488,7 @@ impl App {
                 input.to_string()
             }));
             self.running = true;
+            self.cancelled_turn = false;
             self.response_start = Some(Instant::now());
             self.stall_warned = false;
             // 清空旧的计时，显示等待状态
@@ -1536,7 +1643,19 @@ impl App {
                 let key = parts[0];
                 let value = parts[1];
                 match self.set_config_value(key, value) {
-                    Ok(msg) => self.messages.push(Message::system(msg)),
+                    Ok(msg) => {
+                        self.messages.push(Message::system(msg));
+                        // 主题变更即时生效（配置已由 set_config_value 保存）
+                        if key == "ui.theme" {
+                            let outcome = theme::load_in(value, &self.theme_dir);
+                            let warning = outcome.warning.clone();
+                            let _ = self.apply_theme(outcome.theme, false);
+                            if let Some(warning) = warning {
+                                self.messages
+                                    .push(Message::system(format!("⚠ {warning}")));
+                            }
+                        }
+                    }
                     Err(e) => self
                         .messages
                         .push(Message::system(format!("⚠ 配置修改失败: {e}"))),
@@ -1546,6 +1665,229 @@ impl App {
             self.messages.push(Message::system(
                 "支持的子命令:\n  /config       — 查看当前配置\n  /config set <key> <value> — 修改配置项"));
         }
+    }
+
+    /// /theme：查看 / 切换 / 管理 TUI 主题（D27）
+    ///
+    /// 无参数 → 打开选择弹窗（↑↓ 实时预览、Enter 落盘、Esc 回滚）；
+    /// 子命令：`list` / `set <name>` / `new <name>` / `reload` / `path` / `syntax`
+    fn local_theme_command(&mut self, full: &str) {
+        let rest = full.trim_start_matches("/theme").trim();
+        if rest.is_empty() {
+            self.open_theme_popup();
+            return;
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let sub = parts.next().unwrap_or("").trim();
+        let arg = parts.next().unwrap_or("").trim();
+
+        match sub {
+            "list" => {
+                let mut text = String::from("🎨 可用主题:\n");
+                for name in theme::BUILTIN_NAMES {
+                    let preset = theme::preset(name).expect("内置预设必须存在");
+                    let mark = if name == self.theme.name { " ← 当前" } else { "" };
+                    text.push_str(&format!(
+                        "  • {name}（内置 / {}）{mark}\n",
+                        preset.mode.as_str()
+                    ));
+                }
+                let user = theme::list_user_themes(&self.theme_dir);
+                if user.is_empty() {
+                    text.push_str(&format!(
+                        "  （暂无自定义主题；把 .toml 放进 {} 后 /theme reload）",
+                        self.theme_dir.display()
+                    ));
+                } else {
+                    for name in user {
+                        let mark = if name == self.theme.name { " ← 当前" } else { "" };
+                        let path = self.theme_dir.join(format!("{name}.toml"));
+                        text.push_str(&format!("  • {name}（{}）{mark}\n", path.display()));
+                    }
+                }
+                self.messages.push(Message::system(text));
+            }
+            "path" => {
+                let _ = std::fs::create_dir_all(&self.theme_dir);
+                self.messages.push(Message::system(format!(
+                    "📁 主题目录：{}\n新建 .toml 后执行 /theme reload 或 /theme set <名字>",
+                    self.theme_dir.display()
+                )));
+            }
+            "reload" => {
+                let name = self.theme.name.clone();
+                let outcome = theme::load_in(&name, &self.theme_dir);
+                let warning = outcome.warning.clone();
+                match self.apply_theme(outcome.theme, false) {
+                    Ok(()) => {
+                        let msg = match warning {
+                            Some(w) => format!("⚠ {w}"),
+                            None => format!("🎨 已重新加载主题: {name}"),
+                        };
+                        self.messages.push(Message::system(msg));
+                    }
+                    Err(e) => self.messages.push(Message::system(format!("⚠ {e}"))),
+                }
+            }
+            "new" => {
+                if let Err(e) = theme::validate_name(arg) {
+                    self.messages
+                        .push(Message::system(format!("⚠ {e}（用法: /theme new <名字>）")));
+                    return;
+                }
+                if theme::is_builtin(arg) {
+                    self.messages.push(Message::system(format!(
+                        "⚠ `{arg}` 是内置主题保留名，请换一个名字（如 `{arg}-custom`）"
+                    )));
+                    return;
+                }
+                let path = self.theme_dir.join(format!("{arg}.toml"));
+                if path.exists() {
+                    self.messages.push(Message::system(format!(
+                        "⚠ 主题文件已存在：{}（直接编辑后用 /theme reload）",
+                        path.display()
+                    )));
+                    return;
+                }
+                if let Err(e) = std::fs::create_dir_all(&self.theme_dir) {
+                    self.messages
+                        .push(Message::system(format!("⚠ 创建主题目录失败: {e}")));
+                    return;
+                }
+                let body = theme::scaffold(&self.theme);
+                match std::fs::write(&path, body) {
+                    Ok(()) => self.messages.push(Message::system(format!(
+                        "🎨 已生成主题骨架：{}\n改几行颜色后执行 /theme set {arg}",
+                        path.display()
+                    ))),
+                    Err(e) => self
+                        .messages
+                        .push(Message::system(format!("⚠ 写入主题文件失败: {e}"))),
+                }
+            }
+            "syntax" => {
+                let names = markdown::available_syntax_themes();
+                self.messages.push(Message::system(format!(
+                    "🖍 可用语法主题（写进主题文件的 syntax = \"...\"）:\n  {}",
+                    names.join("\n  ")
+                )));
+            }
+            "set" => {
+                if let Err(e) = theme::validate_name(arg) {
+                    let hint = self.theme_name_suggestions(arg);
+                    self.messages.push(Message::system(if hint.is_empty() {
+                        format!("⚠ {e}")
+                    } else {
+                        format!("⚠ {e}\n相近主题: {hint}")
+                    }));
+                    return;
+                }
+                let outcome = theme::load_in(arg, &self.theme_dir);
+                if let Some(warning) = outcome.warning {
+                    self.messages
+                        .push(Message::system(format!("⚠ {warning}（主题未切换）")));
+                    return;
+                }
+                match self.apply_theme(outcome.theme, true) {
+                    Ok(()) => self
+                        .messages
+                        .push(Message::system(format!("🎨 已切换主题: {arg}"))),
+                    Err(e) => self
+                        .messages
+                        .push(Message::system(format!("⚠ {e}"))),
+                }
+            }
+            other => {
+                let hint = self.theme_name_suggestions(other);
+                self.messages.push(Message::system(format!(
+                    "未知子命令: /theme {other}\n\
+                     用法: /theme            打开主题选择弹窗\n\
+                     /theme list              列出可用主题\n\
+                     /theme set <名字>        切换并保存\n\
+                     /theme new <名字>        生成自定义主题骨架\n\
+                     /theme reload            重新读取当前主题文件\n\
+                     /theme path              显示主题目录\n\
+                     /theme syntax            列出语法高亮主题{}",
+                    if hint.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n相近主题: {hint}")
+                    }
+                )));
+            }
+        }
+    }
+
+    /// 相近主题名提示（`/theme set` 打错时给建议）
+    fn theme_name_suggestions(&self, input: &str) -> String {
+        let needle = input.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return String::new();
+        }
+        let mut candidates: Vec<String> = theme::BUILTIN_NAMES
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        candidates.extend(theme::list_user_themes(&self.theme_dir));
+        candidates
+            .into_iter()
+            .filter(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.starts_with(&needle) || lower.contains(&needle)
+            })
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// 打开主题选择弹窗：内置 + 自定义，选中当前项
+    fn open_theme_popup(&mut self) {
+        let mut items: Vec<SelectionItem> = theme::BUILTIN_NAMES
+            .iter()
+            .map(|name| {
+                let hint = if *name == self.theme.name {
+                    "内置 · 当前"
+                } else {
+                    "内置"
+                };
+                SelectionItem::new(*name, hint)
+            })
+            .collect();
+        for name in theme::list_user_themes(&self.theme_dir) {
+            let hint = if name == self.theme.name {
+                "自定义 · 当前"
+            } else {
+                "自定义"
+            };
+            items.push(SelectionItem::new(name, hint));
+        }
+        let selected = items
+            .iter()
+            .position(|item| item.label == self.theme.name)
+            .unwrap_or(0);
+        let mut popup = SelectionPopup::new("选择主题", items);
+        popup.select_index(selected);
+        self.theme_before_popup = Some(self.theme.clone());
+        self.selection = Some(popup);
+        self.selection_kind = SelectionKind::Theme;
+        self.input_mode = InputMode::Selection;
+    }
+
+    /// 主题弹窗的实时预览：只改内存，不落盘
+    fn preview_theme_selection(&mut self) {
+        if self.selection_kind != SelectionKind::Theme {
+            return;
+        }
+        let Some(name) = self
+            .selection
+            .as_ref()
+            .and_then(|popup| popup.selected_item())
+            .map(|item| item.label.clone())
+        else {
+            return;
+        };
+        let outcome = theme::load_in(&name, &self.theme_dir);
+        let _ = self.apply_theme(outcome.theme, false);
     }
 
     /// /skill /skills：无参数显示技能列表；带参数解析 8 个子命令
@@ -1785,12 +2127,11 @@ impl App {
         }
     }
 
-    /// /回忆 /recall /remember <关键词>：跨会话记忆搜索（原臂逐行保持）
-    fn local_recall(&mut self, full: &str) {
-        let query = full
-            .trim_start_matches("/回忆 ")
-            .trim_start_matches("/回忆　")
-            .trim();
+    /// /回忆 /recall /remember <关键词>：跨会话记忆搜索
+    ///
+    /// 只接收**参数部分**（命令名已在分发处剥离），避免把 `/recall` 当成检索关键词。
+    fn local_recall(&mut self, rest: &str) {
+        let query = rest.trim();
         if query.is_empty() {
             self.messages.push(Message::system("用法: /回忆 <关键词>"));
         } else if let Some(ref mem) = self.memory {
@@ -1877,7 +2218,8 @@ impl App {
   Tab           — 命令补全 / 循环切换建议
   PageUp/PgDn   — 滚动对话（每次 10 行）
   ←→ / Home/End — 移动光标（按字符）
-  Esc / Ctrl+Q  — 退出程序",
+  Ctrl+Q        — 退出程序（普通模式）
+  Esc           — 关闭弹窗 / 取消选择",
         );
         for (label, source) in [
             (
@@ -1907,6 +2249,10 @@ impl App {
         }
         // P3：选择弹窗提示
         text.push_str("\n\n提示:\n  /model use（不带参数）— 弹窗选择提供商");
+        // 1.9：工具按关键词下发，机制要在 /help 里说清楚
+        text.push_str(
+            "\n\n工具下发:\n  常驻工具每轮都下发，其余按消息关键词启用；/tools 查看完整规则",
+        );
         // 去掉末尾多余换行
         while text.ends_with('\n') {
             text.pop();
@@ -1951,11 +2297,13 @@ impl App {
                 if let Some(popup) = self.selection.as_mut() {
                     popup.move_up();
                 }
+                self.preview_theme_selection();
             }
             KeyCode::Down => {
                 if let Some(popup) = self.selection.as_mut() {
                     popup.move_down();
                 }
+                self.preview_theme_selection();
             }
             KeyCode::Enter => self.confirm_selection(),
             KeyCode::Esc => self.cancel_selection(),
@@ -1970,6 +2318,7 @@ impl App {
                     if let Some(popup) = self.selection.as_mut() {
                         popup.select_index(idx);
                     }
+                    self.preview_theme_selection();
                     self.confirm_selection();
                 }
             }
@@ -1996,6 +2345,27 @@ impl App {
         self.selection = None;
         self.input_mode = InputMode::Normal;
 
+        // 主题选择：落盘并保留，不走 router
+        if self.selection_kind == SelectionKind::Theme {
+            self.selection_kind = SelectionKind::Provider;
+            self.theme_before_popup = None;
+            let outcome = theme::load_in(&name, &self.theme_dir);
+            if let Some(warning) = outcome.warning {
+                self.messages
+                    .push(Message::system(format!("⚠ {warning}（主题未切换）")));
+                return;
+            }
+            match self.apply_theme(outcome.theme, true) {
+                Ok(()) => self
+                    .messages
+                    .push(Message::system(format!("🎨 已切换主题: {name}"))),
+                Err(e) => self
+                    .messages
+                    .push(Message::system(format!("⚠ {e}"))),
+            }
+            return;
+        }
+
         match &self.channel_inbound_tx {
             Some(tx) => {
                 let _ = tx.send(InboundMessage::new(
@@ -2019,6 +2389,13 @@ impl App {
 
     /// P3 选择弹窗取消（Esc）：仅关弹窗回 Normal，composer 原样保留。
     fn cancel_selection(&mut self) {
+        // 主题弹窗：先回滚到打开前的主题（预览未落盘，配置无需回写）
+        if self.selection_kind == SelectionKind::Theme {
+            if let Some(previous) = self.theme_before_popup.take() {
+                let _ = self.apply_theme(previous, false);
+            }
+        }
+        self.selection_kind = SelectionKind::Provider;
         self.selection = None;
         self.input_mode = InputMode::Normal;
     }
@@ -2060,7 +2437,8 @@ impl App {
 
     /// 打开完整会话记录弹窗并持有当前消息快照。
     fn open_transcript(&mut self) {
-        self.transcript = Some(TranscriptPopup::from_messages(&self.messages));
+        let popup = TranscriptPopup::from_messages(&self.messages, &self.theme);
+        self.transcript = Some(popup);
         self.input_mode = InputMode::Transcript;
     }
 
@@ -2077,6 +2455,23 @@ impl App {
                 self.archive_session();
                 self.save_session();
                 self.should_quit = true;
+            }
+
+            // 1.8：一轮进行中 Ctrl+C 取消本轮；空闲时不绑定（避免误退出/误插字符）
+            KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => {
+                if self.running {
+                    if let Some(signal) = &self.cancel_signal {
+                        signal.cancel();
+                    }
+                    self.cancelled_turn = true;
+                    self.running = false;
+                    self.running_hint_shown = false;
+                    self.response_start = None;
+                    self.messages.retain(|m| {
+                        !(m.role == Role::System && m.content.starts_with("⏳"))
+                    });
+                    self.messages.push(Message::system("⏹ 已取消本轮"));
+                }
             }
 
             // ---- Ctrl+T：完整会话记录弹窗（P4） ----
@@ -2339,6 +2734,14 @@ impl App {
 
     fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        // D27：全屏画布。默认 bg=Reset 时不铺任何像素（与改造前一致）；
+        // 浅色主题靠这一层让主区域真正变亮，而不是只改文字色。
+        if self.theme.c.bg != Color::Reset {
+            frame.render_widget(
+                Block::default().style(Style::default().bg(self.theme.c.bg)),
+                area,
+            );
+        }
         // composer 高度：软折行可视行数（限 1..8）+ 边框上下 2 行
         // 可用内宽 = 区域宽 - 左右边框 2 列
         let avail_width = area.width.saturating_sub(2);
@@ -2365,11 +2768,11 @@ impl App {
         self.render_input_bar(frame, chunks[4]);
         // P3：通用选择弹窗（/model use 等）最后渲染，Clear 清背景压在最上层
         if let Some(popup) = &self.selection {
-            popup.render(frame, chunks[4]);
+            popup.render(frame, chunks[4], &self.theme);
         }
         // P4：完整记录弹窗最后渲染，全屏覆盖
         if let Some(popup) = self.transcript.as_mut() {
-            popup.render(frame, area);
+            popup.render(frame, area, &self.theme);
         }
     }
 
@@ -2396,15 +2799,18 @@ impl App {
             format!("~{estimated_tokens} tokens")
         };
         let footer = Paragraph::new(Line::from(vec![
-            Span::styled("? 快捷键", Style::default().fg(Color::DarkGray)),
+            Span::styled("/help 帮助", Style::default().fg(self.theme.c.dim)),
             Span::raw(" · "),
-            Span::styled("Ctrl+T 记录", Style::default().fg(Color::DarkGray)),
+            Span::styled("Ctrl+T 记录", Style::default().fg(self.theme.c.dim)),
             Span::raw(" · "),
-            Span::styled("Shift+Enter 换行", Style::default().fg(Color::DarkGray)),
+            Span::styled("Shift+Enter 换行", Style::default().fg(self.theme.c.dim)),
             Span::raw(" · "),
-            Span::styled(format!("折叠预算 {context_text}"), Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                format!("折叠预算 {context_text}"),
+                Style::default().fg(self.theme.c.dim),
+            ),
         ]))
-        .style(Style::default().bg(Color::Black));
+        .style(Style::default().bg(self.theme.c.panel_bg));
         frame.render_widget(footer, area);
     }
 
@@ -2434,10 +2840,14 @@ impl App {
         let bar = Paragraph::new(Text::from(Line::from(Span::styled(
             &title,
             Style::default()
-                .fg(Color::Cyan)
+                .fg(self.theme.c.accent)
                 .add_modifier(Modifier::BOLD),
         ))))
-        .style(Style::default().bg(Color::DarkGray).fg(Color::White));
+        .style(
+            Style::default()
+                .bg(self.theme.c.surface_bg)
+                .fg(self.theme.c.surface_fg),
+        );
         frame.render_widget(bar, area);
     }
 
@@ -2445,7 +2855,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::DarkGray));
+            .border_style(Style::default().fg(self.theme.c.border));
 
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -2472,14 +2882,14 @@ impl App {
 
         for msg in &self.messages {
             let (color, modifier) = match msg.role {
-                Role::User => (Color::Green, Modifier::BOLD),
-                Role::Assistant => (Color::Cyan, Modifier::BOLD),
-                Role::System => (Color::Yellow, Modifier::DIM),
+                Role::User => (self.theme.c.user, Modifier::BOLD),
+                Role::Assistant => (self.theme.c.assistant, Modifier::BOLD),
+                Role::System => (self.theme.c.system, Modifier::DIM),
             };
             // 已完成的消息走完整 Markdown 解析，行数按真实折行测量
             let content_rows = self
                 .render_cache
-                .get(&msg.content, content_width, false)
+                .get(&msg.content, content_width, false, &self.theme, self.theme_gen)
                 .rows;
             blocks.push(MsgBlock {
                 role: msg.role.clone(),
@@ -2495,10 +2905,13 @@ impl App {
         // 上方展示最近 ≤3 行思考（DIM 暗色、💭 前缀；show_thinking=false 时不显示）
         if self.running && self.show_thinking && !self.thinking_buffer.is_empty() {
             if let Some(tail) = Self::thinking_tail(&self.thinking_buffer, 3) {
-                let think_rows = self.render_cache.get(&tail, content_width, true).rows;
+                let think_rows = self
+                    .render_cache
+                    .get(&tail, content_width, true, &self.theme, self.theme_gen)
+                    .rows;
                 blocks.push(MsgBlock {
                     role: Role::System,
-                    prefix_style: (Color::DarkGray, Modifier::DIM),
+                    prefix_style: (self.theme.c.dim, Modifier::DIM),
                     content: tail,
                     content_rows: think_rows,
                     streaming: true,
@@ -2511,11 +2924,17 @@ impl App {
         if self.running && !self.streaming_buffer.is_empty() {
             let stream_rows = self
                 .render_cache
-                .get(&self.streaming_buffer, content_width, true)
+                .get(
+                    &self.streaming_buffer,
+                    content_width,
+                    true,
+                    &self.theme,
+                    self.theme_gen,
+                )
                 .rows;
             blocks.push(MsgBlock {
                 role: Role::Assistant,
-                prefix_style: (Color::Cyan, Modifier::BOLD),
+                prefix_style: (self.theme.c.assistant, Modifier::BOLD),
                 content: self.streaming_buffer.clone(),
                 content_rows: stream_rows + 1, // +1 for cursor
                 streaming: true,
@@ -2639,17 +3058,17 @@ impl App {
             if !b.content.is_empty() {
                 let md_lines = self
                     .render_cache
-                    .get(&b.content, content_width, b.streaming)
+                    .get(&b.content, content_width, b.streaming, &self.theme, self.theme_gen)
                     .lines
                     .clone();
                 let mut paragraph = Paragraph::new(Text::from(md_lines))
                     .style(if b.thinking {
-                        // 思考流预览：DIM 暗色，与正文区分
+                        // 思考流预览：DIM 弱化色，与正文区分
                         Style::default()
-                            .fg(Color::DarkGray)
+                            .fg(self.theme.c.thinking_fg)
                             .add_modifier(Modifier::DIM)
                     } else {
-                        Style::default().fg(Color::White)
+                        Style::default().fg(self.theme.c.fg)
                     })
                     .wrap(Wrap { trim: false });
                 if is_cropped_head {
@@ -2670,7 +3089,7 @@ impl App {
                         Paragraph::new(Line::from(Span::styled(
                             "▊",
                             Style::default()
-                                .fg(Color::Cyan)
+                                .fg(self.theme.c.accent)
                                 .add_modifier(Modifier::SLOW_BLINK),
                         ))),
                         Rect {
@@ -2695,7 +3114,7 @@ impl App {
                 .position(max_scroll - scroll)
                 .viewport_content_length(visible_height);
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .style(Style::default().fg(Color::DarkGray))
+                .style(Style::default().fg(self.theme.c.dim))
                 .begin_symbol(Some("↑"))
                 .end_symbol(Some("↓"))
                 .track_symbol(Some("│"))
@@ -2709,20 +3128,20 @@ impl App {
 
         // 成本颜色
         let cost_color = if s.round_cost_cny >= 1.44 {
-            Color::Red
+            self.theme.c.error
         } else if s.round_cost_cny >= 0.36 {
-            Color::Yellow
+            self.theme.c.warning
         } else {
-            Color::Green
+            self.theme.c.success
         };
 
         // 缓存命中率颜色
         let cache_color = if s.cache_hit_rate >= 90.0 {
-            Color::Green
+            self.theme.c.success
         } else if s.cache_hit_rate >= 50.0 {
-            Color::Yellow
+            self.theme.c.warning
         } else {
-            Color::Red
+            self.theme.c.error
         };
 
         // 响应状态（P4a：运行中显示活计时——每帧刷新，此前只有完成后才更新，
@@ -2752,34 +3171,34 @@ impl App {
             Span::styled(
                 format!(" ⏱ {timer_text} "),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(self.theme.c.accent)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 status_icon,
                 Style::default().fg(if self.running {
-                    Color::Yellow
+                    self.theme.c.warning
                 } else {
-                    Color::Green
+                    self.theme.c.success
                 }),
             ),
             Span::raw(" │ "),
             // 本轮成本
             Span::styled(
-                format!("⚡ ¥{:.4} ", s.round_cost_cny),
+                format!("⚡ 估算 ¥{:.4} ", s.round_cost_cny),
                 Style::default().fg(cost_color).add_modifier(Modifier::BOLD),
             ),
             Span::raw("│ "),
             // 累计
             Span::styled(
-                format!(" 📊 ¥{:.4} ", s.total_cost_cny),
-                Style::default().fg(Color::Yellow),
+                format!(" 📊 估算 ¥{:.4} ", s.total_cost_cny),
+                Style::default().fg(self.theme.c.warning),
             ),
             Span::raw(" │ "),
             // Token 用量
             Span::styled(
                 format!("📝 {}→{} ", s.input_tokens, s.output_tokens),
-                Style::default().fg(Color::Cyan),
+                Style::default().fg(self.theme.c.accent),
             ),
             Span::raw(" │ "),
             // 缓存命中
@@ -2797,11 +3216,11 @@ impl App {
                     Span::styled(
                         format!(" 💰 ¥{:.2} ", s.balance_cny),
                         Style::default()
-                            .fg(Color::Green)
+                            .fg(self.theme.c.success)
                             .add_modifier(Modifier::BOLD),
                     )
                 } else {
-                    Span::styled(" 💰 --- ", Style::default().fg(Color::DarkGray))
+                    Span::styled(" 💰 --- ", Style::default().fg(self.theme.c.dim))
                 }
             },
         ];
@@ -2809,13 +3228,17 @@ impl App {
             parts.push(Span::styled(
                 format!(" 📚 {t} "),
                 Style::default()
-                    .fg(Color::Green)
+                    .fg(self.theme.c.success)
                     .add_modifier(Modifier::BOLD),
             ));
         }
 
         let bar = Paragraph::new(Line::from(parts))
-            .style(Style::default().bg(Color::Black).fg(Color::White));
+            .style(
+                Style::default()
+                    .bg(self.theme.c.panel_bg)
+                    .fg(self.theme.c.fg),
+            );
         frame.render_widget(bar, area);
     }
 
@@ -2868,19 +3291,21 @@ impl App {
             } else {
                 entry.description.to_string()
             };
-            // 选中行反显：Cyan 粗体 + DarkGray 底（描述降 Gray 保可读）
+            // 选中行反显：selection_fg 粗体 + selection_bg（描述降 muted 保可读）
             let name_style = if selected {
                 Style::default()
-                    .fg(Color::Cyan)
-                    .bg(Color::DarkGray)
+                    .fg(self.theme.c.selection_fg)
+                    .bg(self.theme.c.selection_bg)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Cyan)
+                Style::default().fg(self.theme.c.accent)
             };
             let desc_style = if selected {
-                Style::default().fg(Color::Gray).bg(Color::DarkGray)
+                Style::default()
+                    .fg(self.theme.c.muted)
+                    .bg(self.theme.c.selection_bg)
             } else {
-                Style::default().fg(Color::DarkGray)
+                Style::default().fg(self.theme.c.dim)
             };
             lines.push(Line::from(vec![
                 Span::styled(format!("› {}", entry.name), name_style),
@@ -2891,7 +3316,7 @@ impl App {
         // 边框 + 标题（右侧对齐挂滚动指示：▲ 上方还有 / ▼ 下方还有）
         let mut block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::DarkGray))
+            .border_style(Style::default().fg(self.theme.c.border))
             .title(" 命令 ");
         if top > 0 || top + visible < entries.len() {
             let mut indicator = String::new();
@@ -2906,7 +3331,7 @@ impl App {
 
         let bar = Paragraph::new(Text::from(lines))
             .block(block)
-            .style(Style::default().bg(Color::Black));
+            .style(Style::default().bg(self.theme.c.panel_bg));
         frame.render_widget(bar, popup_area);
     }
 
@@ -3022,6 +3447,11 @@ impl App {
         self.tui_router_mode = on;
     }
 
+    /// 1.8：注入取消信号（与 SessionRouter 共享同一份）
+    pub fn set_cancel_signal(&mut self, signal: Arc<crate::agent::CancelSignal>) {
+        self.cancel_signal = Some(signal);
+    }
+
     /// 取走完整版 system prompt（lib.rs 传给 SessionRouter）
     pub fn take_full_system_prompt(&mut self) -> String {
         self.full_system_prompt.take().unwrap_or_default()
@@ -3030,6 +3460,11 @@ impl App {
     /// 取走 volatile 层文本（lib.rs 传给 SessionRouter）
     pub fn take_pending_volatile_text(&mut self) -> String {
         self.pending_volatile_text.take().unwrap_or_default()
+    }
+
+    /// 3.4：取走 --resume 恢复的屏幕历史（lib.rs 交给 Router 回填模型上下文）
+    pub fn take_resume_history(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.resume_history)
     }
 
     /// 克隆 event 通道发送端（供 SessionRouter 的 TuiSink）
@@ -3046,6 +3481,20 @@ impl App {
     /// 设置外部通道消息接收端（仅用于 TUI 显示通知，实际处理由后台 SessionRouter 完成）
     pub fn set_inbound(&mut self, rx: tokio::sync::mpsc::UnboundedReceiver<InboundMessage>) {
         self.inbound_rx = Some(rx);
+    }
+
+    /// 应用主题：切换字段 + 令渲染缓存失效；`persist` 时写回 config.toml
+    ///
+    /// 写回走 `theme::persist_selection`：只改 `[ui].theme` 一个键，
+    /// 文件其余内容（含用户手写注释）逐字节保留。
+    pub fn apply_theme(&mut self, theme: Theme, persist: bool) -> Result<(), String> {
+        self.theme = theme;
+        self.theme_gen = self.theme_gen.wrapping_add(1);
+        self.render_cache.clear();
+        if persist {
+            theme::persist_selection(&self.config_path, &self.theme.name)?;
+        }
+        Ok(())
     }
 
     /// Set a config value by dotted key path (e.g. "api.model" -> deepseek-v4-pro)
@@ -3089,6 +3538,16 @@ impl App {
                 cfg.display.tool_result_max_chars =
                     value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
+            "ui.theme" => {
+                theme::validate_name(value)
+                    .map_err(|e| format!("{e}（示例: /config set ui.theme nord）"))?;
+                // 只改一个键，走定向改写以保留用户注释（不走整份 save）
+                theme::persist_selection(config_path, value)?;
+                return Ok(format!(
+                    "✅ 已更新 ui.theme = {value}\n配置已保存到 {}\n主题已即时生效",
+                    config_path.display()
+                ));
+            }
             "agent.max_rounds" => {
                 cfg.agent.max_rounds = value.parse().map_err(|_| format!("无效的数字: {value}"))?;
             }
@@ -3118,7 +3577,13 @@ impl App {
     }
 
     fn archive_session(&self) {
-        // USER.md 写入已全部收敛到 memory 工具，退出时不再额外写文件。
+        // /quit 归档保持原样：只写 500 字符预览
+        self.archive_session_with(Some(500));
+    }
+
+    /// 归档会话到长期记忆；`limit` 为写入的字符上限（None = 全文，/new 使用）
+    fn archive_session_with(&self, limit: Option<usize>) {
+        // USER.md 写入已全部收敛到 memory 工具，这里不再额外写文件。
         let text: String = self
             .messages
             .iter()
@@ -3141,16 +3606,43 @@ impl App {
         }
         if let Some(ref mem) = self.memory {
             if let Ok(mut mem_lock) = mem.lock() {
-                let preview: String = text.chars().take(500).collect();
-                let summary = format!("【会话】\n{}", preview);
+                let body: String = match limit {
+                    Some(n) => text.chars().take(n).collect(),
+                    None => text,
+                };
+                let summary = format!("【会话】\n{}", body);
                 let _ = mem_lock.remember(&summary, &["归档", "会话"], "rhermes");
             }
         }
     }
 
+    /// 1.7：真正开始新会话
+    ///
+    /// 旧会话先全文归档并落盘，再轮换会话 id、清空界面与折叠状态；
+    /// 模型上下文 / 折叠账本 / 学习模式由 Router 丢弃会话后重建。
+    fn start_new_session(&mut self) {
+        self.archive_session_with(None);
+        self.save_session();
+        // 残留的 JSON 会话文件会让 --resume 复活旧对话
+        let _ = std::fs::remove_file(&self.session_path);
+        // 轮换会话 id：新会话的保存与 --resume 都落到新记录上
+        if let Some(ref d) = self.debug {
+            if let Ok(mut dbg) = d.lock() {
+                dbg.session_id = chrono::Utc::now().timestamp_millis().to_string();
+            }
+        }
+        self.messages.clear();
+        self.context = None;
+        self.render_cache.clear();
+        self.stats = Stats::default();
+        self.learn_topic = None;
+        self.streaming_buffer.clear();
+    }
+
     /// 输入栏渲染：整体委托 composer（边框 + 软折行内容 + 可视光标 + 内部滚动）
     fn render_input_bar(&self, frame: &mut Frame, area: Rect) {
-        self.composer.render(frame, area, self.running);
+        self.composer
+            .render(frame, area, self.running, &self.theme);
     }
 }
 
@@ -3239,11 +3731,100 @@ mod tests {
             reasoning_tokens: None,
         };
 
-        stats.update_from_usage(&usage);
+        stats.update_from_usage(&usage, None);
         assert!(stats.round_cost_cny > 0.0);
         assert!(stats.round_cost_cny < 10.0); // 合理的成本
         assert_eq!(stats.total_cost_cny, stats.round_cost_cny);
         assert!((stats.cache_hit_rate - 80.0).abs() < 0.01); // 800/1000 = 80%
+    }
+
+    /// 3.3：配置了单价的模型按配置计算
+    #[test]
+    fn test_stats_uses_configured_model_price() {
+        let mut stats = Stats::default(); // model = deepseek-v4-flash
+        let mut pricing = crate::core::PricingConfig::default();
+        pricing.models.insert(
+            "deepseek-v4-flash".into(),
+            crate::core::ModelPrice {
+                input: 2.0,
+                cache_hit: 0.5,
+                output: 8.0,
+            },
+        );
+        let usage = Usage {
+            prompt_tokens: 1_000_000,
+            completion_tokens: 1_000_000,
+            total_tokens: 2_000_000,
+            prompt_cache_hit_tokens: 0,
+            prompt_cache_miss_tokens: 1_000_000,
+            cached_tokens: None,
+            reasoning_tokens: None,
+        };
+
+        stats.update_from_usage(&usage, Some(&pricing));
+        // 输入 1M × 2.0 + 输出 1M × 8.0 = 10 元
+        assert!((stats.round_cost_cny - 10.0).abs() < 1e-9);
+    }
+
+    /// 3.3：未配置的模型回落到内置常量（输入 1.08 / 输出 4.32）
+    #[test]
+    fn test_stats_falls_back_to_default_price() {
+        let mut stats = Stats::default();
+        stats.model = "unknown-model".into();
+        let pricing = crate::core::PricingConfig::default();
+        let usage = Usage {
+            prompt_tokens: 1_000_000,
+            completion_tokens: 1_000_000,
+            total_tokens: 2_000_000,
+            prompt_cache_hit_tokens: 0,
+            prompt_cache_miss_tokens: 1_000_000,
+            cached_tokens: None,
+            reasoning_tokens: None,
+        };
+
+        stats.update_from_usage(&usage, Some(&pricing));
+        assert!((stats.round_cost_cny - (1.08 + 4.32)).abs() < 1e-9);
+    }
+
+    /// 3.3：缓存命中的输入 token 按缓存价计算
+    #[test]
+    fn test_stats_cache_hit_uses_cache_price() {
+        let mut stats = Stats::default();
+        let mut pricing = crate::core::PricingConfig::default();
+        pricing.models.insert(
+            "deepseek-v4-flash".into(),
+            crate::core::ModelPrice {
+                input: 3.0,
+                cache_hit: 0.3,
+                output: 0.0,
+            },
+        );
+        let usage = Usage {
+            prompt_tokens: 1_000_000,
+            completion_tokens: 0,
+            total_tokens: 1_000_000,
+            prompt_cache_hit_tokens: 800_000,
+            prompt_cache_miss_tokens: 200_000,
+            cached_tokens: None,
+            reasoning_tokens: None,
+        };
+
+        stats.update_from_usage(&usage, Some(&pricing));
+        // 未命中 0.2M × 3.0 + 命中 0.8M × 0.3 = 0.6 + 0.24 = 0.84 元
+        assert!((stats.round_cost_cny - 0.84).abs() < 1e-9);
+    }
+
+    /// 3.3：状态栏费用标注「估算」
+    #[test]
+    fn test_stats_bar_marks_cost_as_estimate() {
+        use ratatui::backend::TestBackend;
+        let mut app = test_app();
+        app.stats.round_cost_cny = 0.01;
+        app.stats.total_cost_cny = 0.02;
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let text = buffer_text(terminal.backend().buffer());
+        assert!(text.contains("估算"), "费用应标注为估算: {text}");
     }
 
     #[test]
@@ -3259,7 +3840,7 @@ mod tests {
             reasoning_tokens: None,
         };
 
-        stats.update_from_usage(&usage);
+        stats.update_from_usage(&usage, None);
         assert_eq!(stats.cache_hit_rate, 0.0);
     }
 
@@ -3303,6 +3884,27 @@ mod tests {
         );
         app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn test_bare_esc_does_not_quit_in_normal_mode() {
+        let mut app = App::new(
+            "test",
+            test_dispatcher(),
+            None,
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
+        // 普通模式下裸 Esc 只用于关弹窗/取消选择，不退出程序
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.should_quit, "裸 Esc 不应退出");
+        // Ctrl+Q 才是退出键
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert!(app.should_quit, "Ctrl+Q 应退出");
     }
 
     #[test]
@@ -3394,6 +3996,101 @@ mod tests {
         // 版本消息已上屏，输入已清空
         assert!(app.messages.iter().any(|m| m.content.contains("RHermes v")));
         assert!(app.composer.is_empty());
+    }
+
+    /// 1.7：/clear 只清屏，不动模型上下文
+    #[test]
+    fn test_clear_keeps_model_context() {
+        let mut app = test_app();
+        let mut ctx = crate::core::Context::new("test prompt");
+        ctx.push_to_log(crate::core::Message::new(
+            crate::tui::Role::User,
+            "上下文里的一句话",
+        ));
+        app.context = Some(ctx);
+        app.messages.push(Message::user("屏幕上的对话"));
+
+        assert!(app.dispatch_local_command("/clear", ""));
+
+        let ctx = app.context.as_ref().expect("/clear 不应丢弃 Context");
+        assert!(
+            ctx.get_messages()
+                .iter()
+                .any(|m| m.content.contains("上下文里的一句话")),
+            "/clear 后模型上下文应保持原样"
+        );
+        assert_eq!(app.messages.len(), 1);
+        assert!(app.messages[0].content.contains("模型仍记得之前的对话"));
+        assert!(app.messages[0].content.contains("/new"));
+    }
+
+    /// 1.7：/new 清空本地状态并把命令转给 Router 丢弃会话
+    #[test]
+    fn test_new_session_clears_local_state_and_forwards() {
+        let (mut app, mut rx) = test_router_app();
+        app.messages.push(Message::user("第一句话"));
+        app.messages.push(Message::assistant("第一句话的回答"));
+        app.learn_topic = Some("测试库".into());
+        app.composer.set_text("/new");
+        submit(&mut app);
+
+        let forwarded = rx.try_recv().expect("/new 应转发给 SessionRouter");
+        assert_eq!(forwarded.content, "/new");
+        assert!(
+            app.messages.is_empty(),
+            "新会话应清空对话: {:?}",
+            app.messages
+        );
+        assert!(app.learn_topic.is_none(), "学习模式应退出");
+        assert!(app.composer.is_empty());
+    }
+
+    /// 1.8：一轮进行中 Ctrl+C 取消本轮，输入框恢复可用、可立即发送下一条
+    #[test]
+    fn test_ctrl_c_cancels_running_turn() {
+        let (mut app, mut rx) = test_router_app();
+        let signal = crate::agent::CancelSignal::new();
+        app.set_cancel_signal(signal.clone());
+        app.running = true;
+        app.messages.push(Message::system("⏳ 发送请求中..."));
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+
+        assert!(!app.running, "取消后应停止运行态");
+        assert!(app.cancelled_turn, "应标记本轮已取消（丢弃迟到事件）");
+        assert!(signal.is_cancelled(), "应通知 AgentSession 中止本轮");
+        assert!(!app.messages.iter().any(|m| m.content.starts_with("⏳")));
+        assert!(app.messages.iter().any(|m| m.content == "⏹ 已取消本轮"));
+
+        // 取消后可立即发送下一条消息
+        app.composer.set_text("下一条消息");
+        submit(&mut app);
+        let forwarded = rx.try_recv().expect("取消后应能立即发送下一条消息");
+        assert_eq!(forwarded.content, "下一条消息");
+    }
+
+    /// 1.8：空闲状态 Ctrl+C 不绑定（不退出、不插入字符、不上屏）
+    #[test]
+    fn test_ctrl_c_idle_is_noop() {
+        let mut app = test_app();
+        let before = app.messages.len();
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(!app.should_quit);
+        assert_eq!(app.messages.len(), before);
+        assert!(app.composer.is_empty());
+        assert!(!app.cancelled_turn);
+    }
+
+    /// 3.4：--resume 历史取走后清空（交给 Router 一次性回填模型上下文）
+    #[test]
+    fn test_take_resume_history_moves_and_clears() {
+        let mut app = test_app();
+        assert!(app.take_resume_history().is_empty(), "未恢复时为空");
+        app.resume_history = vec![Message::user("旧问题"), Message::assistant("旧回答")];
+        let history = app.take_resume_history();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].content, "旧问题");
+        assert!(app.take_resume_history().is_empty(), "取走后应清空");
     }
 
     #[test]
@@ -3677,7 +4374,7 @@ mod tests {
     #[test]
     fn test_help_text_keys_and_registry_groups() {
         let text = App::help_text();
-        for key in ["Enter", "Tab", "PageUp", "Home/End", "Esc / Ctrl+Q"] {
+        for key in ["Enter", "Tab", "PageUp", "Home/End", "Ctrl+Q", "Esc"] {
             assert!(text.contains(key), "帮助应含键位 {key}");
         }
         // P2：多行输入换行键位入 help
@@ -3687,6 +4384,47 @@ mod tests {
         assert!(text.contains("Router 命令"), "应含 Router 分组");
         assert!(text.contains("/quit"), "应列 Local 命令");
         assert!(text.contains("/model"), "应列 Router 命令");
+    }
+
+    #[test]
+    fn test_recall_aliases_strip_command_name() {
+        // 三个别名带参数时，检索关键词都不含命令名（含全角空格分隔）
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let mem = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::agent::MemorySystem::open(dir.path().join("mem.db"))
+                .expect("打开记忆库失败"),
+        ));
+        let mut app = App::new(
+            "test",
+            test_dispatcher(),
+            Some(mem),
+            None,
+            false,
+            PathBuf::from(""),
+            5000,
+            PathBuf::from(""),
+            Arc::new(Mutex::new(crate::debug::SessionDebug::new())),
+        );
+
+        for input in [
+            "/recall 实验代号",
+            "/remember 实验代号",
+            "/回忆 实验代号",
+            "/recall\u{3000}实验代号",
+        ] {
+            app.messages.clear();
+            app.composer.set_text(input);
+            submit(&mut app);
+            let last = app
+                .messages
+                .last()
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+            assert!(
+                last.contains("未找到与「实验代号」相关的记忆"),
+                "{input} 的检索关键词应不含命令名，实际: {last}"
+            );
+        }
     }
 
     #[test]
@@ -4200,5 +4938,213 @@ mod tests {
         let last = app.messages.last().expect("/bcp 应上屏账本状态");
         assert!(last.content.contains("折叠账本状态"), "got: {}", last.content);
         assert!(last.content.contains("估算 token"), "got: {}", last.content);
+    }
+
+    // ---- D27 主题系统：App 接线 / `/theme` 命令 / 弹窗预览与持久化 ----
+
+    /// 主题测试 App：临时 config.toml（带用户注释，用于校验 save_annotated 保注释）
+    /// + 隔离的主题目录，避免读写真实 home/themes。
+    fn test_theme_app() -> (App, tempfile::TempDir) {
+        std::fs::create_dir_all(".tmp-tests").unwrap();
+        let dir = tempfile::tempdir_in(".tmp-tests").unwrap();
+        let theme_dir = dir.path().join("themes");
+        std::fs::create_dir_all(&theme_dir).unwrap();
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            "# 用户注释：切换主题时不得丢失\n[ui]\ntheme = \"default\"\n",
+        )
+        .unwrap();
+        let mut app = test_app();
+        app.config_path = config_path;
+        app.theme_dir = theme_dir;
+        (app, dir)
+    }
+
+    #[test]
+    fn app_default_theme_is_default_preset() {
+        let app = test_app();
+        assert_eq!(app.theme.name, "default");
+        assert_eq!(app.theme_gen, 0);
+        // default 预设必须与改造前的硬编码色一致
+        assert_eq!(app.theme.c.bg, Color::Reset);
+        assert_eq!(app.theme.c.panel_bg, Color::Black);
+        assert_eq!(app.theme.c.border, Color::DarkGray);
+    }
+
+    #[test]
+    fn apply_theme_switches_and_bumps_gen() {
+        let (mut app, _dir) = test_theme_app();
+        // 先塞一条缓存，验证切换主题后缓存被清空
+        app.render_cache
+            .get("缓存探针", 20, true, &app.theme, app.theme_gen);
+        assert_eq!(app.render_cache.len(), 1);
+
+        let light = theme::preset("light").expect("light 预设必须存在");
+        app.apply_theme(light, false).unwrap();
+        assert_eq!(app.theme.name, "light");
+        assert_eq!(app.theme_gen, 1, "切换主题必须 bump 代次");
+        assert_eq!(app.render_cache.len(), 0, "切换主题必须清空渲染缓存");
+    }
+
+    #[test]
+    fn render_default_uses_legacy_border_color() {
+        use ratatui::backend::TestBackend;
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        // 主面板从第 1 行开始（首行是标题栏），左上角圆角即边框色
+        let corner = buffer.cell((0u16, 1u16)).expect("边框单元格必须存在");
+        assert_eq!(corner.fg, Color::DarkGray, "default 主题边框须为旧版 DarkGray");
+    }
+
+    #[test]
+    fn canvas_reset_paints_nothing() {
+        use ratatui::backend::TestBackend;
+        let (mut app, _dir) = test_theme_app();
+        // bg=Reset：不铺画布，边框格背景保持终端默认
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let cell = terminal
+            .backend()
+            .buffer()
+            .cell((0u16, 1u16))
+            .expect("边框单元格必须存在");
+        assert_eq!(cell.bg, Color::Reset, "bg=Reset 时不应铺任何背景");
+
+        // bg=White：整屏画布必须真的变白（浅色主题的基础）
+        let mut white = theme::preset("default").unwrap();
+        white.c.bg = Color::White;
+        app.apply_theme(white, false).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let cell = terminal
+            .backend()
+            .buffer()
+            .cell((0u16, 1u16))
+            .expect("边框单元格必须存在");
+        assert_eq!(cell.bg, Color::White, "bg=White 时画布应铺成白色");
+    }
+
+    #[test]
+    fn theme_command_opens_popup_with_builtins() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme");
+        submit(&mut app);
+        assert_eq!(app.input_mode, InputMode::Selection);
+        assert_eq!(app.selection_kind, SelectionKind::Theme);
+        let popup = app.selection.as_ref().expect("应打开主题选择弹窗");
+        assert_eq!(popup.title, "选择主题");
+        let labels: Vec<&str> = popup.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(&labels[..4], &theme::BUILTIN_NAMES[..]);
+        // 当前主题 default 应被选中并带「当前」提示
+        assert_eq!(popup.items[popup.selected].label, "default");
+        assert!(popup.items[popup.selected].hint.contains("当前"));
+    }
+
+    #[test]
+    fn theme_popup_enter_applies_and_persists() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme");
+        submit(&mut app);
+        // 内置顺序 default/light/... → 下移到 light 再 Enter
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.theme.name, "light");
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.selection.is_none());
+
+        let saved = std::fs::read_to_string(&app.config_path).unwrap();
+        assert!(saved.contains("theme = \"light\""), "配置应落盘新主题");
+        assert!(saved.contains("用户注释"), "save_annotated 必须保留用户注释");
+        let reloaded = crate::core::Config::load(&app.config_path).unwrap();
+        assert_eq!(reloaded.ui.theme, "light");
+    }
+
+    #[test]
+    fn theme_popup_esc_reverts() {
+        let (mut app, _dir) = test_theme_app();
+        let before = std::fs::read_to_string(&app.config_path).unwrap();
+        app.composer.set_text("/theme");
+        submit(&mut app);
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.theme.name, "light", "下移应实时预览 light");
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.theme.name, "default", "Esc 应回滚到打开前的主题");
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.theme_before_popup.is_none());
+        let after = std::fs::read_to_string(&app.config_path).unwrap();
+        assert_eq!(before, after, "预览/取消都不应写盘");
+    }
+
+    #[test]
+    fn theme_set_rejects_illegal_name() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme set ../../x");
+        submit(&mut app);
+        let last = app.messages.last().expect("应给出错误提示");
+        assert!(last.content.contains("非法主题名"), "got: {}", last.content);
+        assert_eq!(app.theme.name, "default", "非法名字不得切换主题");
+    }
+
+    #[test]
+    fn theme_list_and_path_work() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme path");
+        submit(&mut app);
+        let path_msg = app.messages.last().unwrap().content.clone();
+        assert!(
+            path_msg.contains(&app.theme_dir.display().to_string()),
+            "path 应输出主题目录: {path_msg}"
+        );
+
+        app.composer.set_text("/theme list");
+        submit(&mut app);
+        let list_msg = app.messages.last().unwrap().content.clone();
+        for name in theme::BUILTIN_NAMES {
+            assert!(list_msg.contains(name), "list 应包含 {name}: {list_msg}");
+        }
+    }
+
+    #[test]
+    fn theme_set_builtin_switches_and_persists() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme set nord");
+        submit(&mut app);
+        assert_eq!(app.theme.name, "nord");
+        let reloaded = crate::core::Config::load(&app.config_path).unwrap();
+        assert_eq!(reloaded.ui.theme, "nord");
+    }
+
+    #[test]
+    fn config_set_ui_theme_applies() {
+        let (app, _dir) = test_theme_app();
+        app.set_config_value("ui.theme", "nord").unwrap();
+        let reloaded = crate::core::Config::load(&app.config_path).unwrap();
+        assert_eq!(reloaded.ui.theme, "nord");
+        let saved = std::fs::read_to_string(&app.config_path).unwrap();
+        assert!(saved.contains("用户注释"), "/config set ui.theme 也应保留注释");
+        // 非法值必须先被拦下
+        assert!(app.set_config_value("ui.theme", "../evil").is_err());
+    }
+
+    #[test]
+    fn theme_new_creates_file() {
+        let (mut app, _dir) = test_theme_app();
+        app.composer.set_text("/theme new mine");
+        submit(&mut app);
+        let path = app.theme_dir.join("mine.toml");
+        assert!(path.exists(), "/theme new 应生成主题骨架文件");
+        let outcome = theme::load_in("mine", &app.theme_dir);
+        assert!(outcome.warning.is_none(), "骨架文件必须能被解析");
+        assert_eq!(outcome.theme.c, app.theme.c, "骨架基于当前主题取色");
+
+        // 内置保留名必须拒绝
+        app.composer.set_text("/theme new light");
+        submit(&mut app);
+        let last = app.messages.last().unwrap();
+        assert!(last.content.contains("内置主题保留名"), "got: {}", last.content);
     }
 }

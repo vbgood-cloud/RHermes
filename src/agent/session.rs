@@ -30,6 +30,61 @@ const SUMMARIZE_SEGMENT_MAX_CHARS: usize = 48000;
 /// D23 §2.6：软 nudge 节流间隔 —— 每 3 轮最多注入一次
 const NUDGE_THROTTLE_ROUNDS: u64 = 3;
 
+/// 一轮对话的取消信号（TUI Ctrl+C 触发，Session 协作式退出）
+///
+/// 与 ACP `session/cancel` 同一语义（置位 + 中止在途工作），但跨进程内
+/// 通道传递：用 `watch` 是因为 Session 在等待流式事件 / 工具执行时需要
+/// 可 await 的通知，`watch` 不会丢唤醒且允许多个接收者。
+pub struct CancelSignal {
+    tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl CancelSignal {
+    pub fn new() -> Arc<Self> {
+        let (tx, _rx) = tokio::sync::watch::channel(false);
+        Arc::new(Self { tx })
+    }
+
+    /// 每个会话取一个接收端（绑定到 AgentSession）
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.tx.subscribe()
+    }
+
+    /// 请求取消当前轮
+    ///
+    /// 用 `send_replace` 而非 `send`：会话创建前（尚无订阅者）也要能置位，
+    /// 之后 attach 的接收端在 `subscribe` 时直接拿到当前值。
+    pub fn cancel(&self) {
+        self.tx.send_replace(true);
+    }
+
+    /// 新一轮开始前复位
+    pub fn reset(&self) {
+        self.tx.send_replace(false);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+}
+
+/// 等待取消；无信号源时永远挂起（供 `select!` 的空分支使用）
+async fn wait_cancelled(rx: Option<tokio::sync::watch::Receiver<bool>>) {
+    let Some(mut rx) = rx else {
+        std::future::pending::<()>().await;
+        return;
+    };
+    loop {
+        if *rx.borrow() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+            return;
+        }
+    }
+}
+
 /// Session 配置
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -102,6 +157,10 @@ pub struct AgentSession {
     round_counter: u64,
     /// D23 §2.6：上次注入软 nudge 时的轮次（None=从未注入；每 3 轮最多一次）
     last_nudge_round: Option<u64>,
+    /// 上次上屏的工具筛选提示（相同则不再重复打印，避免每轮迭代刷屏）
+    last_tool_hint: Option<String>,
+    /// 取消信号接收端（None = 不可取消；Router 创建会话时注入）
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl AgentSession {
@@ -166,6 +225,8 @@ impl AgentSession {
             kb_mode: None,
             round_counter: 0,
             last_nudge_round: None,
+            last_tool_hint: None,
+            cancel_rx: None,
         }
     }
 
@@ -188,6 +249,16 @@ impl AgentSession {
         if !text.is_empty() {
             self.lock_context().extend_prefix(text.as_bytes());
         }
+    }
+
+    /// 挂接取消信号（Router 创建会话时注入；不挂接则本轮不可取消）
+    pub fn attach_cancel(&mut self, rx: tokio::sync::watch::Receiver<bool>) {
+        self.cancel_rx = Some(rx);
+    }
+
+    /// 当前是否已请求取消
+    fn cancel_requested(&self) -> bool {
+        self.cancel_rx.as_ref().is_some_and(|rx| *rx.borrow())
     }
 
     /// 回灌历史消息（ACP `session/load`）：按原次序写入 Context 请求流
@@ -317,6 +388,12 @@ impl AgentSession {
         let mut fatal_api_error = false;
         let mut empty_response_retries: u32 = 0;
         loop {
+            // 1.8：轮次开始前已取消 → 直接结束（不发请求、不执行工具）
+            if self.cancel_requested() {
+                tracing::info!("本轮已被取消（轮次开始前）");
+                self.sink.on_done().await;
+                return;
+            }
             round += 1;
             // D23 §2.6：会话级单调轮次计数（跨 handle_message 累计，软 nudge 节流用）
             self.round_counter += 1;
@@ -467,16 +544,21 @@ impl AgentSession {
             self.sink.on_typing().await;
 
             // P0: 流式调用 + P1: 动态工具筛选
+            let selection =
+                select_tools_with(self.dispatcher.as_ref().map(|d| d.registry()), user_msg);
+            // 每轮把筛选结果显示一行（与上次相同则跳过，避免迭代内刷屏）
+            let hint = selection.hint();
+            if self.last_tool_hint.as_deref() != Some(hint.as_str()) {
+                self.sink.on_status(&hint).await;
+                self.last_tool_hint = Some(hint);
+            }
             let request = ChatRequest {
                 model: self.transport.model_name().to_string(),
                 messages,
                 stream: true, // P0: 流式
                 max_tokens: Some(4096),
                 temperature: None,
-                tools: Some(select_tools_with(
-                    self.dispatcher.as_ref().map(|d| d.registry()),
-                    user_msg,
-                )), // P1: 动态筛选
+                tools: Some(selection.tools), // P1: 动态筛选
                 reasoning_effort: infer_reasoning_effort(user_msg).map(|s| s.to_string()),
             };
 
@@ -491,7 +573,18 @@ impl AgentSession {
             let mut timed_out = false;
 
             loop {
-                match tokio::time::timeout(Duration::from_secs(120), rx.recv()).await {
+                // 1.8：流式接收期间可被取消——中止底层请求并结束本轮
+                let recv = tokio::select! {
+                    ev = tokio::time::timeout(Duration::from_secs(120), rx.recv()) => Some(ev),
+                    _ = wait_cancelled(self.cancel_rx.clone()) => None,
+                };
+                let Some(recv) = recv else {
+                    tracing::info!("用户在流式接收期间取消本轮");
+                    stream_task.abort();
+                    self.sink.on_done().await;
+                    return;
+                };
+                match recv {
                     Ok(Some(crate::api::ApiEvent::StreamChunk(text))) => {
                         // 过滤 <think> 标签：底层模型可能把思考内容放在 content 中
                         let filtered = text.replace("<think>", "").replace("</think>", "");
@@ -724,6 +817,12 @@ impl AgentSession {
                     // dispatcher=None 时保持原行为（工具轮消息不进 log，无悬挂风险）。
                     // （D23：Arc<Mutex> 后经 lock_context 短临界区写入，
                     // dispatch await 前锁已释放——工具内经全局句柄 lock 不会死锁）
+                    // 1.8：取消已到达时不落 assistant(tool_calls)，避免悬挂 tool_call_id
+                    if self.cancel_requested() {
+                        tracing::info!("工具调用前已取消，跳过本轮工具执行");
+                        self.sink.on_done().await;
+                        return;
+                    }
                     self.lock_context().push_to_log(Message::assistant_with_tool_calls(
                         final_text.clone(),
                         tool_calls
@@ -737,11 +836,27 @@ impl AgentSession {
                     ));
                     // D26 P2：把本会话的 workspace + Context 绑定到工具执行
                     // 任务（dispatcher 会为并行子任务复制该作用域）。
-                    let results = crate::core::with_session_scope(
+                    // 1.8：工具执行期间可取消——丢弃 dispatch future（JoinSet 随
+                    // 之 abort，信号量许可由子任务 guard 释放），并给每个调用补
+                    // 一条 tool 结果，保证 tool_call_id 仍有配对。
+                    let dispatch_fut = crate::core::with_session_scope(
                         self.session_scope(),
                         dispatcher.dispatch(calls_to_dispatch),
-                    )
-                    .await;
+                    );
+                    let results = tokio::select! {
+                        results = dispatch_fut => results,
+                        _ = wait_cancelled(self.cancel_rx.clone()) => {
+                            tracing::info!("工具执行期间取消本轮，剩余调用不再执行");
+                            for tc in &tool_calls {
+                                self.lock_context().push_to_log(Message::tool_result(
+                                    &tc.id,
+                                    &format!("工具「{}」已取消（用户中断）", tc.name),
+                                ));
+                            }
+                            self.sink.on_done().await;
+                            return;
+                        }
+                    };
                     tracing::info!("工具执行完成: {} 个结果", results.len());
                     tool_call_counter += results.len() as u32;
 
@@ -1302,86 +1417,45 @@ fn infer_reasoning_effort(user_msg: &str) -> Option<&'static str> {
 /// `registry = None` 时回退到进程级注册表（`all_tool_defs()`）；
 /// ACP 传入会话注册表（以 base 为 fallback），因此会话级 MCP 工具、
 /// 以及 MCP 工具列表热刷新产生的增删都能进入本次请求。
+/// P1 工具筛选结果（工具定义 + 本轮启用情况，供界面提示）
+struct ToolSelection {
+    tools: Vec<crate::api::ToolDef>,
+    total: usize,
+    active_groups: Vec<&'static str>,
+}
+
+impl ToolSelection {
+    /// 界面提示行：「本轮工具 12/37（已启用：技能、网页）」
+    fn hint(&self) -> String {
+        if self.tools.len() == self.total {
+            format!("本轮工具 {}/{}（全量下发）", self.tools.len(), self.total)
+        } else if self.active_groups.is_empty() {
+            format!("本轮工具 {}/{}（仅常驻工具）", self.tools.len(), self.total)
+        } else {
+            format!(
+                "本轮工具 {}/{}（已启用：{}）",
+                self.tools.len(),
+                self.total,
+                self.active_groups.join("、")
+            )
+        }
+    }
+}
+
 fn select_tools_with(
     registry: Option<&crate::tools::ToolRegistry>,
     user_msg: &str,
-) -> Vec<crate::api::ToolDef> {
+) -> ToolSelection {
     let all = match registry {
         Some(registry) => crate::api::tools_from_registry(registry),
         None => crate::tools::all_tool_defs(),
     };
     let msg = user_msg.to_lowercase();
-    let mut wanted: Vec<&str> = vec![
-        "read_file",
-        "write_file",
-        "run_command",
-        "get_current_time",
-        "memory",
-        "search_content",
-        "glob",
-        // D23 BCP 四工具：系统提示词与软 nudge 都会引导模型主动折叠，
-        // 必须随请求下发定义，否则模型无法调用（软折叠路径形同虚设）。
-        "compress",
-        "decompress",
-        "search_context",
-        "bcp_status",
-    ];
-    if msg.contains("技能") || msg.contains("skill") {
-        wanted.extend([
-            "run_skill",
-            "skill_list",
-            "skill_search",
-            "skill_create",
-            "skill_patch",
-            "skill_manage",
-        ]);
-    }
-    if msg.contains("搜索")
-        || msg.contains("查一下")
-        || msg.contains("search")
-        || msg.contains("百度")
-    {
-        wanted.push("web_search");
-    }
-    if msg.contains("网页") || msg.contains("url") || msg.contains("fetch") {
-        wanted.push("web_fetch");
-    }
-    if msg.contains("excel") || msg.contains("表格") || msg.contains("xlsx") {
-        wanted.extend(["read_excel", "write_excel"]);
-    }
-    if msg.contains("word") || msg.contains("docx") || msg.contains("文档") {
-        wanted.extend(["read_docx", "write_docx"]);
-    }
-    if msg.contains("ppt") || msg.contains("pptx") || msg.contains("幻灯片") {
-        wanted.push("read_pptx");
-    }
-    if msg.contains("pdf") {
-        wanted.push("read_pdf");
-    }
-    if msg.contains("解析") || msg.contains("parse") || msg.contains("截图") {
-        wanted.extend([
-            "parse_document",
-            "screenshot_document",
-            "check_document_complexity",
-        ]);
-    }
-    if msg.contains("委派") || msg.contains("delegate") || msg.contains("子任务") {
-        wanted.push("delegate_task");
-    }
-    if msg.contains("学习")
-        || msg.contains("知识库")
-        || msg.contains("kb_")
-        || msg.contains("/learn")
-    {
-        wanted.extend([
-            "kb_create",
-            "kb_append",
-            "kb_graph",
-            "kb_learn",
-            "kb_quiz",
-            "kb_stats",
-            "kb_list",
-        ]);
+    // 分组与关键词只在 tools::TOOL_GROUPS 定义一次（/tools 与本文共用）
+    let groups = crate::tools::active_tool_groups(&msg);
+    let mut wanted: Vec<&str> = crate::tools::ALWAYS_ON_TOOLS.to_vec();
+    for group in &groups {
+        wanted.extend(group.tools.iter().copied());
     }
     let filtered: Vec<crate::api::ToolDef> = all
         .iter()
@@ -1393,11 +1467,20 @@ fn select_tools_with(
         })
         .cloned()
         .collect();
+    let total = all.len();
     if filtered.len() >= 5 {
-        tracing::debug!("工具筛选: {} → {} 个", all.len(), filtered.len());
-        filtered
+        tracing::debug!("工具筛选: {} → {} 个", total, filtered.len());
+        ToolSelection {
+            tools: filtered,
+            total,
+            active_groups: groups.iter().map(|g| g.label).collect(),
+        }
     } else {
-        all
+        ToolSelection {
+            tools: all,
+            total,
+            active_groups: Vec::new(),
+        }
     }
 }
 
@@ -1827,6 +1910,7 @@ mod context_fold_tests {
     #[test]
     fn test_select_tools_includes_bcp_tools() {
         let names: Vec<String> = select_tools_with(None, "随便聊聊")
+            .tools
             .iter()
             .map(|t| t.function.name.clone())
             .collect();
@@ -1837,6 +1921,22 @@ mod context_fold_tests {
             );
         }
         assert!(names.iter().any(|n| n == "read_file"));
+    }
+
+    /// 1.9：筛选提示与实际下发的工具一致
+    #[test]
+    fn test_tool_selection_hint_reports_groups() {
+        let plain = select_tools_with(None, "随便聊聊");
+        assert!(plain.active_groups.is_empty());
+        assert!(plain.hint().contains("仅常驻工具"), "{}", plain.hint());
+        assert!(plain.tools.len() < plain.total);
+
+        let sheet = select_tools_with(None, "帮我把这份数据整理成表");
+        assert!(
+            sheet.tools.iter().any(|t| t.function.name == "write_excel"),
+            "命中关键词后应下发 Excel 工具"
+        );
+        assert!(sheet.hint().contains("已启用：Excel"), "{}", sheet.hint());
     }
 
     /// 会话注册表中的 MCP 工具（含热刷新新增、资源工具）必须随请求下发；
@@ -1872,6 +1972,7 @@ mod context_fold_tests {
         registry.upsert(Arc::new(McpNamedTool("mcp__srv__list_resources")));
 
         let names: Vec<String> = select_tools_with(Some(&registry), "随便聊聊")
+            .tools
             .iter()
             .map(|t| t.function.name.clone())
             .collect();
@@ -2112,5 +2213,198 @@ mod context_fold_tests {
         );
 
         crate::core::clear_global_context();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 测试：1.8 中断当前轮（CancelSignal 协作式取消）
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use crate::api::{ApiError, ApiEvent, ChatResponse, Choice, ResponseMessage};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::mpsc::UnboundedSender;
+
+    /// 首次 chat_stream 挂起不返回（模拟长回答），之后正常返回：
+    /// 既用于验证取消能及时退出，也用于验证取消后可立即开始下一轮
+    struct HangingTransport {
+        streams: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for HangingTransport {
+        async fn chat(&self, _req: ChatRequest) -> Result<ChatResponse, ApiError> {
+            Ok(ChatResponse {
+                id: "mock-chat".into(),
+                choices: vec![Choice {
+                    index: 0,
+                    message: ResponseMessage {
+                        role: "assistant".into(),
+                        content: Some("摘要".into()),
+                        reasoning_content: None,
+                        tool_calls: None,
+                    },
+                    finish_reason: Some("stop".into()),
+                }],
+                usage: None,
+            })
+        }
+
+        async fn chat_stream(
+            &self,
+            _req: ChatRequest,
+            tx: UnboundedSender<ApiEvent>,
+        ) -> Result<(), ApiError> {
+            if self.streams.fetch_add(1, Ordering::SeqCst) == 0 {
+                // 一直挂起，直到取消时 stream_task 被 abort
+                std::future::pending::<()>().await;
+            }
+            let _ = tx.send(ApiEvent::StreamChunk("好的".into()));
+            let _ = tx.send(ApiEvent::Done);
+            Ok(())
+        }
+
+        async fn get_balance(&self) -> Result<f64, ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            "hang-model".into()
+        }
+    }
+
+    /// 记录 on_done / on_chunk，便于断言取消路径
+    struct RecordingSink {
+        chunks: Mutex<Vec<String>>,
+        done: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl EventSink for RecordingSink {
+        async fn on_chunk(&self, text: &str) {
+            self.chunks.lock().unwrap().push(text.to_string());
+        }
+        async fn on_tool_calls(&self, _calls: &[ToolCallData]) {}
+        async fn on_tool_result(
+            &self,
+            _name: &str,
+            _output: &str,
+            _duration_ms: u64,
+            _success: bool,
+        ) {
+        }
+        async fn on_done(&self) {
+            self.done.fetch_add(1, Ordering::SeqCst);
+        }
+        async fn on_error(&self, _error: &str) {}
+    }
+
+    fn make_cancelable_session() -> (AgentSession, Arc<RecordingSink>) {
+        let transport = Arc::new(HangingTransport {
+            streams: AtomicUsize::new(0),
+        });
+        let sink = Arc::new(RecordingSink {
+            chunks: Mutex::new(Vec::new()),
+            done: AtomicUsize::new(0),
+        });
+        let config = SessionConfig {
+            max_rounds: 8,
+            compress_ratio: 0.8,
+            creation_nudge_interval: 15,
+            memory_nudge_interval: 10,
+            tool_result_max_chars: 1000,
+            guardrails_enabled: false,
+            guardrails_max_retries: 3,
+            guardrails_storm_window_secs: 60,
+            guardrails_storm_max_repeats: 3,
+            window_tokens: 128000,
+            nudge_ratio: 0.6,
+            hard_ratio: 0.9,
+        };
+        let session = AgentSession::new(
+            "cancel-test".to_string(),
+            "你是测试助手".to_string(),
+            None,
+            None,
+            None,
+            transport,
+            sink.clone(),
+            config,
+            None,
+        );
+        (session, sink)
+    }
+
+    /// 流式等待期间取消：本轮立即结束、回调 on_done、不留下半截 assistant 回复
+    #[tokio::test]
+    async fn test_cancel_during_stream_returns_without_assistant_message() {
+        let (mut session, sink) = make_cancelable_session();
+        let signal = CancelSignal::new();
+        session.attach_cancel(signal.subscribe());
+
+        let handle = tokio::spawn(async move {
+            session.handle_message("讲个超长故事").await;
+            session
+        });
+        // 等会话进入流式等待
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!handle.is_finished(), "取消前应仍在等待模型输出");
+
+        signal.cancel();
+        let session = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("取消后本轮应立即结束")
+            .expect("会话任务不应 panic");
+
+        assert_eq!(sink.done.load(Ordering::SeqCst), 1, "取消后应回调 on_done");
+        assert!(sink.chunks.lock().unwrap().is_empty());
+        let messages = session.lock_context().get_messages();
+        assert!(
+            !messages.iter().any(|m| m.role == "assistant"),
+            "取消后不应留下 assistant 消息: {messages:?}"
+        );
+    }
+
+    /// 取消并复位后可立即发送下一条消息（输入框恢复可用）
+    #[tokio::test]
+    async fn test_cancel_then_next_message_works() {
+        let (mut session, sink) = make_cancelable_session();
+        let signal = CancelSignal::new();
+        session.attach_cancel(signal.subscribe());
+
+        let handle = tokio::spawn(async move {
+            session.handle_message("第一条").await;
+            session
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        signal.cancel();
+        let mut session = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("取消后本轮应立即结束")
+            .expect("会话任务不应 panic");
+
+        // 与 Router::dispatch 一致：新一轮开始前复位信号
+        signal.reset();
+        tokio::time::timeout(Duration::from_secs(5), session.handle_message("第二条"))
+            .await
+            .expect("取消后应能立即开始下一轮");
+
+        assert!(
+            sink.chunks
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.contains("好的")),
+            "下一轮应正常收到模型输出"
+        );
+        let messages = session.lock_context().get_messages();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.role == "assistant" && m.content.contains("好的")),
+            "下一轮应正常写入 assistant 回复: {messages:?}"
+        );
     }
 }

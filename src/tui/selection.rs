@@ -12,11 +12,13 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 use unicode_width::UnicodeWidthStr;
+
+use crate::tui::theme::Theme;
 
 // ---- 常量 ----
 
@@ -120,7 +122,7 @@ impl SelectionPopup {
     /// 在 anchor（composer 区域）上方居中渲染：
     /// Clear 清背景 → Block(title) 圆角边框 → 条目列表（选中行反显）→ 底部键位提示行。
     /// 空列表只画边框 + 提示行，不 panic。
-    pub fn render(&self, frame: &mut Frame, anchor: Rect) {
+    pub fn render(&self, frame: &mut Frame, anchor: Rect, theme: &Theme) {
         // 宽 = min(anchor 宽, 56)；高 = min(条数, 8) + 2 边框 + 1 提示行
         let width = anchor.width.min(MAX_WIDTH);
         let visible = self.items.len().min(MAX_VISIBLE) as u16;
@@ -137,11 +139,16 @@ impl SelectionPopup {
 
         // 清背景，压在已有内容之上
         frame.render_widget(Clear, area);
+        // 重铺主题底色（否则浅色主题下会露出终端背景）
+        frame.render_widget(
+            Block::default().style(Style::default().bg(theme.c.panel_bg)),
+            area,
+        );
 
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::DarkGray))
+            .border_style(Style::default().fg(theme.c.border))
             .title(format!(" {} ", self.title));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -162,19 +169,21 @@ impl SelectionPopup {
             .take(MAX_VISIBLE)
         {
             let selected = row == self.selected;
-            // 选中行反显：主文本 Cyan 粗体 + DarkGray 底；hint 降为 Gray 保可读
+            // 选中行反显：主文本用 selection_fg + selection_bg；hint 降为 muted 保可读
             let label_style = if selected {
                 Style::default()
-                    .fg(Color::Cyan)
-                    .bg(Color::DarkGray)
+                    .fg(theme.c.selection_fg)
+                    .bg(theme.c.selection_bg)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::White)
+                Style::default().fg(theme.c.fg)
             };
             let hint_style = if selected {
-                Style::default().fg(Color::Gray).bg(Color::DarkGray)
+                Style::default()
+                    .fg(theme.c.muted)
+                    .bg(theme.c.selection_bg)
             } else {
-                Style::default().fg(Color::DarkGray)
+                Style::default().fg(theme.c.dim)
             };
 
             // label + hint 行内右对齐：按显示宽度计算中间填充
@@ -198,8 +207,8 @@ impl SelectionPopup {
             lines.push(line);
         }
 
-        // 底部键位提示行（占 inner 最后一行，DarkGray）
-        let hint_style = Style::default().fg(Color::DarkGray);
+        // 底部键位提示行（占 inner 最后一行）
+        let hint_style = Style::default().fg(theme.c.dim);
         lines.push(Line::from(Span::styled(HINT_LINE, hint_style)));
 
         let list = Paragraph::new(lines);
@@ -311,7 +320,7 @@ mod tests {
         terminal
             .draw(|f| {
                 let anchor = Rect::new(2, 18, 56, 2);
-                popup.render(f, anchor);
+                popup.render(f, anchor, &Theme::default());
             })
             .unwrap();
         // 空列表也应渲染出标题与提示行
@@ -334,7 +343,7 @@ mod tests {
         terminal
             .draw(|f| {
                 let anchor = Rect::new(0, 18, 60, 2);
-                popup.render(f, anchor);
+                popup.render(f, anchor, &Theme::default());
             })
             .unwrap();
         let lines = buffer_lines(terminal.backend().buffer());
@@ -367,7 +376,7 @@ mod tests {
         terminal
             .draw(|f| {
                 let anchor = Rect::new(0, 22, 60, 2);
-                popup.render(f, anchor);
+                popup.render(f, anchor, &Theme::default());
             })
             .unwrap();
         let lines = buffer_lines(terminal.backend().buffer());

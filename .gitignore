@@ -8,6 +8,10 @@ Thumbs.db
 # 敏感配置（API Key / Secret）
 .env
 *.env
+w.json
+
+# 运行时配置（由 rhermes init / config save 生成，不入库）
+/config.toml
 
 # AI 辅助工具目录
 .reasonix/

@@ -63,7 +63,7 @@ debug 因帧布局不同未复现）。修复：`init_logging` 在订阅器建�
 ### 2.4 打包脚本（scripts/package_portable.ps1）
 
 产出 `dist/rhermes-portable/` + zip（exe 60MB 压缩后 ~26.5MB）：
-rhermes.exe + config.template.toml + .env.example（占位 Key）+ vendor/simple（jieba 词典）+
+rhermes.exe + .env.example（占位 Key）+ vendor/simple（jieba 词典）+
 README-PORTABLE.md（内嵌快速开始与可移动约定）。
 
 **注意**：脚本必须带 **UTF-8 BOM**，否则 Windows PowerShell 5.1 按 GBK 解析中文注释直接语法错误；

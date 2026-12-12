@@ -73,6 +73,12 @@ static REGISTRY: &[CommandEntry] = &[
         source: CommandSource::Local,
     },
     CommandEntry {
+        name: "/tools",
+        aliases: &[],
+        description: "查看工具下发规则（常驻工具与关键词分组）",
+        source: CommandSource::Local,
+    },
+    CommandEntry {
         name: "/init",
         aliases: &[],
         description: "运行初始化向导",
@@ -82,6 +88,12 @@ static REGISTRY: &[CommandEntry] = &[
         name: "/config",
         aliases: &[],
         description: "查看和修改配置（/config set <key> <value>）",
+        source: CommandSource::Local,
+    },
+    CommandEntry {
+        name: "/theme",
+        aliases: &[],
+        description: "切换 TUI 主题（list/set/new/reload/path/syntax）",
         source: CommandSource::Local,
     },
     CommandEntry {
@@ -106,6 +118,12 @@ static REGISTRY: &[CommandEntry] = &[
         name: "/clear",
         aliases: &[],
         description: "清空对话",
+        source: CommandSource::Local,
+    },
+    CommandEntry {
+        name: "/new",
+        aliases: &[],
+        description: "开始新会话（清空模型上下文、折叠账本与学习模式）",
         source: CommandSource::Local,
     },
     CommandEntry {
@@ -220,7 +238,8 @@ pub fn commands() -> &'static [CommandEntry] {
 /// 「命令 + 空格 + 参数」的臂条件一一对应；注意 /quit /clear /help 等
 /// 仅接受精确匹配，不在此列）
 const LOCAL_ARGS_COMMANDS: &[&str] = &[
-    "/note", "/笔记", "/skill", "/skills", "/config", "/回忆", "/recall", "/remember", "/plan",
+    "/note", "/笔记", "/skill", "/skills", "/config", "/theme", "/回忆", "/recall", "/remember",
+    "/plan",
 ];
 
 /// 解析输入的命令类别：
@@ -335,8 +354,9 @@ mod tests {
     #[test]
     fn test_registry_shape() {
         let cmds = commands();
-        // Local 19 + Router 5 = 24 项（/skills 是 /skill 别名，/bcp 查折叠状态）
-        assert_eq!(cmds.len(), 24);
+        // Local 22 + Router 5 = 27 项（/skills 是 /skill 别名，/bcp 查折叠状态，
+        // /tools 查工具下发规则，/new 开新会话）
+        assert_eq!(cmds.len(), 27);
         let local = cmds
             .iter()
             .filter(|e| e.source == CommandSource::Local)
@@ -345,7 +365,7 @@ mod tests {
             .iter()
             .filter(|e| e.source == CommandSource::Router)
             .count();
-        assert_eq!(local, 19);
+        assert_eq!(local, 22);
         assert_eq!(router, 5);
         for e in cmds {
             assert!(e.name.starts_with('/'), "命令名应带 / 前缀: {}", e.name);

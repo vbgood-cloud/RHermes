@@ -1,11 +1,11 @@
 {
-  "version": "0.8.6",
-  "generated": "2026-12-07",
+  "version": "0.8.7",
+  "generated": "2026-12-12",
   "totals": {
-    "files": 95,
-    "lines": 50488,
-    "pub_fns": 554,
-    "tests": 551,
+    "files": 96,
+    "lines": 55222,
+    "pub_fns": 587,
+    "tests": 653,
     "traits": [
       "Channel",
       "EventSink",
@@ -21,7 +21,7 @@
   "modules": {
     "acp": {
       "files": 4,
-      "lines": 1730,
+      "lines": 1732,
       "pub_fns": 11,
       "tests": 7,
       "traits": [],
@@ -35,9 +35,9 @@
     },
     "agent": {
       "files": 11,
-      "lines": 8637,
-      "pub_fns": 103,
-      "tests": 108,
+      "lines": 9196,
+      "pub_fns": 111,
+      "tests": 114,
       "traits": [
         "EventSink",
         "MemoryProvider"
@@ -53,9 +53,9 @@
     },
     "api": {
       "files": 1,
-      "lines": 1127,
+      "lines": 1188,
       "pub_fns": 11,
-      "tests": 9,
+      "tests": 11,
       "traits": [],
       "deps": [
         "core",
@@ -79,9 +79,9 @@
     },
     "core": {
       "files": 10,
-      "lines": 5999,
-      "pub_fns": 80,
-      "tests": 89,
+      "lines": 6428,
+      "pub_fns": 85,
+      "tests": 98,
       "traits": [],
       "deps": [
         "tui"
@@ -108,7 +108,7 @@
     },
     "init": {
       "files": 1,
-      "lines": 869,
+      "lines": 883,
       "pub_fns": 1,
       "tests": 0,
       "traits": [],
@@ -136,7 +136,7 @@
     },
     "lib": {
       "files": 1,
-      "lines": 933,
+      "lines": 950,
       "pub_fns": 3,
       "tests": 3,
       "traits": [],
@@ -181,7 +181,7 @@
     },
     "provider": {
       "files": 4,
-      "lines": 1649,
+      "lines": 1671,
       "pub_fns": 15,
       "tests": 18,
       "traits": [
@@ -208,9 +208,9 @@
     },
     "tools": {
       "files": 18,
-      "lines": 9255,
-      "pub_fns": 70,
-      "tests": 75,
+      "lines": 10684,
+      "pub_fns": 73,
+      "tests": 111,
       "traits": [
         "Tool",
         "SearchEngine"
@@ -224,10 +224,10 @@
       ]
     },
     "tui": {
-      "files": 9,
-      "lines": 6980,
-      "pub_fns": 65,
-      "tests": 120,
+      "files": 10,
+      "lines": 9181,
+      "pub_fns": 82,
+      "tests": 169,
       "traits": [],
       "deps": [
         "agent",
@@ -272,7 +272,7 @@
       "tests": 4
     },
     "acp/proxy.rs": {
-      "lines": 439,
+      "lines": 441,
       "deps": [
         "tools"
       ],
@@ -426,7 +426,7 @@
       "tests": 20
     },
     "agent/router.rs": {
-      "lines": 1304,
+      "lines": 1569,
       "deps": [
         "agent",
         "channel",
@@ -435,15 +435,15 @@
         "tools"
       ],
       "mods": [],
-      "pub_fns": 6,
+      "pub_fns": 8,
       "pub_structs": [
         "SessionRouter"
       ],
       "pub_traits": [],
-      "tests": 12
+      "tests": 15
     },
     "agent/session.rs": {
-      "lines": 2116,
+      "lines": 2410,
       "deps": [
         "agent",
         "api",
@@ -452,13 +452,14 @@
         "tools"
       ],
       "mods": [],
-      "pub_fns": 10,
+      "pub_fns": 16,
       "pub_structs": [
+        "CancelSignal",
         "SessionConfig",
         "AgentSession"
       ],
       "pub_traits": [],
-      "tests": 20
+      "tests": 23
     },
     "agent/skill.rs": {
       "lines": 1066,
@@ -492,7 +493,7 @@
       "tests": 1
     },
     "api/mod.rs": {
-      "lines": 1127,
+      "lines": 1188,
       "deps": [
         "core",
         "provider"
@@ -519,7 +520,7 @@
         "ApiError"
       ],
       "pub_traits": [],
-      "tests": 9
+      "tests": 11
     },
     "channel/manager.rs": {
       "lines": 131,
@@ -706,10 +707,10 @@
       "tests": 0
     },
     "core/config.rs": {
-      "lines": 2330,
+      "lines": 2614,
       "deps": [],
       "mods": [],
-      "pub_fns": 8,
+      "pub_fns": 9,
       "pub_structs": [
         "Config",
         "ProxyMode",
@@ -735,6 +736,9 @@
         "MemoryConfig",
         "DebugConfig",
         "DisplayConfig",
+        "UiConfig",
+        "PricingConfig",
+        "ModelPrice",
         "AgentConfig",
         "ContextConfig",
         "ConfigError",
@@ -742,7 +746,7 @@
         "KnowledgeConfig"
       ],
       "pub_traits": [],
-      "tests": 15
+      "tests": 21
     },
     "core/context.rs": {
       "lines": 2258,
@@ -780,18 +784,18 @@
       "tests": 6
     },
     "core/http_client.rs": {
-      "lines": 45,
+      "lines": 98,
       "deps": [
         "core"
       ],
       "mods": [],
-      "pub_fns": 1,
+      "pub_fns": 4,
       "pub_structs": [],
       "pub_traits": [],
       "tests": 0
     },
     "core/mod.rs": {
-      "lines": 57,
+      "lines": 59,
       "deps": [],
       "mods": [
         "archive",
@@ -810,15 +814,15 @@
       "tests": 0
     },
     "core/path.rs": {
-      "lines": 299,
+      "lines": 316,
       "deps": [],
       "mods": [],
-      "pub_fns": 14,
+      "pub_fns": 15,
       "pub_structs": [
         "PathManager"
       ],
       "pub_traits": [],
-      "tests": 7
+      "tests": 8
     },
     "core/prefix_cache.rs": {
       "lines": 136,
@@ -846,7 +850,7 @@
       "tests": 3
     },
     "core/tool_bootstrap.rs": {
-      "lines": 214,
+      "lines": 287,
       "deps": [],
       "mods": [],
       "pub_fns": 3,
@@ -854,7 +858,7 @@
         "BootstrapTool"
       ],
       "pub_traits": [],
-      "tests": 3
+      "tests": 5
     },
     "debug.rs": {
       "lines": 360,
@@ -896,7 +900,7 @@
       "tests": 0
     },
     "init.rs": {
-      "lines": 869,
+      "lines": 883,
       "deps": [
         "core"
       ],
@@ -1025,7 +1029,7 @@
       "tests": 7
     },
     "lib.rs": {
-      "lines": 933,
+      "lines": 950,
       "deps": [
         "channel",
         "core",
@@ -1282,7 +1286,7 @@
       "tests": 13
     },
     "provider/transport.rs": {
-      "lines": 512,
+      "lines": 534,
       "deps": [
         "api",
         "core"
@@ -1334,7 +1338,7 @@
       "tests": 19
     },
     "tools/builtin.rs": {
-      "lines": 3893,
+      "lines": 4523,
       "deps": [
         "api",
         "core",
@@ -1374,7 +1378,7 @@
         "McpConnectReport"
       ],
       "pub_traits": [],
-      "tests": 24
+      "tests": 40
     },
     "tools/dispatcher.rs": {
       "lines": 457,
@@ -1391,7 +1395,7 @@
       "tests": 7
     },
     "tools/liteparse.rs": {
-      "lines": 347,
+      "lines": 734,
       "deps": [
         "core",
         "tools"
@@ -1404,10 +1408,10 @@
         "CheckDocumentComplexity"
       ],
       "pub_traits": [],
-      "tests": 0
+      "tests": 10
     },
     "tools/mod.rs": {
-      "lines": 22,
+      "lines": 285,
       "deps": [],
       "mods": [
         "bcp_tools",
@@ -1420,13 +1424,15 @@
         "registry",
         "search"
       ],
-      "pub_fns": 0,
-      "pub_structs": [],
+      "pub_fns": 3,
+      "pub_structs": [
+        "ToolGroup"
+      ],
       "pub_traits": [],
-      "tests": 0
+      "tests": 5
     },
     "tools/office/excel.rs": {
-      "lines": 320,
+      "lines": 406,
       "deps": [
         "tools"
       ],
@@ -1437,10 +1443,10 @@
         "WriteExcel"
       ],
       "pub_traits": [],
-      "tests": 1
+      "tests": 4
     },
     "tools/office/mod.rs": {
-      "lines": 61,
+      "lines": 74,
       "deps": [
         "tools"
       ],
@@ -1468,7 +1474,7 @@
       "tests": 2
     },
     "tools/office/word.rs": {
-      "lines": 361,
+      "lines": 411,
       "deps": [
         "tools"
       ],
@@ -1479,7 +1485,7 @@
         "WriteDocx"
       ],
       "pub_traits": [],
-      "tests": 3
+      "tests": 5
     },
     "tools/registry.rs": {
       "lines": 503,
@@ -1626,7 +1632,7 @@
       "tests": 0
     },
     "tui/command_registry.rs": {
-      "lines": 476,
+      "lines": 496,
       "deps": [],
       "mods": [],
       "pub_fns": 3,
@@ -1639,8 +1645,10 @@
       "tests": 8
     },
     "tui/composer.rs": {
-      "lines": 680,
-      "deps": [],
+      "lines": 682,
+      "deps": [
+        "tui"
+      ],
       "mods": [],
       "pub_fns": 24,
       "pub_structs": [
@@ -1650,23 +1658,26 @@
       "tests": 20
     },
     "tui/markdown.rs": {
-      "lines": 644,
-      "deps": [],
+      "lines": 771,
+      "deps": [
+        "tui"
+      ],
       "mods": [],
-      "pub_fns": 2,
+      "pub_fns": 3,
       "pub_structs": [],
       "pub_traits": [],
-      "tests": 13
+      "tests": 17
     },
     "tui/mod.rs": {
-      "lines": 4204,
+      "lines": 5150,
       "deps": [
         "agent",
         "api",
         "channel",
         "core",
         "knowledge",
-        "tools"
+        "tools",
+        "tui"
       ],
       "mods": [
         "channel",
@@ -1676,19 +1687,21 @@
         "qrcode",
         "render_cache",
         "selection",
+        "theme",
         "transcript"
       ],
-      "pub_fns": 14,
+      "pub_fns": 17,
       "pub_structs": [
         "AppCommand",
         "Role",
         "Message",
         "Stats",
         "App",
-        "InputMode"
+        "InputMode",
+        "SelectionKind"
       ],
       "pub_traits": [],
-      "tests": 58
+      "tests": 81
     },
     "tui/qrcode.rs": {
       "lines": 99,
@@ -1700,23 +1713,25 @@
       "tests": 2
     },
     "tui/render_cache.rs": {
-      "lines": 244,
+      "lines": 288,
       "deps": [
         "tui"
       ],
       "mods": [],
-      "pub_fns": 4,
+      "pub_fns": 5,
       "pub_structs": [
         "Fingerprint",
         "RenderedMessage",
         "RenderCache"
       ],
       "pub_traits": [],
-      "tests": 9
+      "tests": 10
     },
     "tui/selection.rs": {
-      "lines": 396,
-      "deps": [],
+      "lines": 405,
+      "deps": [
+        "tui"
+      ],
       "mods": [],
       "pub_fns": 9,
       "pub_structs": [
@@ -1726,9 +1741,25 @@
       "pub_traits": [],
       "tests": 10
     },
-    "tui/transcript.rs": {
-      "lines": 139,
+    "tui/theme.rs": {
+      "lines": 1045,
       "deps": [],
+      "mods": [],
+      "pub_fns": 12,
+      "pub_structs": [
+        "ThemeMode",
+        "Palette",
+        "Theme",
+        "LoadOutcome"
+      ],
+      "pub_traits": [],
+      "tests": 21
+    },
+    "tui/transcript.rs": {
+      "lines": 147,
+      "deps": [
+        "tui"
+      ],
       "mods": [],
       "pub_fns": 6,
       "pub_structs": [

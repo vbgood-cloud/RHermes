@@ -1,11 +1,11 @@
 ﻿# RHermes Portable 打包脚本
 # 用途：把 release 构建产物 + 运行时资产打成可移动部署的 zip
-# 用法：pwsh -File scripts/package_portable.ps1 [-OutDir <dir>] [-SkipZip]
+# 用法：pwsh -File scripts/package_portable.ps1 [-ExePath <exe>] [-OutDir <dir>] [-SkipZip]
+#   -ExePath 默认 target/release/rhermes.exe；CI 用 --target 构建时显式传入
 #
 # 产物布局（zip 内）：
 #   rhermes-portable/
 #   ├── rhermes.exe            主程序（TUI/init/config/gateway/mcp/debug）
-#   ├── config.template.toml   配置模板（用户首次运行 rhermes init 生成 config.toml）
 #   ├── .env.example           API Key 模板（用户复制为 .env 并填 Key）
 #   ├── vendor/simple/         结巴分词 native 库 + 词典（记忆系统依赖）
 #   │   ├── simple.dll
@@ -17,6 +17,7 @@
 #   整个目录拷到 U 盘/其他机器均可直接运行（详见 docs/decisions/D22）。
 
 param(
+    [string]$ExePath = "target/release/rhermes.exe",
     [string]$OutDir = "dist",
     [switch]$SkipZip
 )
@@ -28,7 +29,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PackageDir = Join-Path (Join-Path $RepoRoot $OutDir) "rhermes-portable"
 
 # ---- 检查产物存在 ----
-$Exe = Join-Path $RepoRoot "target\release\rhermes.exe"
+$Exe = if ([System.IO.Path]::IsPathRooted($ExePath)) { $ExePath } else { Join-Path $RepoRoot $ExePath }
 if (-not (Test-Path $Exe)) {
     Write-Error "未找到 $Exe —— 请先运行: cargo build --release"
 }
@@ -43,7 +44,6 @@ if (Test-Path $PackageDir) { Remove-Item $PackageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null
 
 Copy-Item $Exe $PackageDir
-Copy-Item (Join-Path $RepoRoot "config.template.toml") $PackageDir
 if (Test-Path $VendorDir) {
     Copy-Item $VendorDir (Join-Path $PackageDir "vendor\simple") -Recurse
 }

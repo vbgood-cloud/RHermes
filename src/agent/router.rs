@@ -40,6 +40,12 @@ pub struct SessionRouter {
     tui_event_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::api::ApiEvent>>,
     /// volatile 层文本（时间/画像/AGENTS.md，会话创建时注入，与 TUI 本地会话对齐）
     volatile_text: String,
+    /// 取消信号（TUI Ctrl+C → 当前轮协作式退出）；Gateway 不注入
+    cancel: Option<Arc<crate::agent::CancelSignal>>,
+    /// 3.4：--resume 恢复的屏幕历史（只回填给首个 TUI 本地会话，用后即弃）
+    resume_history: Vec<crate::tui::Message>,
+    /// 待回填的会话 key（如 "tui:local"）；None 表示不再回填
+    resume_key: Option<String>,
 }
 
 /// 学习资料分块读取 + 落盘中转
@@ -52,6 +58,19 @@ pub struct SessionRouter {
 ///   data_root/knowledge/sources/<stem>/part_NNNN.md，返回文件清单，
 ///   Agent 按清单逐段 read_file，100% 覆盖全文
 const CHUNK_CHARS: usize = 20000;
+
+/// 二进制文档解析出的正文最低字符数（低于此值视为未提取到文字）
+const MIN_STUDY_CHARS: usize = 50;
+
+/// 用 pdf-extract 提取 PDF 文本（纯 Rust 实现，不依赖 pdfium 等运行时库）
+async fn extract_pdf_text(path: &str) -> Result<String, String> {
+    let path = path.to_string();
+    tokio::task::spawn_blocking(move || {
+        pdf_extract::extract_text(&path).map_err(|e| format!("pdf-extract: {e}"))
+    })
+    .await
+    .map_err(|e| format!("PDF 解析线程崩溃: {e}"))?
+}
 
 /// 二进制文档扩展名（需 parse_document 解析）
 fn is_binary_doc(ext: &str) -> bool {
@@ -163,13 +182,29 @@ async fn load_study_material(
 
     // 1) 读入：二进制走 parse_document，文本走 read_to_string
     let content = if is_binary_doc(&ext) {
-        match crate::tools::liteparse::parse_document_text(file_path).await {
-            Ok(text) => text,
+        let parsed = match crate::tools::liteparse::parse_document_text(file_path).await {
+            Ok(text) => Ok(text),
             Err(e) => {
-                // 解析失败（如 pdfium 缺失）：退回文本读取，若仍失败则报错
                 tracing::warn!("[learn] parse_document 解析 {file_path} 失败: {e}");
-                std::fs::read_to_string(file_path).unwrap_or_default()
+                // PDF 再用 pdf-extract 试一次（纯 Rust，可作为 pdfium 缺失/扫描件之外的回退）
+                if ext == "pdf" {
+                    extract_pdf_text(file_path).await
+                } else {
+                    Err(e.to_string())
+                }
             }
+        };
+
+        // 提取不到文字时明确报错，不要把空内容当成教材继续建库
+        match parsed {
+            Ok(text) if text.trim().chars().count() >= MIN_STUDY_CHARS => text,
+            Ok(_) => {
+                return Err(format!(
+                    "文档解析失败：无法从该 {} 提取文字（可能是扫描件或空白文档）。请改用纯文本或 Markdown 文件，或先做 OCR。",
+                    ext.to_uppercase()
+                ));
+            }
+            Err(e) => return Err(format!("文档解析失败：{file_path}（{e}）")),
         }
     } else {
         std::fs::read_to_string(file_path)
@@ -246,7 +281,15 @@ impl SessionRouter {
             config_path: config_path.clone(),
             tui_event_tx: None,
             volatile_text: String::new(),
+            cancel: None,
+            resume_history: Vec::new(),
+            resume_key: None,
         }
+    }
+
+    /// 注入取消信号（TUI 与 Router 共享同一份；Gateway 不注入即不可取消）
+    pub fn set_cancel_signal(&mut self, cancel: Arc<crate::agent::CancelSignal>) {
+        self.cancel = Some(cancel);
     }
 
     /// 注入 TUI 事件发送端（tui 会话经 TuiSink 直接渲染到终端）
@@ -262,9 +305,40 @@ impl SessionRouter {
         self.volatile_text = text;
     }
 
+    /// 3.4：注入 --resume 恢复的屏幕历史
+    ///
+    /// 只回填给首个 TUI 本地会话（`tui:local`）的模型上下文，回填一次后即丢弃：
+    /// 其他通道、以及 /new 之后新建的会话都不会再带上这些历史。
+    pub fn set_resume_history(&mut self, history: Vec<crate::tui::Message>) {
+        if !history.is_empty() {
+            self.resume_key = Some("tui:local".to_string());
+            self.resume_history = history;
+        }
+    }
+
     /// 路由一条入站消息到对应的 AgentSession
     pub async fn dispatch(&mut self, inbound: InboundMessage) {
         let key = format!("{}:{}", inbound.channel, inbound.chat_id);
+
+        // 1.8：新一轮开始前复位取消信号（上一轮的取消不应波及本轮）
+        if let Some(ref cancel) = self.cancel {
+            cancel.reset();
+        }
+
+        // /new：丢弃当前会话（Context / 折叠账本 / kb_mode 随 AgentSession 一起销毁），
+        // 下一条消息会重建空白会话；长期记忆与技能不受影响。
+        if matches_command(&inbound.content, "/new") {
+            let existed = self.sessions.remove(&key).is_some();
+            tracing::info!("[router] /new 重置会话 {key}（此前存在: {existed}）");
+            let reply = if existed {
+                "🆕 已开始新会话（旧会话上下文已丢弃；记忆与技能保留）"
+            } else {
+                "🆕 已开始新会话"
+            };
+            self.reply_to_channel(&inbound.channel, &inbound.chat_id, reply)
+                .await;
+            return;
+        }
 
         // 拦截斜杠命令（Gateway 模式）——边界匹配：/model 完整命中或后跟空白参数
         if matches_command(&inbound.content, "/model") {
@@ -313,9 +387,23 @@ impl SessionRouter {
                 self.debug.clone(),
             );
 
+            // 1.8：挂接取消信号（TUI Ctrl+C 可中止本轮）
+            if let Some(ref cancel) = self.cancel {
+                session.attach_cancel(cancel.subscribe());
+            }
+
             // volatile 层注入（时间/画像/项目上下文——TUI 本地会话有的，router 会话也要有）
             if !self.volatile_text.is_empty() {
                 session.append_volatile(&self.volatile_text);
+            }
+
+            // 3.4：--resume 恢复的屏幕历史回填模型上下文（仅首个 TUI 本地会话，
+            // 且必须在 append_volatile 之后灌入；超长历史由既有折叠机制处理）
+            if self.resume_key.as_deref() == Some(key.as_str()) {
+                let seeded = session.seed_history(&self.resume_history);
+                tracing::info!("[router] --resume 回填 {seeded} 条历史到模型上下文");
+                self.resume_key = None;
+                self.resume_history.clear();
             }
 
             self.sessions.insert(key.clone(), session);
@@ -1135,6 +1223,24 @@ impl SessionRouter {
 mod tests {
     use super::*;
 
+    // ---- /learn 文档读取 ----
+
+    #[tokio::test]
+    async fn test_load_study_material_rejects_unparsable_pdf() {
+        // 无法提取文字的 PDF 必须返回明确错误，而不是 Ok(空串) 继续建库
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let path = dir.path().join("scan.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n%%EOF\n").expect("写测试文件失败");
+
+        let err = load_study_material(&path.to_string_lossy(), "scan")
+            .await
+            .expect_err("应返回明确错误");
+        assert!(
+            err.contains("文档解析失败"),
+            "错误信息应说明解析失败，实际: {err}"
+        );
+    }
+
     // ---- /model 前缀 ----
 
     #[test]
@@ -1246,6 +1352,165 @@ mod tests {
         }
 
         fn set_model(&self, _model: &str) {}
+    }
+
+    /// 记录每次 chat_stream 请求消息的 Transport（空回复 + Done）
+    struct SpyTransport(Arc<std::sync::Mutex<Vec<Vec<crate::core::ApiMessage>>>>);
+
+    #[async_trait::async_trait]
+    impl Transport for SpyTransport {
+        async fn chat(
+            &self,
+            _request: crate::api::ChatRequest,
+        ) -> Result<crate::api::ChatResponse, crate::api::ApiError> {
+            Err(crate::api::ApiError::RetryExhausted)
+        }
+
+        async fn chat_stream(
+            &self,
+            request: crate::api::ChatRequest,
+            tx: tokio::sync::mpsc::UnboundedSender<crate::api::ApiEvent>,
+        ) -> Result<(), crate::api::ApiError> {
+            self.0.lock().unwrap().push(request.messages);
+            let _ = tx.send(crate::api::ApiEvent::Done);
+            Ok(())
+        }
+
+        async fn get_balance(&self) -> Result<f64, crate::api::ApiError> {
+            Ok(0.0)
+        }
+
+        fn model_name(&self) -> String {
+            "spy-model".into()
+        }
+
+        fn set_model(&self, _model: &str) {}
+    }
+
+    /// 单轮会话配置（测试用，护栏关闭）
+    fn spy_session_config() -> SessionConfig {
+        SessionConfig {
+            max_rounds: 1,
+            compress_ratio: 0.5,
+            creation_nudge_interval: 0,
+            memory_nudge_interval: 0,
+            tool_result_max_chars: 100,
+            guardrails_enabled: false,
+            guardrails_max_retries: 1,
+            guardrails_storm_window_secs: 60,
+            guardrails_storm_max_repeats: 3,
+            window_tokens: 128000,
+            nudge_ratio: 0.6,
+            hard_ratio: 0.9,
+        }
+    }
+
+    /// 挂接 SpyTransport 的 Router（无 dispatcher/memory/skill）
+    fn spy_router(
+        captured: Arc<std::sync::Mutex<Vec<Vec<crate::core::ApiMessage>>>>,
+    ) -> SessionRouter {
+        SessionRouter::new(
+            None,
+            None,
+            None,
+            Arc::new(SpyTransport(captured)),
+            Arc::new(ChannelManager::new()),
+            &spy_session_config(),
+            "test prompt".into(),
+            None,
+            std::path::PathBuf::from("Z:\\__rhermes_no_such_config__.toml"),
+        )
+    }
+
+    /// 1.7：/new 丢弃会话，下一条消息拿到空白上下文
+    #[tokio::test]
+    async fn new_command_drops_session_context() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut router = spy_router(captured.clone());
+
+        router
+            .dispatch(InboundMessage::new("test", "u1", "第一句话"))
+            .await;
+        assert_eq!(router.session_count(), 1);
+
+        router
+            .dispatch(InboundMessage::new("test", "u1", "/new"))
+            .await;
+        assert_eq!(router.session_count(), 0, "/new 应丢弃会话");
+
+        router
+            .dispatch(InboundMessage::new("test", "u1", "第二句话"))
+            .await;
+        let calls = captured.lock().unwrap();
+        let last = calls.last().expect("应有第二次模型调用");
+        assert!(
+            !last.iter().any(|m| m.content.contains("第一句话")),
+            "新会话不应带上旧对话: {last:?}"
+        );
+        assert!(
+            last.iter().any(|m| m.content.contains("第二句话")),
+            "新会话应包含新消息: {last:?}"
+        );
+    }
+
+    /// 3.4：--resume 恢复的历史回填首个 TUI 会话的模型上下文，
+    /// 且只回填一次（System 提示不上送；其他通道与 /new 之后不再回填）
+    #[tokio::test]
+    async fn resume_history_seeds_first_tui_session_once() {
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut router = spy_router(captured.clone());
+        router.set_resume_history(vec![
+            crate::tui::Message::user("上次的问题"),
+            crate::tui::Message::assistant("上次的回答"),
+            crate::tui::Message::system("📂 已恢复上一次会话"),
+        ]);
+
+        router
+            .dispatch(InboundMessage::new("tui", "local", "新问题"))
+            .await;
+        {
+            let calls = captured.lock().unwrap();
+            let last = calls.last().expect("应有模型调用");
+            let non_system: Vec<&str> = last
+                .iter()
+                .filter(|m| m.role != "system")
+                .map(|m| m.content.as_str())
+                .collect();
+            assert_eq!(
+                non_system,
+                vec!["上次的问题", "上次的回答", "新问题"],
+                "恢复的历史应按序回填，System 提示不应上送: {last:?}"
+            );
+        }
+
+        // 其他通道不应拿到 TUI 的恢复历史
+        router
+            .dispatch(InboundMessage::new("wechat", "u1", "另一通道消息"))
+            .await;
+        {
+            let calls = captured.lock().unwrap();
+            let last = calls.last().expect("应有第二次模型调用");
+            assert!(
+                !last.iter().any(|m| m.content.contains("上次的问题")),
+                "非 TUI 会话不应带恢复历史: {last:?}"
+            );
+        }
+
+        // /new 丢弃会话后不再回填（--resume 只恢复一次）
+        router
+            .dispatch(InboundMessage::new("tui", "local", "/new"))
+            .await;
+        router
+            .dispatch(InboundMessage::new("tui", "local", "第三条"))
+            .await;
+        {
+            let calls = captured.lock().unwrap();
+            let last = calls.last().expect("应有第三次模型调用");
+            assert!(
+                !last.iter().any(|m| m.content.contains("上次的问题")),
+                "回填应只发生一次，/new 后不应复活: {last:?}"
+            );
+        }
     }
 
     #[tokio::test]

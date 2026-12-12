@@ -186,11 +186,17 @@ impl Transport for DeepSeekTransport {
         let mut acc_tool_calls: std::collections::BTreeMap<i32, (String, String, String)> =
             std::collections::BTreeMap::new();
         let mut stream = response.bytes_stream();
+        // 有效数据事件计数与结束标记：用于识别「只发 keepalive 不给数据」的死流
+        let mut data_events: usize = 0;
+        let mut saw_done = false;
         // SSE chunk 解析失败计数：配合 sse_parse_failure_should_warn 限流，防止日志洪水
         let mut sse_parse_failures: u32 = 0;
 
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(ApiError::Request)?;
+            let chunk = chunk_result.map_err(|e| ApiError::StreamAborted {
+                events: data_events,
+                detail: format!("{}；model={}", e, self.model_name()),
+            })?;
             let chunk_str = String::from_utf8_lossy(&chunk);
             buffer.push_str(&chunk_str);
 
@@ -219,11 +225,13 @@ impl Transport for DeepSeekTransport {
                     if let Some(data) = line.strip_prefix("data: ") {
                         let data = data.trim();
                         if data == "[DONE]" {
+                            saw_done = true;
                             continue;
                         }
 
                         match serde_json::from_str::<StreamChunk>(data) {
                             Ok(chunk_data) => {
+                                data_events += 1;
                                 if let Some(ref usage) = chunk_data.usage {
                                     let _ = tx.send(ApiEvent::Usage(usage.clone()));
                                 }
@@ -293,6 +301,17 @@ impl Transport for DeepSeekTransport {
                     }
                 }
             }
+        }
+
+        // 连接结束但一个数据事件都没有：不再静默 Done，明确报错让用户换模型
+        if data_events == 0 && !saw_done {
+            return Err(ApiError::StreamAborted {
+                events: 0,
+                detail: format!(
+                    "SSE 连接已结束且未收到任何数据；model={}",
+                    self.model_name()
+                ),
+            });
         }
 
         // DSML 解析: 如果检测到 DSML 格式的 tool_calls，解析并追加到 acc_tool_calls

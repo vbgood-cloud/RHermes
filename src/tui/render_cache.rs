@@ -17,6 +17,7 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::tui::markdown;
+use crate::tui::theme::Theme;
 
 // ---- 缓存键 ----
 
@@ -52,6 +53,8 @@ struct CacheKey {
     width: u16,
     /// true = 纯文本快路径（流式期间用），false = Markdown 完整解析
     plain: bool,
+    /// 主题代次：切换主题后旧条目自然失效（颜色已变，不能复用）
+    theme_gen: u64,
 }
 
 /// 一条消息的渲染产物。
@@ -89,11 +92,19 @@ impl RenderCache {
     ///
     /// `content` 为空时返回空行与 1 行高度（占位，保持块间距一致）。
     /// `plain = true` 走纯文本快路径（流式期间，不做 Markdown 解析与高亮）。
-    pub fn get(&mut self, content: &str, width: u16, plain: bool) -> &RenderedMessage {
+    pub fn get(
+        &mut self,
+        content: &str,
+        width: u16,
+        plain: bool,
+        theme: &Theme,
+        theme_gen: u64,
+    ) -> &RenderedMessage {
         let key = CacheKey {
             fp: Fingerprint::of(content),
             width,
             plain,
+            theme_gen,
         };
 
         if !self.entries.contains_key(&key) {
@@ -103,9 +114,9 @@ impl RenderCache {
             let lines = if content.is_empty() {
                 Vec::new()
             } else if plain {
-                markdown::render_plain(content)
+                markdown::render_plain(content, theme)
             } else {
-                markdown::render_markdown(content)
+                markdown::render_markdown(content, theme)
             };
             // 行数测量必须与实际渲染宽度一致，否则滚动位置会漂移。
             // 用 ratatui 自带的 `Paragraph::line_count`（与真实渲染同一套 WordWrapper，
@@ -128,6 +139,12 @@ impl RenderCache {
     /// 清空缓存（切换会话 / 清屏时调用）。
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// 当前缓存条目数（仅测试断言用）
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -209,9 +226,10 @@ mod tests {
     #[test]
     fn test_cache_hit_returns_same() {
         let mut cache = RenderCache::new(4);
-        let r1 = cache.get("# 标题", 80, false);
+        let theme = Theme::default();
+        let r1 = cache.get("# 标题", 80, false, &theme, 0);
         let rows1 = r1.rows;
-        let r2 = cache.get("# 标题", 80, false);
+        let r2 = cache.get("# 标题", 80, false, &theme, 0);
         assert_eq!(rows1, r2.rows);
         assert_eq!(cache.entries.len(), 1, "相同内容+宽度应命中缓存");
     }
@@ -219,26 +237,52 @@ mod tests {
     #[test]
     fn test_cache_width_change_recomputes() {
         let mut cache = RenderCache::new(4);
+        let theme = Theme::default();
         let long = "这是一段很长的中文内容用于测试折行行为差异";
-        let wide = cache.get(long, 80, false).rows;
-        let narrow = cache.get(long, 10, false).rows;
+        let wide = cache.get(long, 80, false, &theme, 0).rows;
+        let narrow = cache.get(long, 10, false, &theme, 0).rows;
         assert!(narrow > wide, "窄宽度应产生更多行：{narrow} vs {wide}");
     }
 
     #[test]
     fn test_cache_eviction_on_overflow() {
         let mut cache = RenderCache::new(2);
-        cache.get("a", 80, false);
-        cache.get("b", 80, false);
-        cache.get("c", 80, false); // 触发清空
+        let theme = Theme::default();
+        cache.get("a", 80, false, &theme, 0);
+        cache.get("b", 80, false, &theme, 0);
+        cache.get("c", 80, false, &theme, 0); // 触发清空
         assert!(cache.entries.len() <= 2);
     }
 
     #[test]
     fn test_cache_empty_content() {
         let mut cache = RenderCache::new(4);
-        let r = cache.get("", 80, false);
+        let r = cache.get("", 80, false, &Theme::default(), 0);
         assert!(r.lines.is_empty());
         assert_eq!(r.rows, 1);
+    }
+
+    #[test]
+    fn theme_gen_change_rerenders() {
+        use ratatui::style::Color;
+
+        let mut cache = RenderCache::new(8);
+        let mut theme = Theme::default();
+        theme.c.fg = Color::Red;
+        let before = cache
+            .get("hello", 40, true, &theme, 0)
+            .lines[0]
+            .spans[0]
+            .style
+            .fg;
+        theme.c.fg = Color::Green;
+        let after = cache
+            .get("hello", 40, true, &theme, 1)
+            .lines[0]
+            .spans[0]
+            .style
+            .fg;
+        assert_eq!(before, Some(Color::Red));
+        assert_eq!(after, Some(Color::Green), "换主题代次后必须重新渲染");
     }
 }

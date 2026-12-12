@@ -272,7 +272,7 @@ pub fn default_tools() -> Vec<ToolDef> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "read_pdf".into(),
-                description: "读取 PDF 文件，返回纯文本内容".into(),
+                description: "仅提取 PDF 文字层（无 OCR、不还原版式）；文本型 PDF 需要纯文本时首选。扫描件/图片型/需要版式或截图请用 parse_document / screenshot_document。".into(),
                 parameters: serde_json::json!({"type": "object","properties": {"path": {"type": "string", "description": "PDF 文件路径"}},"required": ["path"]}),
             },
         },
@@ -601,13 +601,19 @@ impl DeepSeekClient {
         // 解析 SSE 流
         let mut buffer = String::new();
         let mut stream = response.bytes_stream();
+        // 有效数据事件计数与结束标记：用于识别「只发 keepalive 不给数据」的死流
+        let mut data_events: usize = 0;
+        let mut saw_done = false;
         // 工具调用累计器（跨 chunk 合并）
         let mut tool_acc: HashMap<i32, ToolCallData> = HashMap::new();
         // SSE chunk 解析失败计数：配合 sse_parse_failure_should_warn 限流，防止日志洪水
         let mut sse_parse_failures: u32 = 0;
 
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(ApiError::Request)?;
+            let chunk = chunk_result.map_err(|e| ApiError::StreamAborted {
+                events: data_events,
+                detail: format!("{}；model={}", e, self.config.api.model),
+            })?;
             let chunk_str = String::from_utf8_lossy(&chunk);
             buffer.push_str(&chunk_str);
 
@@ -621,6 +627,7 @@ impl DeepSeekClient {
                     if let Some(data) = line.strip_prefix("data:") {
                         let data = data.trim();
                         if data == "[DONE]" {
+                            saw_done = true;
                             // 流结束，发送剩余的工具调用
                             flush_tool_acc(&mut tool_acc, &tx);
                             continue;
@@ -629,6 +636,7 @@ impl DeepSeekClient {
                         // 解析 JSON
                         match serde_json::from_str::<StreamChunk>(data) {
                             Ok(chunk_data) => {
+                                data_events += 1;
                                 // 转发 usage（最后一个 chunk 携带）
                                 if let Some(ref usage) = chunk_data.usage {
                                     let _ = tx.send(ApiEvent::Usage(usage.clone()));
@@ -700,6 +708,17 @@ impl DeepSeekClient {
                     }
                 }
             }
+        }
+
+        // 连接结束但一个数据事件都没有：不再静默 Done，明确报错让用户换模型
+        if data_events == 0 && !saw_done {
+            return Err(ApiError::StreamAborted {
+                events: 0,
+                detail: format!(
+                    "SSE 连接已结束且未收到任何数据；model={}",
+                    self.config.api.model
+                ),
+            });
         }
 
         // 流结束，发送完成事件（以及可能残留的工具调用）
@@ -896,6 +915,13 @@ pub enum ApiError {
     Request(reqwest::Error),
     /// HTTP 状态码错误（4xx/5xx），附带响应体摘要
     HttpStatus(u16, String),
+    /// 流式响应异常中断（上游提前断开，或只发 keepalive 不给数据）
+    StreamAborted {
+        /// 已收到的有效 SSE 数据事件数（不含 keepalive / [DONE]）
+        events: usize,
+        /// 细节（底层错误 + 模型名，便于定位）
+        detail: String,
+    },
     /// 响应解析失败
     Parse(reqwest::Error),
     /// 重试耗尽
@@ -910,6 +936,9 @@ impl ApiError {
         match self {
             // 网络错误可重试
             Self::Request(_) => true,
+            // 一个数据事件都没收到 → 多为模型/上游不可用，重试同一个模型只是白等
+            // （provider 池的下一轮也未必换到能用的模型）；中途断流仍可重试
+            Self::StreamAborted { events, .. } => *events > 0,
             // 5xx、408（请求超时）、429（限流）可重试；
             // 其余 4xx（400/401/403/404…）重试无意义，直接返回
             Self::HttpStatus(status, _) => *status >= 500 || *status == 408 || *status == 429,
@@ -926,6 +955,13 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Request(e) => write!(f, "网络请求失败: {e}"),
+            Self::StreamAborted { events: 0, detail } => write!(
+                f,
+                "流式请求中断：上游未返回任何数据（{detail}）。该模型可能暂时不可用，请稍后重试或切换模型"
+            ),
+            Self::StreamAborted { events, detail } => {
+                write!(f, "流式响应中断（已收到 {events} 段数据）：{detail}")
+            }
             Self::HttpStatus(s, body) => {
                 if body.is_empty() {
                     write!(f, "HTTP {s}")
@@ -1073,6 +1109,31 @@ mod tests {
         assert!(!ApiError::HttpStatus(403, String::new()).is_retryable());
 
         assert!(!ApiError::RetryExhausted.is_retryable());
+    }
+
+    #[test]
+    fn stream_aborted_without_data_is_fatal_and_actionable() {
+        // 零数据事件 = 上游死流（只发 keepalive）：不应盲重试，提示要能指导换模型
+        let err = ApiError::StreamAborted {
+            events: 0,
+            detail: "error decoding response body；model=cjdx/DeepSeek-V4.1-Flash".into(),
+        };
+        assert!(!err.is_retryable());
+        let msg = err.to_string();
+        assert!(msg.contains("未返回任何数据"), "{msg}");
+        assert!(msg.contains("切换模型"), "{msg}");
+        assert!(msg.contains("cjdx/DeepSeek-V4.1-Flash"), "{msg}");
+    }
+
+    #[test]
+    fn stream_aborted_mid_stream_stays_retryable() {
+        // 中途断流可能是瞬态网络问题，保留重试
+        let err = ApiError::StreamAborted {
+            events: 3,
+            detail: "unexpected eof".into(),
+        };
+        assert!(err.is_retryable());
+        assert!(err.to_string().contains("已收到 3 段数据"));
     }
 
     #[test]

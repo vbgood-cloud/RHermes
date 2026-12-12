@@ -17,6 +17,27 @@ pub fn create_proxied_client(
     feature: &str,
     timeout: Duration,
 ) -> reqwest::Client {
+    build_client(proxy_config, feature, timeout, true)
+}
+
+/// web_fetch 专用客户端：关闭自动重定向
+///
+/// 重定向由调用方逐跳检查（每一跳都重新做 SSRF 校验），
+/// 避免 302 到内网地址绕过入口处的检查。
+pub fn create_fetch_client(
+    proxy_config: &ProxyConfig,
+    feature: &str,
+    timeout: Duration,
+) -> reqwest::Client {
+    build_client(proxy_config, feature, timeout, false)
+}
+
+fn build_client(
+    proxy_config: &ProxyConfig,
+    feature: &str,
+    timeout: Duration,
+    follow_redirects: bool,
+) -> reqwest::Client {
     let need_proxy = proxy_config.need_proxy(feature);
 
     // connect_timeout 限定建连阶段（含代理握手），避免代理半死不活时
@@ -45,6 +66,10 @@ pub fn create_proxied_client(
         }
     }
 
+    if !follow_redirects {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+
     builder.build().expect("创建 HTTP 客户端失败")
 }
 
@@ -57,6 +82,17 @@ pub fn create_direct_client(timeout: Duration) -> reqwest::Client {
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(10))
         .no_proxy()
+        .build()
+        .expect("创建直连 HTTP 客户端失败")
+}
+
+/// web_fetch 回退直连专用客户端：同样关闭自动重定向
+pub fn create_fetch_direct_client(timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("创建直连 HTTP 客户端失败")
 }

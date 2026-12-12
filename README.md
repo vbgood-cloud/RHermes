@@ -6,7 +6,7 @@
 
 [![Rust 2024](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.6-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
+[![Version](https://img.shields.io/badge/version-0.8.7-brightgreen.svg)](https://github.com/vbgood-cloud/RHermes)
 
 不满足于"又一个 AI 助手"。DeepSeek 前缀缓存压到极限、工具并行调度榨干 IO、自进化技能让 Agent 越长越强、Jev 判断层给高频决策降本增效——用 Rust 写的，就该零妥协。
 
@@ -24,7 +24,7 @@
 | 🔌 **统一 Plugin 系统** | Plugin trait + PluginRouter：Extism Wasm 沙盒插件（host functions 权限网关）与 SKILL.md 技能插件同一入口 |
 | 🌐 **多渠道接入** | TUI 终端 / 微信个号 / 企业微信 / Telegram 稳定可用；QQ 已收尾（仅 gateway 模式，详见「渠道成熟度」） |
 | 🦾 **Provider 高可用** | 10 类 Provider + 熔断器（连续 3 次失败 / 30s 冷却）+ 主备自动切换，全走 OpenAI 兼容协议 |
-| 🔒 **安全不是后话** | 命令黑名单 75 条（48 危险模式 + 27 链式绕过）/ 白名单 / 工作目录边界 / 配置写保护 / 内网 SSRF 防护 / Wasm 插件权限声明 |
+| 🔒 **安全不是后话** | 命令黑名单 75 条（48 危险模式 + 27 链式绕过，属**误操作防护**而非安全边界）/ 白名单 / 工作目录边界 / 配置写保护 / 内网 SSRF 防护 / Wasm 插件权限声明 |
 
 ---
 
@@ -65,7 +65,7 @@ rhermes acp
 
 # 知识库学习模式
 rhermes                         # TUI 里 /learn <文档或目录> 建库学习
-                                # /learn /stop 退出；/summary 阶段总结
+                                # /learn <文档或目录> 进入；/stop 退出；/summary 阶段总结
                                 # 复习面板自动按遗忘曲线出题
 
 # MCP 远程工具
@@ -99,7 +99,7 @@ rhermes config check            # 检查配置有没有写对
   · search_content         跨会话检索            成功率统计
   · run_command            用户画像              Curator 淘汰归档
   · web_search ──→ 多引擎降级（Bing/DDG/SearXNG/Serper/百度）
-  · web_fetch  ──→ SSRF 防护 + <untrusted> 包裹
+  · web_fetch  ──→ SSRF 防护 + <untrusted> 包裹 + 代理失效回退直连
   · delegate_task ──→ 子 Agent 独立跑
   · office: read/write_excel·docx、read_pptx
   · liteparse: parse_document / screenshot_document / check_document_complexity
@@ -110,6 +110,10 @@ rhermes config check            # 检查配置有没有写对
     ↓
 [Judge] (D18) ← Jev 判断层：高频决策走结构化判断端点，非硬依赖、失败即回退
 ```
+
+**工具下发规则**：11 个常驻工具（文件读写 / 命令 / 搜索 / 记忆 / 上下文折叠四工具等）每轮都发给模型；
+其余工具按消息关键词分组启用，例如「表格 / 成表 / excel」→ Excel 组，「文档 / 报告 / docx」→ Word 组。
+每轮界面会显示一行「本轮工具 12/37（已启用：Excel）」，`/tools` 可查看常驻清单与全部关键词。
 
 ---
 
@@ -156,8 +160,9 @@ models = ["deepseek-v4-flash"]
 [agent]
 workspace = "/your/projects"     # 文件操作只允许在这个目录下
 command_allowed_prefixes = ["git", "ls", "cat", "cargo", "python"]
-bootstrap_tools = true           # 启动预装 uv/Node.js/npm/npx 到 home/bin，并作为 run_command PATH 前缀
-# 不配白名单 = 所有命令都能跑，但不建议
+bootstrap_tools = false          # 默认 false；设为 true 才在启动时预装 uv/Node.js/npm/npx 到 home/bin（并作为 run_command PATH 前缀）
+# 白名单按命令名精确匹配，是真正的访问控制；不配白名单 = 所有命令都能跑（黑名单只是误操作防护，不是安全边界）
+# run_command 以当前用户权限执行，不局限于工作目录
 
 [jev]                            # D18 判断层（可选，纯增益）
 enabled = true
@@ -180,19 +185,21 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 
 | 指标 | 值 |
 |------|:---|
-| 版本 | **v0.8.6**（2026-12-06 发布；v0.8.4 / v0.8.5 / v0.8.6 tag 均已推送远端） |
-| 代码规模 | 95 个 `.rs` 文件（50,488 行，`src/` 目录 wc -l 口径） |
+| 版本 | **v0.8.7**（2026-12-12 发布；v0.8.4–v0.8.7 tag 均已推送远端） |
+| 代码规模 | 96 个 `.rs` 文件（55,222 行，`src/` 目录 wc -l 口径） |
 | 内置工具 | 37 个（+ 条件注册 `run_plugin`、`wasm_*`、`mcp__*`） |
-| 测试 | 实测 554 个通过（552 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
+| 测试 | 实测 655 个通过（653 lib 单测 + 2 kb_e2e 集成；另有 3 个 jev 集成测试默认 `#[ignore]`，需真实凭证） |
 | 顶层模块 | 14 个目录 + `debug.rs` / `init.rs` / `lib.rs` / `main.rs` |
 | 支持渠道 | TUI / 微信 / 企业微信 / Telegram / QQ（QQ 仅 gateway 模式） |
 | 可执行程序 | rhermes |
 | AI Provider | omniRoute / OpenAI / DeepSeek / SiliconFlow / Zhipu / Moonshot / Ollama / Groq / New API / LM Studio |
 | 搜索引擎 | 5 种（Bing / DuckDuckGo / SearXNG / Serper / 百度） |
 
-### 近期亮点（v0.7.9 → v0.8.6）
+### 近期亮点（v0.7.9 → v0.8.7）
 
-- **v0.8.6 后（未发版）**
+- **v0.8.7（2026-12-12）**
+  - **TUI 主题系统（D27）**：26 个语义颜色 token + 4 套内置预设（`default` / `light` / `nord` / `gruvbox-dark`），支持 `home/themes/*.toml` 自定义主题与 `/theme` 命令，切换即时重绘
+  - **发布前全量修复（21 项）**：路径/命令安全边界与 SSRF 逐跳校验、Ctrl+C 取消本轮、`/new` 会话重置、工具关键词下发、`--resume` 上下文回填、费用单价可配置、截图落盘、`parse_document` OCR 配置继承、`read_excel` 旧版 `.xls` 提示等
   - **MCP 工具热刷新 + resources 工具化**：`notifications/tools/list_changed` → `ToolRegistry::upsert/remove`（注册表内部可变、克隆共享），新增/删除/变更的工具无需重启即时进入 LLM tools；每个支持 `resources/list` 的 Server 自动获得 `mcp__<server>__list_resources` / `read_resource`；ACP 会话注册表改 `with_fallback(base)`，会话级 MCP 与热刷新新增工具实时可见
   - 编译告警清零（26 → 0）
 - **v0.8.6（2026-12-06）**
@@ -225,6 +232,7 @@ TYPESAFE_API_KEY=your-key        # 启用判断层才需要
 | 全局架构、分层、数据流、命令树 | [docs/architecture.md](docs/architecture.md) |
 | 单模块纵深（调度器/插件/MCP/Provider/判断层/Gateway/通道） | [docs/modules/](docs/modules/README.md) |
 | **ACP 使用教程（Zed / JetBrains / Neovim / Emacs / VS Code）** | [docs/acp-guide.md](docs/acp-guide.md) |
+| **TUI 主题（内置预设 / 自定义主题 / 26 个颜色 token）** | [docs/tui-themes.md](docs/tui-themes.md) |
 | 功能清单 | [FEATURES.md](FEATURES.md) |
 | 护栏与修复管线 | [docs/guardrails.md](docs/guardrails.md) |
 | `/learn` 知识库学习 | [docs/learn-user-guide.md](docs/learn-user-guide.md) |

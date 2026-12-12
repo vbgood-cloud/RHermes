@@ -10,7 +10,7 @@ RHermes = Reasonix + Hermes，Rust 版自进化终端 AI 编程 Agent。核心�
 
 ```bash
 cargo build --release        # release 构建
-cargo test                   # 运行全部测试（~119 个）
+cargo test                   # 运行全部测试（655 个：653 单测 + 2 集成）
 cargo test tool_name         # 运行单个测试（按名称过滤）
 cargo clippy                 # lint 检查
 cargo fmt                    # 格式化代码
@@ -36,7 +36,7 @@ rhermes config check         # 检查配置完整性
 | `agent/` | 核心大脑：AgentSession（Agent Loop）、MemorySystem、SkillEngine、SessionRouter、Curator |
 | `api/` | LLM API 客户端（OpenAI 兼容格式） |
 | `provider/` | Provider Pool + 熔断器 + 加权轮询 |
-| `tools/` | 17 个内置工具 + ToolDispatcher 并行调度 |
+| `tools/` | 37 个内置工具 + ToolDispatcher 并行调度 |
 | `tui/` | ratatui 终端 UI |
 | `channel/` | 多通道：TUI / 微信(wechat/) / 企微(wecom/) / Telegram(telegram/) |
 | `mcp/` | MCP 客户端（JSON-RPC stdio/SSE） |
