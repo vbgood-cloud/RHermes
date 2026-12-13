@@ -1523,8 +1523,13 @@ async fn ensure_host_allowed(url: &reqwest::Url) -> Result<(), String> {
         return Err(denied());
     }
 
-    // IP 字面量（含 IPv6；Url 已去掉方括号）
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+    // IP 字面量（含 IPv6）。Url::host_str 对 IPv6 保留方括号（"[::1]"），
+    // 直接 parse 会失败并落到 DNS 分支，各平台解析行为不一致
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if let Ok(ip) = bare_host.parse::<std::net::IpAddr>() {
         return if ip_is_blocked(ip) {
             Err(denied())
         } else {
@@ -1534,7 +1539,7 @@ async fn ensure_host_allowed(url: &reqwest::Url) -> Result<(), String> {
 
     // 域名：解析出全部 IP，任一落入内网即拒绝
     let port = url.port_or_known_default().unwrap_or(80);
-    let addrs = tokio::net::lookup_host((host, port))
+    let addrs = tokio::net::lookup_host((bare_host, port))
         .await
         .map_err(|e| format!("域名解析失败 '{host}': {e}"))?;
     for addr in addrs {

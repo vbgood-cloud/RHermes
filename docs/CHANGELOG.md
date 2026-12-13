@@ -26,6 +26,7 @@
   - **初始化与写入**：`rhermes init` 写 `.env` 改为合并（保留已有键与 0600 权限）；工具自动安装不再阻塞启动；`/learn` 读取空内容时明确报错而非静默空结果。
   - **其他**：API Key 输入改为掩码；补标准 MIT LICENSE 文本（版权行占位待填）；README 补充 `/learn` / `/stop` 用法。
 
+- **SSRF IPv6 字面量在 Unix 漏检（2026-12-13）**：`Url::host_str()` 对 IPv6 地址保留方括号（`[::1]`），直接 `IpAddr` 解析失败后落入 DNS 分支——Windows 把 `[::1]` 解析成回环地址后仍被拦截，Linux/macOS 则直接报“域名解析失败”，既绕过了统一的内网拦截文案，也让 CI 的 `cargo test --lib` 失败。入口先剥离方括号再按 IP 判断，`[::1]` / `[::ffff:127.0.0.1]` 等恢复稳定拦截；Windows 与 Linux 各 653 单测全绿。
 ### 变更
 - **编译告警清零（26 → 0）**：删除死代码 `OutboundMessage` / `collect_files` / `map_mcp_log_level` / `ENV_KEY_NAME` 与 TUI 未用字段，协议兼容字段（Telegram/OpenAI 流式）标注 `#[allow(dead_code)]`，子命令枚举改 `pub` 修复私有类型泄漏；测试专用 `urlencoding` 加 `cfg(test)`。
 - **文档同步**：`AGENTS.md`/`README.md` 测试计数修正为 538（536 lib + 2 集成）；D26 §8 改为 v0.8.5 留档并更新「下一步」。
