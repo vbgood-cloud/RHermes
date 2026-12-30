@@ -178,7 +178,7 @@ impl Transport for DeepSeekTransport {
         // 例如 ": x-omniroute-model=glm-4.7-flash" ": x-omniroute-latency-ms=70"
         let mut provider_meta = crate::api::ProviderMeta::default();
 
-        let mut buffer = String::new();
+        let mut decoder = SseDecoder::default();
         // DSML 格式检测: 底层模型可能用 DSML 标记返回 tool_calls
         let mut in_dsml = false;
         let mut dsml_buffer = String::new();
@@ -197,13 +197,9 @@ impl Transport for DeepSeekTransport {
                 events: data_events,
                 detail: format!("{}；model={}", e, self.model_name()),
             })?;
-            let chunk_str = String::from_utf8_lossy(&chunk);
-            buffer.push_str(&chunk_str);
+            decoder.push_bytes(&chunk);
 
-            while let Some(event_end) = buffer.find("\n\n") {
-                let event = buffer[..event_end].to_string();
-                buffer = buffer[event_end + 2..].to_string();
-
+            while let Some(event) = decoder.next_event() {
                 for line in event.lines() {
                     // OMNIRoute 注释行（": x-omniroute-xxx=yyy"）— 累积元数据
                     if let Some(rest) = line.strip_prefix(": x-omniroute-") {
@@ -473,6 +469,77 @@ fn parse_dsml_tool_calls(text: &str) -> Option<Vec<(String, String)>> {
     if calls.is_empty() { None } else { Some(calls) }
 }
 
+/// 增量 UTF-8 + SSE 事件解码器
+///
+/// 保留跨 TCP chunk 截断的不完整 UTF-8 尾部字节，避免按块 `from_utf8_lossy` 产生乱码；
+/// 同时兼容 `\n\n` 与 `\r\n\r\n` 两种 SSE 事件分隔符。
+#[derive(Default)]
+struct SseDecoder {
+    pending_utf8: Vec<u8>,
+    buffer: String,
+}
+
+impl SseDecoder {
+    fn push_bytes(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        if self.pending_utf8.is_empty() {
+            self.decode_slice(chunk);
+            return;
+        }
+        self.pending_utf8.extend_from_slice(chunk);
+        let pending = std::mem::take(&mut self.pending_utf8);
+        self.decode_slice(&pending);
+    }
+
+    fn decode_slice(&mut self, mut remaining: &[u8]) {
+        while !remaining.is_empty() {
+            match std::str::from_utf8(remaining) {
+                Ok(valid) => {
+                    self.buffer.push_str(valid);
+                    break;
+                }
+                Err(err) => {
+                    let (valid_bytes, after_valid) = remaining.split_at(err.valid_up_to());
+                    if let Ok(valid) = std::str::from_utf8(valid_bytes) {
+                        self.buffer.push_str(valid);
+                    }
+                    match err.error_len() {
+                        Some(invalid_len) => {
+                            self.buffer.push('\u{FFFD}');
+                            remaining = &after_valid[invalid_len..];
+                        }
+                        None => {
+                            self.pending_utf8.extend_from_slice(after_valid);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_event(&mut self) -> Option<String> {
+        let (event_end, delim_len) = find_sse_event_delimiter(&self.buffer)?;
+        let event = self.buffer[..event_end].to_string();
+        self.buffer.drain(..event_end + delim_len);
+        Some(event)
+    }
+}
+
+/// 查找最早出现的 SSE 事件分隔符（兼容 `\n\n` 与 `\r\n\r\n`）
+fn find_sse_event_delimiter(buf: &str) -> Option<(usize, usize)> {
+    let lf = buf.find("\n\n").map(|pos| (pos, 2));
+    let crlf = buf.find("\r\n\r\n").map(|pos| (pos, 4));
+    match (lf, crlf) {
+        (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 /// SSE chunk 解析失败日志的限流策略：前 5 条逐条记录，之后每 100 条汇总记录 1 次
 pub(crate) fn sse_parse_failure_should_warn(count: u32) -> bool {
     count <= 5 || count % 100 == 0
@@ -530,5 +597,65 @@ mod tests {
         assert!(sse_parse_failure_should_warn(100));
         assert!(!sse_parse_failure_should_warn(101));
         assert!(sse_parse_failure_should_warn(200));
+    }
+
+    #[test]
+    fn test_sse_decoder_preserves_split_chinese_utf8() {
+        let payload = r#"data: {"content":"齿面磨损"}"#;
+        let raw = format!("{payload}\n\n");
+        let bytes = raw.as_bytes();
+        for split in 1..bytes.len() {
+            let mut decoder = SseDecoder::default();
+            decoder.push_bytes(&bytes[..split]);
+            decoder.push_bytes(&bytes[split..]);
+            let event = decoder.next_event().expect("切分后应完整提取 SSE 事件");
+            assert_eq!(event, payload);
+            assert!(!event.contains('\u{FFFD}'));
+            assert!(decoder.next_event().is_none());
+        }
+    }
+
+    #[test]
+    fn test_sse_decoder_handles_4byte_emoji_byte_by_byte() {
+        let raw = "data: 🔧\n\n".as_bytes();
+        let mut decoder = SseDecoder::default();
+        for &b in raw {
+            decoder.push_bytes(&[b]);
+        }
+        assert_eq!(decoder.next_event().as_deref(), Some("data: 🔧"));
+        assert!(decoder.next_event().is_none());
+    }
+
+    #[test]
+    fn test_sse_decoder_replaces_invalid_utf8_and_keeps_split_tail() {
+        let sun = "损".as_bytes();
+        let mut chunk1 = b"data: A".to_vec();
+        chunk1.push(0xFF);
+        chunk1.extend_from_slice(&sun[..2]);
+
+        let mut chunk2 = sun[2..].to_vec();
+        chunk2.extend_from_slice(b"\n\n");
+
+        let mut decoder = SseDecoder::default();
+        decoder.push_bytes(&chunk1);
+        assert!(decoder.next_event().is_none());
+        decoder.push_bytes(&chunk2);
+        assert_eq!(decoder.next_event().as_deref(), Some("data: A\u{FFFD}损"));
+        assert!(decoder.next_event().is_none());
+    }
+
+    #[test]
+    fn test_sse_decoder_supports_crlf_and_mixed_delimiters() {
+        let mut decoder = SseDecoder::default();
+        decoder.push_bytes(b": x-omniroute-model=m\r\ndata: {\"a\":1}\r\n\r");
+        assert!(decoder.next_event().is_none());
+
+        decoder.push_bytes(b"\ndata: {\"b\":2}\n\ndata: [DONE]\r\n\r\n");
+        let first = decoder.next_event().expect("应解析出 CRLF 分隔事件");
+        let lines: Vec<&str> = first.lines().collect();
+        assert_eq!(lines, vec![": x-omniroute-model=m", r#"data: {"a":1}"#]);
+        assert_eq!(decoder.next_event().as_deref(), Some(r#"data: {"b":2}"#));
+        assert_eq!(decoder.next_event().as_deref(), Some("data: [DONE]"));
+        assert!(decoder.next_event().is_none());
     }
 }
