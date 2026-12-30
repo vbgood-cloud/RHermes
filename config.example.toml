@@ -116,6 +116,16 @@ command_require_confirm = true
 # 是否使用常驻 shell（默认 false；开启后连续命令共享 cwd/环境变量，
 # 超时或 shell 异常会自动杀掉并重建；stderr 合并进 stdout）
 persistent_shell = false
+# ── 护栏（guardrails）──
+# 工具调用护栏总开关（验证失败重试 / 重复调用抑制；默认 true）
+guardrails_enabled = true
+# 验证失败最大重试次数（默认 3）
+guardrails_max_retries = 3
+# 重复调用抑制滑动窗口大小（秒，默认 60）
+guardrails_storm_window_secs = 60
+# 窗口内允许的最大重复次数（默认 3）
+guardrails_storm_max_repeats = 3
+# 护栏说明文档见 docs/guardrails.md（文档不入此示例）
 # 启动时把 uv/Node.js 预装到 home/bin，并加入 run_command 子进程 PATH
 # 默认 false：需要联网下载，请在 rhermes init 向导里主动开启
 bootstrap_tools = false
@@ -287,6 +297,17 @@ timeout_secs = 15
 cache_size = 100
 # 缓存 TTL（秒）
 cache_ttl_secs = 600
+# 搜索引擎优先级顺序（按列表依次尝试）；可选: serper, duckduckgo, bing, baidu, searxng
+engines = ["serper", "duckduckgo", "bing", "baidu"]
+# 需要走代理的引擎名称列表（空 = 不单独代理）
+# engine_proxy = []
+# SearXNG 实例地址（自部署或公共实例；可选）
+# searxng_url = "http://localhost:8888"
+
+# ── 知识库学习配置（间隔复习 / 遗忘曲线，详见 docs/learn-spaced-review.md）──
+[knowledge]
+# 有效掌握度低于此值即触发复习（0-100，默认 60）；调大 → 更早复习
+review_floor = 60
 
 # ── LiteParse 文档解析配置 ──
 [liteparse]

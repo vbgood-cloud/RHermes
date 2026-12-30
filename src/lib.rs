@@ -77,6 +77,43 @@ pub fn log_file_path() -> std::path::PathBuf {
     PathManager::detect().exe_dir().join(LOG_FILE_NAME)
 }
 
+/// 按平台构造「用系统默认查看器打开文件」的命令（program, args）
+///
+/// - Windows：`cmd /C start "" <path>`
+/// - macOS：`open <path>`
+/// - Linux/其它 Unix：`xdg-open <path>`
+///
+/// 抽成纯函数便于单测；调用方捕获 spawn 失败并记日志（不静默失败）。
+pub(crate) fn image_viewer_command(path: &str) -> (&'static str, Vec<String>) {
+    if cfg!(target_os = "windows") {
+        (
+            "cmd",
+            vec![
+                "/C".to_string(),
+                "start".to_string(),
+                String::new(),
+                path.to_string(),
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        ("open", vec![path.to_string()])
+    } else {
+        ("xdg-open", vec![path.to_string()])
+    }
+}
+
+/// 用系统默认查看器打开文件；spawn 失败返回 Err（调用方应记录/提示，不静默吞掉）
+pub(crate) fn open_in_image_viewer(path: &str) -> std::io::Result<()> {
+    let (program, args) = image_viewer_command(path);
+    std::process::Command::new(program)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
 /// 日志输出目标模式
 ///
 /// TUI 全屏模式（ratatui + raw mode）下 **绝不能写 stderr**：终端光标停在输入框内，
@@ -408,7 +445,7 @@ async fn handle_common_command(
                 for line in crate::install_ops::plan_init_write(config_path, &data_root) {
                     println!("  {line}");
                 }
-                println!("  将创建的配置段：api / providers / request / memory / approval / hooks 等（22 段模板）");
+                println!("  将创建的配置段：api / providers / request / memory / approval / hooks 等（23 段模板）");
                 println!("  （dry-run：未做任何修改）");
             } else {
                 if let Err(e) = init::run_init() {
@@ -873,10 +910,10 @@ async fn run_code(resume: bool) {
             if let Err(e) = std::fs::write(&qr_path, &img_data) {
                 tracing::warn!("保存二维码图片失败: {e}");
             } else {
-                // 跨平台打开图片查看器
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &qr_display])
-                    .spawn();
+                // 用系统默认图片查看器打开（按平台分支：Windows cmd /C start、macOS open、Linux xdg-open）
+                if let Err(e) = open_in_image_viewer(&qr_display) {
+                    tracing::warn!("打开图片查看器失败（二维码已保存）: {e}");
+                }
                 tracing::info!("二维码已保存至: {}", qr_display);
             }
             // 在 TUI 中显示 ASCII 二维码
@@ -912,6 +949,8 @@ async fn run_code(resume: bool) {
 
     // channel_mgr 转为 Arc（供 SessionRouter 使用）
     let channel_mgr_arc = std::sync::Arc::new(channel_mgr);
+    // 退出时等待通道任务收尾用的副本（router 会拿走另一个 Arc）
+    let channel_mgr_keep = std::sync::Arc::clone(&channel_mgr_arc);
 
     // 如果已有 API Key，初始化 API 客户端
     if config.is_configured() {
@@ -1037,6 +1076,9 @@ async fn run_code(resume: bool) {
     // 运行 TUI
     let run_result = app.run().await;
 
+    // 退出前通知所有通道停止并等待后台任务退出（而不是广播后直接返回）
+    channel_mgr_keep.shutdown_and_wait().await;
+
     // 进程退出前关闭所有 MCP 连接
     crate::tools::shutdown_mcp().await;
 
@@ -1100,6 +1142,22 @@ mod tests {
 #[cfg(test)]
 mod m_tests {
     use super::*;
+
+    /// L-2：打开图片查看器按平台分支（不再把 `cmd /C start` 当「跨平台」唯一实现）
+    #[test]
+    fn test_image_viewer_command_per_platform() {
+        let (program, args) = image_viewer_command("/tmp/qr code.png");
+        if cfg!(target_os = "windows") {
+            assert_eq!(program, "cmd");
+            assert_eq!(args, vec!["/C", "start", "", "/tmp/qr code.png"]);
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(program, "open");
+            assert_eq!(args, vec!["/tmp/qr code.png"]);
+        } else {
+            assert_eq!(program, "xdg-open");
+            assert_eq!(args, vec!["/tmp/qr code.png"]);
+        }
+    }
 
     /// M-7：日志按大小轮转（超过上限 → 生成 .1，主文件被移走）
     #[test]

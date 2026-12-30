@@ -51,22 +51,22 @@
 
 | 模块 | 文件 | 行数 | 职责 | 专项文档 |
 |------|:---:|-----:|------|---------|
-| `tools/` | 34 | 18,471 | 工具注册/调度/内置实现（11 域模块）/搜索/Office/审批分级/钩子 | 本文 §六 |
-| `agent/` | 10 | 10,643 | 智能体核心 | `guardrails.md` |
-| `channel/` | 12 | 4,842 | 五渠道接入 | `modules/channel.md` · `wechat-setup.md` |
+| `tools/` | 34 | 18,586 | 工具注册/调度/内置实现（11 域模块）/搜索/Office/审批分级/钩子 | 本文 §六 |
+| `agent/` | 10 | 10,673 | 智能体核心 | `guardrails.md` |
+| `channel/` | 12 | 4,862 | 五渠道接入 | `modules/channel.md` · `wechat-setup.md` |
 | `tui/` | 16 | 9,918 | 终端界面（ratatui 0.30 + 渲染缓存，6 域模块） | 本文 §三 |
-| `core/` | 12 | 7,387 | 配置/上下文/折叠账本/路径/HTTP/缓存/归档/会话作用域/工具预装/Secrets/锁恢复 | 本文 §十 |
+| `core/` | 12 | 7,496 | 配置/上下文/折叠账本/路径/HTTP/缓存/归档/会话作用域/工具预装/Secrets/锁恢复 | 本文 §十 |
 | `knowledge/` | 5 | 2,806 | 知识库存储/图谱/Bento | `learn-*.md` 3 篇 |
 | `mcp/` | 9 | 3,489 | MCP 客户端（三传输 + 工具热刷新 + resources 工具） | `modules/mcp.md` · 本文 §七 |
 | `provider/` | 4 | 1,673 | Provider 池/熔断/粘性调度/加权轮询 | `modules/provider.md` · 本文 §五 |
 | `acp/` | 4 | 1,795 | ACP Agent 协议（stdio JSON-RPC） | `decisions/D26-acp-agent.md` |
-| 根级 | 5 | 2,984 | `lib.rs`(1124) `init.rs`(930) `install_ops.rs`(575) `debug.rs`(351) `main.rs`(4) | 本文 §十 |
-| `api/` | 1 | 1,192 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
-| `gateway/` | 3 | 1,524 | 守护进程 + 配置向导 + 分车道 | `modules/gateway.md` · 本文 §三 |
-| `plugin/` | 4 | 768 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
+| 根级 | 5 | 3,042 | `lib.rs`(1182) `init.rs`(930) `install_ops.rs`(575) `debug.rs`(351) `main.rs`(4) | 本文 §十 |
+| `api/` | 1 | 1,207 | OpenAI 兼容请求/响应/事件模型 | 本文 §五 |
+| `gateway/` | 3 | 1,550 | 守护进程 + 配置向导 + 分车道 | `modules/gateway.md` · 本文 §三 |
+| `plugin/` | 4 | 766 | 统一插件系统（Extism/SKILL.md） | `modules/plugin.md` · 本文 §七 |
 | `judge/` | 3 | 724 | Jev 判断层 | `modules/judge.md` · 本文 §四.7 |
 | `scheduler/` | 1 | 239 | cron 定时任务 | `modules/scheduler.md` · 本文 §三 |
-| **合计** | **123** | **68,455** | | |
+| **合计** | **123** | **68,826** | | |
 
 > 📂 **模块级文档**见 `docs/modules/`：`scheduler.md` · `plugin.md` · `mcp.md` · `provider.md` · `judge.md` · `gateway.md` · `channel.md`。
 
@@ -362,9 +362,9 @@ trait Plugin {
 兼容路径 `compress()`：`TAIL_BUDGET_TOKENS = 16384`（×2 转 bytes）+ `recent_msgs.len() < 20` 双约束；`MIN_RECENT_KEEP = 2`；摘要 prompt 为六段式（Goal / Decisions & rationale / Files & code / Commands & outcomes / Errors & fixes / Pending & next step）。
 token 估算 `body.len() / 2`（`INITIAL_BYTES_PER_TOKEN = 2.0`），并按 Usage 事件 EMA 校准（`USAGE_WINDOW = 20`、`RATIO_ALPHA = 0.3`，比值钳制 0.5–10.0）。
 
-### 10.2 `core/config.rs` — 22 个配置段
+### 10.2 `core/config.rs` — 23 个配置段
 
-`api` · `providers` · `request` · `jev` · `memory` · `debug` · `display` · `ui` · `pricing` · `agent` · `approval` · `hooks` · `context` · `provider_pool` · `channels` · `proxy` · `gateway` · `scheduler` · `wasm` · `mcp` · `search` · `liteparse`（模板产出 22 段；`knowledge` 在 Config 里但模板不产出）
+`api` · `providers` · `request` · `jev` · `memory` · `debug` · `display` · `ui` · `pricing` · `agent` · `approval` · `hooks` · `context` · `provider_pool` · `channels` · `proxy` · `gateway` · `scheduler` · `wasm` · `mcp` · `search` · `knowledge` · `liteparse`（模板产出 23 段）
 （另 `api_key` 走 `.env`，`#[serde(skip)]`）
 
 `.env` 约定：`{PROVIDER}_API_KEY` → `providers.{name}`；`TYPESAFE_API_KEY` → jev；另有 `SERPER_API_KEY` / `SEARCH_PROXY` / `TELEGRAM_BOT_TOKEN` / `QQ_BOT_APP_ID` / `QQ_BOT_APP_SECRET`。

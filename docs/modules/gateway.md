@@ -32,7 +32,7 @@
 6. **打印通道启动状态表**（控制台 + 日志）。
 7. **定时任务调度器**（在 `SessionRouter` **之前**初始化，避免所有权问题）：`[scheduler]` 启用且有任务时 `Scheduler::with_shared(..).start()`。
 8. **构建 `SessionRouter`**：`full_registry(&config.mcp)`（含 MCP 远程工具）→ `ToolDispatcher` → `SessionRouter`（带 `config_path`、`system_prompt`、`session_config`、`session_debug`）。
-9. **后台状态写盘**：每 **30s** 把通道状态写到 `home/channel_status.json`。
+9. **后台状态写盘**：每 **30s** 把通道状态写到 `home/channel_status.json`（经 `PathManager::resolve_runtime_path` 锚定 exe 目录与 `status` 读取端同源）。
 10. **主循环**：`while let Some(inbound) = inbound_rx.recv().await { router.dispatch(inbound) }`。
 
 ## 生命周期管理
@@ -41,7 +41,7 @@
 |--------|------|
 | `start` | 检查 PID → 写 PID → 初始化 → 阻塞跑 `inbound_rx` 循环 |
 | `stop` | 读 PID → Windows `taskkill /F /PID <pid>`、POSIX `kill -TERM <pid>`（统一走 `terminate_process()`）→ 成功则删 PID 文件；失败也删（视为 PID 过期） |
-| `status` | 检查进程存活；存活则读 `home/channel_status.json`（含 `updated_at` / 每通道 `connected`/`detail`/`msg_count`/`last_error`）；未运行则只按配置列出通道 |
+| `status` | 检查进程存活；存活则读 `home/channel_status.json`（含 `updated_at` / 每通道 `connected`/`detail`/`msg_count`/`last_error`；与写入端同走 `resolve_runtime_path`）；未运行则只按配置列出通道 |
 | `channel list` | 打印 wechat / wecom / telegram / qq 的启用状态与关键字段 |
 | `channel enable\|disable <名>` | 改 `[channels.<名>].enabled` 并 `config.save()`，**下次 `gateway start` 生效** |
 
@@ -53,6 +53,7 @@
 - **`/cancel`**：整条消息等于 `/cancel` 时只取消自己 key 的当前回合（与 `/stop` 的知识库语义无关），并回一条提示；队列中的后续消息继续处理。
 - 取消通过每 lane 的 `watch<bool>` 信号送达 runner；runner 在 `turn.run()` 外层 `select!`，**取消后仍会执行 `finish_turn`**（会话落库/折叠账本/签退不会被跳过）。
 - 队列满时通过对应通道回「排队已满，请稍后再发」，消息不再静默消失。
+- `/cancel` 识别与回复文案拆为纯函数 `is_cancel_command` / `cancel_notice`（单测覆盖）；退出路径（主循环结束 / 无 Transport 分支）走 `ChannelManager::shutdown_and_wait` 等通道任务退出后再 `shutdown_mcp`。
 
 ## 已知边界与缺陷
 

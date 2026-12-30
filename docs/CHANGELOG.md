@@ -43,6 +43,20 @@
 - **已知限制**：docx 公式（OMML）暂不支持——docx-rs 0.4.20 无数学模型，为避免新增依赖，本次不实现。
 
 ### 修复
+- **L 级收尾批次（2026-12-31，12 条）**：
+  - **L-1 HTTP 客户端构造不 panic**：`core/http_client.rs` 3 处 `expect` 已于此前改为 `try_*`（返回 `Result`）+ `create_*` 便捷版（失败记 error 退回默认客户端）；本次清掉剩余同类 `src/api/mod.rs` `DeepSeekClient::new` 的 `.expect("创建 HTTP 客户端失败")`——新增 `DeepSeekClient::try_new() -> Result<Self, String>`，`new()` 失败记 error 并退回 `reqwest::Client::new()`（不 panic）。
+  - **L-2 打开图片查看器按平台分支**：新增 `lib::image_viewer_command`（Windows `cmd /C start "" <path>`、macOS `open`、Linux/Unix `xdg-open`）与 `open_in_image_viewer`（spawn 失败返回 `Err`，调用方 warn 不静默），TUI 与 gateway 的二维码打开统一走它；新增 `test_image_viewer_command_per_platform`。
+  - **L-3 通道状态文件统一走 PathManager**：`gateway/mod.rs` 写入端（每 30s）与 `gateway status` 读取端不再手拼 `config_path.parent()/home/channel_status.json`，改用 `path_mgr.resolve_runtime_path("home/channel_status.json")`（exe 目录锚定，D22）。
+  - **L-4 Wasm 不支持热重载**：`docs/modules/plugin.md` 明确标注 `ExtismPlugin::reload()` 恒返回 `Err`（WasmPluginTool 持字节快照，需重启/重扫 `plugins/`；`skill_md` 适配器同样返回 Err）；删除 `extism_adapter.rs` 无用 `let _ = access;`，`reload()` 错误文案明确「Wasm 不支持热重载」。
+  - **L-5 技能 frontmatter description 转义**：`save_skill_to_disk` 已用 `escape_yaml_double` 转义 `"` / 换行 / 制表符 / 反斜杠并与解析侧 `unescape_yaml_double` 对称（此前已修）；本次补端到端测试 `test_frontmatter_description_survives_save_and_reload`（create 落盘 → 全文单行 → 重新加载 description 原样）。
+  - **L-6 路径边界校验不 panic**：`tools/workspace.rs::resolve_within_roots` 去掉 `current_workspace().expect("allowed_roots 非空")`，工作目录缺失时返回 `Err("工作目录未初始化，无法校验路径边界")`。
+  - **L-7 read_file 缓存 key 路径归一（L-32）**：新增 `normalize_cache_path`（`canonicalize` 解析符号链接/junction/`..`，失败退回原路径；Windows 再转小写），`cache_key_for` 与 `FileCache::invalidate` 共用同一归一化（换种写法失效/命中一致）；不破坏既有 ctime/inode 签名测试；新增 2 项测试。
+  - **L-8 常驻 shell LRU 淘汰**：`ShellSession` 新增 `last_used: Instant`（每次取用刷新），超过 `MAX_SESSIONS=8` 时用 `pick_lru_victim`/`evict_lru_if_full` 淘汰最久未用会话（此前是 HashMap 任意键）；新增 LRU 单测 2 项。
+  - **L-9 常驻 shell 杀树复用 exec**：`persistent_shell::kill_tree` 不再自己拼 `taskkill /PID /T /F` / `kill -9`，改为调用 `tools::exec::kill_process_tree(pid, true)`（`pub(crate)` 暴露，保留 Windows `/T /F` + 后代枚举兜底）。
+  - **L-10 配置模板补齐字段**：`Config::annotated_template()` 与 `config.example.toml`（同源重新生成）补 `agent.guardrails_enabled / guardrails_max_retries / guardrails_storm_window_secs / guardrails_storm_max_repeats`（附注释指向 `docs/guardrails.md`）、`[knowledge].review_floor`、`[search].engines / engine_proxy / searxng_url`；新增 2 项测试（字段存在且模板可解析 / 示例与模板逐字同源）。
+  - **L-11 退出等待通道任务**：`ChannelManager::shutdown_and_wait` 改 `&self`（tasks 包 `Mutex`，`lock_recover` 取用），TUI（`app.run()` 返回后）与 Gateway（主循环结束/无 Transport 分支退出后）调用 `shutdown_and_wait().await` 再 `shutdown_mcp`，退出前 join 通道后台任务；新增 `test_shutdown_and_wait_via_shared_arc`。
+  - **L-12 `/cancel` 纯函数化**：gateway 抽出 `is_cancel_command(content)`（整条消息 trim 后精确等于 `/cancel`）与 `cancel_notice(cancelled)`，主循环改为调用；新增 `test_cancel_command_recognition_and_notices`。
+  - 统计同步：`cargo test` 883 passed / 3 ignored（+10 单测），`src/` 123 文件 / 68,826 行；`docs/codegraph.{md,json}` 重新生成。
 - **补充复核批次（2026-12-30，9 条）**：
   - **N1** 常驻 shell：命令自带 `<` 重定向时不再追加 `< nul` / `< /dev/null`，`sort < src.txt` / `python x.py < data.json` 不再空跑。
   - **N2** 常驻 shell：命令含 `|` / `&` 链式结构时包一层再重定向（`( … ) < nul` / `{ …; } < /dev/null`），nul 只作用于外层，`sort & echo tail`、`sort | findstr` 不再吞 sentinel/挂到超时；单条命令仍直接追加（`cd` 持久语义不变，链式命令里的 `cd` 不保留已注明）。

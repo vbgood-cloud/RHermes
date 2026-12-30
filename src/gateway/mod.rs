@@ -62,6 +62,22 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     format!("{head}...")
 }
 
+/// 是否为 `/cancel` 命令：整条消息（去首尾空白后）正好等于 `/cancel`
+///
+/// 不做子串匹配——正文里提到「/cancel」不应误触发取消。
+pub(crate) fn is_cancel_command(content: &str) -> bool {
+    content.trim() == "/cancel"
+}
+
+/// `/cancel` 的回复文案：`cancelled` 为 true 表示确实取消了当前回合
+pub(crate) fn cancel_notice(cancelled: bool) -> &'static str {
+    if cancelled {
+        "🛑 已取消当前回合（队列中的后续消息会继续处理）"
+    } else {
+        "ℹ 当前没有正在执行的回合"
+    }
+}
+
 /// 进程是否存活（按 PID）。POSIX 用 `kill -0`（只探测不发送信号）。
 fn process_running(pid: &str) -> bool {
     if pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
@@ -265,9 +281,10 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
             if let Err(e) = std::fs::write(&qr_path, &img_data) {
                 tracing::warn!("保存二维码图片失败: {e}");
             } else {
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &qr_display])
-                    .spawn();
+                // 按平台打开系统默认图片查看器（Windows cmd /C start、macOS open、Linux xdg-open）
+                if let Err(e) = crate::open_in_image_viewer(&qr_display) {
+                    tracing::warn!("打开图片查看器失败（二维码已保存）: {e}");
+                }
                 println!("📱 {} 二维码已保存至: {}", ch.name(), qr_display);
                 tracing::info!("📱 {} 二维码已保存至: {}", ch.name(), qr_display);
             }
@@ -372,6 +389,8 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 
         let session_config = crate::agent::SessionConfig::from_config(&config);
         let channel_mgr_arc = Arc::new(channel_mgr);
+        // 退出时等待通道任务收尾用的副本（router 会拿走另一个 Arc）
+        let channel_mgr_keep = Arc::clone(&channel_mgr_arc);
 
         // ── 定时任务调度器（在 SessionRouter 之前初始化，避免所有权问题）──
         let _sched_handles = if config.scheduler.enabled && !config.scheduler.tasks.is_empty() {
@@ -408,11 +427,8 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
             config_path.to_path_buf(),
         );
 
-        // 定期写通道状态文件
-        let status_path = config_path
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("home/channel_status.json");
+        // 定期写通道状态文件（相对路径统一经 PathManager 锚定 exe 目录，D22 可移动性）
+        let status_path = path_mgr.resolve_runtime_path("home/channel_status.json");
         let channel_mgr_for_status = channel_mgr_arc.clone();
         let status_task = tokio::spawn(async move {
             loop {
@@ -444,13 +460,9 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 
             // /cancel：只取消自己这个 key 的当前回合（与 /stop 的知识库语义无关）。
             // 必须是整条消息正好等于 /cancel，避免误伤正文里提到这个词。
-            if inbound.content.trim() == "/cancel" {
+            if is_cancel_command(&inbound.content) {
                 let cancelled = lanes.cancel(&key);
-                let notice = if cancelled {
-                    "🛑 已取消当前回合（队列中的后续消息会继续处理）"
-                } else {
-                    "ℹ 当前没有正在执行的回合"
-                };
+                let notice = cancel_notice(cancelled);
                 if let Some(ch) = channel_mgr_arc.get(&inbound.channel) {
                     let _ = ch.send_message(&inbound.chat_id, notice).await;
                 } else {
@@ -499,6 +511,8 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
 
         // 停止状态写入任务
         status_task.abort();
+        // 退出前通知所有通道停止并等待后台任务退出（而不是广播后直接返回）
+        channel_mgr_keep.shutdown_and_wait().await;
     } else {
         tracing::warn!("Gateway: Transport 未初始化，无法处理消息");
         // 即使无 LLM 也要消费 inbound 并回错，避免 web 等通道消息静默丢失
@@ -514,6 +528,8 @@ async fn gateway_start(config_path: &Path) -> Result<(), String> {
             }
         }
         tokio::signal::ctrl_c().await.ok();
+        // 退出前通知所有通道停止并等待后台任务退出
+        channel_mgr.shutdown_and_wait().await;
     }
 
     // 进程退出前关闭所有 MCP 连接
@@ -586,11 +602,8 @@ fn gateway_status(config_path: &Path) -> Result<(), String> {
     println!("│  📁 PID 文件: {}", pid_file.display());
     println!("│  📁 日志文件: {}", log_file.display());
 
-    // 读取通道状态文件（实时）
-    let status_path = config_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("home/channel_status.json");
+    // 读取通道状态文件（实时；与写入端同源：PathManager 锚定 exe 目录）
+    let status_path = path_mgr.resolve_runtime_path("home/channel_status.json");
 
     println!("│  🔌 通道状态:");
 
@@ -820,6 +833,19 @@ mod s2_tests {
 
         // 未知通道：不 panic，只 warn
         notify_queue_full(&mgr, "nope", "chat-1").await;
+    }
+
+    /// L-12：`/cancel` 识别与回复文案拆成纯函数（整条消息精确匹配，不做子串）
+    #[test]
+    fn test_cancel_command_recognition_and_notices() {
+        assert!(is_cancel_command("/cancel"));
+        assert!(is_cancel_command("  /cancel \n"), "允许首尾空白");
+        assert!(!is_cancel_command("/cancel 现在"), "带参数不是 /cancel");
+        assert!(!is_cancel_command("请帮我 /cancel 一下"), "正文提到不触发");
+        assert!(!is_cancel_command("/cancelled"), "前缀不算");
+        assert!(!is_cancel_command("/stop"));
+        assert!(cancel_notice(true).contains("已取消"));
+        assert!(cancel_notice(false).contains("没有正在执行"));
     }
 
     /// B1：跨平台进程探测（POSIX 走 ps，Windows 走 tasklist）

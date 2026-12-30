@@ -1,6 +1,7 @@
 //! ChannelManager — 管理多个 Channel 的生命周期
 
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
@@ -21,7 +22,10 @@ pub struct ChannelManager {
     /// 关闭广播信号
     shutdown_tx: broadcast::Sender<()>,
     /// 每个 channel 的后台任务句柄（名字 + JoinHandle），便于 shutdown 时 join
-    tasks: Vec<(String, tokio::task::JoinHandle<()>)>,
+    ///
+    /// 包在 `std::sync::Mutex` 里（只在取/放句柄的瞬间持锁，不跨 await），
+    /// 这样 `shutdown_and_wait(&self)` 能通过 `Arc<ChannelManager>` 在退出路径调用。
+    tasks: Mutex<Vec<(String, tokio::task::JoinHandle<()>)>>,
 }
 
 impl ChannelManager {
@@ -34,7 +38,7 @@ impl ChannelManager {
             inbound_tx,
             inbound_rx,
             shutdown_tx,
-            tasks: Vec::new(),
+            tasks: Mutex::new(Vec::new()),
         }
     }
 
@@ -64,7 +68,7 @@ impl ChannelManager {
                     Err(e) => tracing::error!("Channel[{ch_name}] 任务异常结束: {e}"),
                 }
             });
-            self.tasks.push((ch_name.to_string(), task));
+            crate::core::lock::lock_recover(&self.tasks).push((ch_name.to_string(), task));
         }
     }
 
@@ -101,10 +105,10 @@ impl ChannelManager {
         let _ = self.shutdown_tx.send(());
     }
 
-    /// 发送关闭信号并等待所有 channel 任务退出（每个最多等 5s）
-    pub async fn shutdown_and_wait(&mut self) {
+    /// 发送关闭信号并等待所有 channel 任务退出（每个最多等 5s；`&self` 可通过 Arc 调用）
+    pub async fn shutdown_and_wait(&self) {
         let _ = self.shutdown_tx.send(());
-        let tasks = std::mem::take(&mut self.tasks);
+        let tasks = std::mem::take(&mut *crate::core::lock::lock_recover(&self.tasks));
         for (name, handle) in tasks {
             match tokio::time::timeout(std::time::Duration::from_secs(5), handle).await {
                 Ok(Ok(())) => {}
@@ -116,7 +120,7 @@ impl ChannelManager {
 
     /// 后台任务数量（测试/诊断用）
     pub fn task_count(&self) -> usize {
-        self.tasks.len()
+        crate::core::lock::lock_recover(&self.tasks).len()
     }
 
     /// 获取入站消息发送端（供外部注入消息）
@@ -209,5 +213,21 @@ mod m_tests {
         mgr.start_all();
         assert_eq!(mgr.task_count(), 0);
         mgr.shutdown_and_wait().await;
+    }
+
+    /// L-11：退出路径持 `Arc<ChannelManager>` 也能 shutdown_and_wait（&self，join 后清空句柄）
+    #[tokio::test]
+    async fn test_shutdown_and_wait_via_shared_arc() {
+        let mut mgr = ChannelManager::new();
+        mgr.register(Arc::new(DummyChannel));
+        mgr.start_all();
+        let shared = Arc::new(mgr);
+        assert_eq!(shared.task_count(), 1);
+        tokio::time::timeout(std::time::Duration::from_secs(5), shared.shutdown_and_wait())
+            .await
+            .expect("Arc 上的 shutdown_and_wait 应能在 5s 内等完任务退出");
+        assert_eq!(shared.task_count(), 0, "join 后应清空句柄");
+        // 重复调用是安全 no-op
+        shared.shutdown_and_wait().await;
     }
 }

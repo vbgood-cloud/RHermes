@@ -3,9 +3,9 @@
   "generated": "2026-12-31",
   "totals": {
     "files": 123,
-    "lines": 68455,
-    "pub_fns": 673,
-    "tests": 877,
+    "lines": 68826,
+    "pub_fns": 674,
+    "tests": 887,
     "traits": [
       "Approver",
       "Channel",
@@ -35,9 +35,9 @@
     },
     "agent": {
       "files": 10,
-      "lines": 10643,
+      "lines": 10673,
       "pub_fns": 118,
-      "tests": 136,
+      "tests": 137,
       "traits": [
         "EventSink"
       ],
@@ -52,8 +52,8 @@
     },
     "api": {
       "files": 1,
-      "lines": 1192,
-      "pub_fns": 11,
+      "lines": 1207,
+      "pub_fns": 12,
       "tests": 11,
       "traits": [],
       "deps": [
@@ -63,9 +63,9 @@
     },
     "channel": {
       "files": 12,
-      "lines": 4842,
+      "lines": 4862,
       "pub_fns": 51,
-      "tests": 36,
+      "tests": 37,
       "traits": [
         "Channel",
         "WeComStreamApi"
@@ -78,9 +78,9 @@
     },
     "core": {
       "files": 12,
-      "lines": 7387,
+      "lines": 7496,
       "pub_fns": 108,
-      "tests": 118,
+      "tests": 120,
       "traits": [],
       "deps": [
         "tui"
@@ -96,9 +96,9 @@
     },
     "gateway": {
       "files": 3,
-      "lines": 1524,
+      "lines": 1550,
       "pub_fns": 7,
-      "tests": 9,
+      "tests": 10,
       "traits": [],
       "deps": [
         "channel",
@@ -143,9 +143,9 @@
     },
     "lib": {
       "files": 1,
-      "lines": 1124,
+      "lines": 1182,
       "pub_fns": 3,
-      "tests": 4,
+      "tests": 5,
       "traits": [],
       "deps": [
         "channel",
@@ -176,7 +176,7 @@
     },
     "plugin": {
       "files": 4,
-      "lines": 768,
+      "lines": 766,
       "pub_fns": 16,
       "tests": 11,
       "traits": [
@@ -215,9 +215,9 @@
     },
     "tools": {
       "files": 34,
-      "lines": 18471,
+      "lines": 18586,
       "pub_fns": 108,
-      "tests": 246,
+      "tests": 250,
       "traits": [
         "Approver",
         "Tool",
@@ -454,7 +454,7 @@
       "tests": 28
     },
     "agent/skill.rs": {
-      "lines": 1126,
+      "lines": 1156,
       "deps": [],
       "mods": [],
       "pub_fns": 30,
@@ -466,7 +466,7 @@
         "SkillError"
       ],
       "pub_traits": [],
-      "tests": 15
+      "tests": 16
     },
     "agent/task.rs": {
       "lines": 621,
@@ -485,13 +485,13 @@
       "tests": 2
     },
     "api/mod.rs": {
-      "lines": 1192,
+      "lines": 1207,
       "deps": [
         "core",
         "provider"
       ],
       "mods": [],
-      "pub_fns": 11,
+      "pub_fns": 12,
       "pub_structs": [
         "ChatRequest",
         "ToolDef",
@@ -528,7 +528,7 @@
       "tests": 0
     },
     "channel/manager.rs": {
-      "lines": 213,
+      "lines": 233,
       "deps": [
         "channel"
       ],
@@ -538,7 +538,7 @@
         "ChannelManager"
       ],
       "pub_traits": [],
-      "tests": 2
+      "tests": 3
     },
     "channel/mod.rs": {
       "lines": 167,
@@ -716,7 +716,7 @@
       "tests": 0
     },
     "core/config.rs": {
-      "lines": 2931,
+      "lines": 3040,
       "deps": [],
       "mods": [],
       "pub_fns": 10,
@@ -758,7 +758,7 @@
         "KnowledgeConfig"
       ],
       "pub_traits": [],
-      "tests": 27
+      "tests": 29
     },
     "core/context.rs": {
       "lines": 2258,
@@ -922,7 +922,7 @@
       "tests": 6
     },
     "gateway/mod.rs": {
-      "lines": 835,
+      "lines": 861,
       "deps": [
         "channel",
         "core"
@@ -934,7 +934,7 @@
       "pub_fns": 1,
       "pub_structs": [],
       "pub_traits": [],
-      "tests": 3
+      "tests": 4
     },
     "gateway/setup.rs": {
       "lines": 276,
@@ -1088,7 +1088,7 @@
       "tests": 7
     },
     "lib.rs": {
-      "lines": 1124,
+      "lines": 1182,
       "deps": [
         "channel",
         "core",
@@ -1126,7 +1126,7 @@
         "DebugCommand"
       ],
       "pub_traits": [],
-      "tests": 4
+      "tests": 5
     },
     "main.rs": {
       "lines": 4,
@@ -1262,7 +1262,7 @@
       "tests": 2
     },
     "plugin/extism_adapter.rs": {
-      "lines": 100,
+      "lines": 98,
       "deps": [
         "tools"
       ],
@@ -1500,7 +1500,7 @@
       "tests": 4
     },
     "tools/fs.rs": {
-      "lines": 896,
+      "lines": 982,
       "deps": [
         "tools"
       ],
@@ -1514,7 +1514,7 @@
         "WriteFile"
       ],
       "pub_traits": [],
-      "tests": 3
+      "tests": 5
     },
     "tools/hooks.rs": {
       "lines": 222,
@@ -1671,7 +1671,7 @@
       "tests": 14
     },
     "tools/persistent_shell.rs": {
-      "lines": 383,
+      "lines": 409,
       "deps": [],
       "mods": [],
       "pub_fns": 4,
@@ -1680,7 +1680,7 @@
         "ShellFailure"
       ],
       "pub_traits": [],
-      "tests": 3
+      "tests": 5
     },
     "tools/registry.rs": {
       "lines": 490,
@@ -1900,7 +1900,7 @@
       "tests": 8
     },
     "tools/workspace.rs": {
-      "lines": 195,
+      "lines": 198,
       "deps": [],
       "mods": [],
       "pub_fns": 5,

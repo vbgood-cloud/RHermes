@@ -1726,6 +1726,28 @@ impl Config {
             "persistent_shell = {}\n",
             d.agent.persistent_shell
         ));
+        s.push_str("# ── 护栏（guardrails）──\n");
+        s.push_str("# 工具调用护栏总开关（验证失败重试 / 重复调用抑制；默认 true）\n");
+        s.push_str(&format!(
+            "guardrails_enabled = {}\n",
+            d.agent.guardrails_enabled
+        ));
+        s.push_str("# 验证失败最大重试次数（默认 3）\n");
+        s.push_str(&format!(
+            "guardrails_max_retries = {}\n",
+            d.agent.guardrails_max_retries
+        ));
+        s.push_str("# 重复调用抑制滑动窗口大小（秒，默认 60）\n");
+        s.push_str(&format!(
+            "guardrails_storm_window_secs = {}\n",
+            d.agent.guardrails_storm_window_secs
+        ));
+        s.push_str("# 窗口内允许的最大重复次数（默认 3）\n");
+        s.push_str(&format!(
+            "guardrails_storm_max_repeats = {}\n",
+            d.agent.guardrails_storm_max_repeats
+        ));
+        s.push_str("# 护栏说明文档见 docs/guardrails.md（文档不入此示例）\n");
         s.push_str("# 启动时把 uv/Node.js 预装到 home/bin，并加入 run_command 子进程 PATH\n");
         s.push_str("# 默认 false：需要联网下载，请在 rhermes init 向导里主动开启\n");
         s.push_str(&format!(
@@ -2020,8 +2042,43 @@ impl Config {
             d.search.cache_size
         ));
         s.push_str(&format!(
-            "# 缓存 TTL（秒）\ncache_ttl_secs = {}\n\n",
+            "# 缓存 TTL（秒）\ncache_ttl_secs = {}\n",
             d.search.cache_ttl_secs
+        ));
+        s.push_str("# 搜索引擎优先级顺序（按列表依次尝试）；可选: serper, duckduckgo, bing, baidu, searxng\n");
+        let engines: Vec<String> = d
+            .search
+            .engines
+            .iter()
+            .map(|e| format!("{:?}", e))
+            .collect();
+        s.push_str(&format!("engines = [{}]\n", engines.join(", ")));
+        s.push_str("# 需要走代理的引擎名称列表（空 = 不单独代理）\n");
+        if d.search.engine_proxy.is_empty() {
+            s.push_str("# engine_proxy = []\n");
+        } else {
+            let proxied: Vec<String> = d
+                .search
+                .engine_proxy
+                .iter()
+                .map(|e| format!("{:?}", e))
+                .collect();
+            s.push_str(&format!("engine_proxy = [{}]\n", proxied.join(", ")));
+        }
+        s.push_str("# SearXNG 实例地址（自部署或公共实例；可选）\n");
+        if let Some(ref url) = d.search.searxng_url {
+            s.push_str(&format!("searxng_url = {:?}\n\n", url));
+        } else {
+            s.push_str("# searxng_url = \"http://localhost:8888\"\n\n");
+        }
+
+        // ── 知识库学习配置（遗忘曲线）──
+        s.push_str("# ── 知识库学习配置（间隔复习 / 遗忘曲线，详见 docs/learn-spaced-review.md）──\n");
+        s.push_str("[knowledge]\n");
+        s.push_str("# 有效掌握度低于此值即触发复习（0-100，默认 60）；调大 → 更早复习\n");
+        s.push_str(&format!(
+            "review_floor = {}\n\n",
+            d.knowledge.review_floor
         ));
 
         // ── LiteParse ──
@@ -2671,6 +2728,58 @@ mod tests {
         assert_eq!(
             cfg.pricing.price_for("deepseek-v4-flash"),
             Some(ModelPrice::default())
+        );
+    }
+
+    /// L-10：模板补齐代码里已有的字段（guardrails / knowledge.review_floor / search 引擎）
+    #[test]
+    fn test_template_contains_guardrails_knowledge_and_search_fields() {
+        let template = Config::generate_annotated_template();
+        for needle in [
+            "guardrails_enabled = ",
+            "guardrails_max_retries = ",
+            "guardrails_storm_window_secs = ",
+            "guardrails_storm_max_repeats = ",
+            "docs/guardrails.md",
+            "[knowledge]",
+            "review_floor = 60",
+            "engines = [",
+            "engine_proxy",
+            "searxng_url",
+        ] {
+            assert!(template.contains(needle), "模板缺少字段: {needle}");
+        }
+        let parsed: Config = toml::from_str(&template).expect("模板必须可解析");
+        let d = Config::default();
+        assert_eq!(parsed.agent.guardrails_enabled, d.agent.guardrails_enabled);
+        assert_eq!(parsed.agent.guardrails_max_retries, d.agent.guardrails_max_retries);
+        assert_eq!(
+            parsed.agent.guardrails_storm_window_secs,
+            d.agent.guardrails_storm_window_secs
+        );
+        assert_eq!(
+            parsed.agent.guardrails_storm_max_repeats,
+            d.agent.guardrails_storm_max_repeats
+        );
+        assert_eq!(parsed.knowledge.review_floor, d.knowledge.review_floor);
+        assert_eq!(parsed.search.engines, d.search.engines);
+        assert_eq!(parsed.search.engine_proxy, d.search.engine_proxy);
+        assert_eq!(parsed.search.searxng_url, d.search.searxng_url);
+    }
+
+    /// L-10：仓库里的 `config.example.toml` 必须与 `config init` 生成的模板同源
+    /// （改了模板忘记重新生成示例时，这个测试会红）
+    #[test]
+    fn test_config_example_matches_generated_template() {
+        let template = Config::generate_annotated_template();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.example.toml");
+        let on_disk = fs::read_to_string(&path).expect("config.example.toml 应存在");
+        // 统一换行后逐字比较（Windows checkout 可能带 CRLF）
+        let norm = |s: &str| s.replace("\r\n", "\n");
+        assert_eq!(
+            norm(&on_disk),
+            norm(&template),
+            "config.example.toml 与 Config::generate_annotated_template() 不一致——请用 `rhermes config init` 重新生成"
         );
     }
 
