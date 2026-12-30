@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex as AsyncMutex;
@@ -57,6 +57,8 @@ struct ShellSession {
     nonce: String,
     /// Windows：是否已发送 `chcp 65001`（UTF-8 输出，避免 GBK 乱码）
     chcp_done: bool,
+    /// 最近一次被使用的时间（用于超过 MAX_SESSIONS 时的 LRU 淘汰）
+    last_used: Instant,
 }
 
 impl ShellSession {
@@ -87,6 +89,7 @@ impl ShellSession {
             stdout: BufReader::new(stdout),
             nonce: format!("__RHERMES_END_{:x}__", rand::random::<u64>()),
             chcp_done: false,
+            last_used: Instant::now(),
         })
     }
 
@@ -233,29 +236,27 @@ const MAX_SESSIONS: usize = 8;
 static SHELLS: LazyLock<AsyncMutex<HashMap<String, ShellSession>>> =
     LazyLock::new(|| AsyncMutex::new(HashMap::new()));
 
-/// 杀掉一个 shell 的整棵进程树
+/// 杀掉一个 shell 的整棵进程树：复用 `exec::kill_process_tree`
+/// （根仍存活：Windows `/T /F`、Unix 整组 SIGKILL；并带后代枚举兜底）
 async fn kill_tree(pid: u32) {
     if pid == 0 {
         return;
     }
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = tokio::process::Command::new("taskkill");
-        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
-        c
-    };
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = {
-        let mut c = tokio::process::Command::new("kill");
-        c.args(["-9", &format!("-{pid}")]);
-        c
-    };
-    let _ = cmd
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
+    let _ = crate::tools::exec::kill_process_tree(pid, true).await;
+}
+
+/// 从 (key, 最近使用时间) 列表里挑出最久未用的 key；空列表返回 None
+fn pick_lru_victim<'a>(entries: impl Iterator<Item = (&'a str, Instant)>) -> Option<String> {
+    entries.min_by_key(|(_, t)| *t).map(|(k, _)| k.to_string())
+}
+
+/// 当前常驻 shell 数达到上限时淘汰最久未使用的那个 key（LRU）
+fn evict_lru_if_full(guard: &mut HashMap<String, ShellSession>) {
+    if guard.len() >= MAX_SESSIONS {
+        if let Some(old) = pick_lru_victim(guard.iter().map(|(k, s)| (k.as_str(), s.last_used))) {
+            guard.remove(&old);
+        }
+    }
 }
 
 /// 在常驻 shell 里执行命令（全局串行）。
@@ -273,16 +274,14 @@ where
 {
     let mut guard = SHELLS.lock().await;
     if !guard.contains_key(key) {
-        if guard.len() >= MAX_SESSIONS {
-            // HashMap 无序，淘汰任意一个空闲会话即可；drop 触发 kill_on_drop
-            if let Some(old) = guard.keys().next().cloned() {
-                guard.remove(&old);
-            }
-        }
+        // 超上限：按最近使用时间淘汰最久未用的空闲会话（LRU）；drop 触发 kill_on_drop
+        evict_lru_if_full(&mut guard);
         let session = ShellSession::spawn(build()).map_err(ShellFailure::Io)?;
         guard.insert(key.to_string(), session);
     }
     let session = guard.get_mut(key).expect("刚插入");
+    // 每次真正使用都刷新最近使用时间，供后续 LRU 淘汰判断
+    session.last_used = Instant::now();
     let pid = session.pid();
     match session.run(command, timeout).await {
         Ok(out) => Ok(out),
@@ -379,5 +378,32 @@ mod n_tests {
         assert_eq!(stdin_policy("a && b"), StdinPolicy::Wrap);
         assert_eq!(stdin_policy("echo hi"), StdinPolicy::Append);
         assert_eq!(stdin_policy(r"cd /d C:\Windows"), StdinPolicy::Append);
+    }
+}
+
+#[cfg(test)]
+mod lru_tests {
+    use super::*;
+
+    /// L-8：超过 MAX_SESSIONS 时淘汰「最久未使用」的 key（LRU），而不是 HashMap 任意键
+    #[test]
+    fn test_pick_lru_victim_chooses_oldest() {
+        let now = Instant::now();
+        let entries = vec![
+            ("c", now + Duration::from_millis(30)),
+            ("a", now + Duration::from_millis(10)),
+            ("b", now + Duration::from_millis(20)),
+        ];
+        let victim = pick_lru_victim(entries.iter().map(|(k, t)| (*k, *t)));
+        assert_eq!(victim.as_deref(), Some("a"), "应淘汰最久未使用的 key");
+        // 空表不 panic、返回 None
+        let empty: Vec<(&str, Instant)> = Vec::new();
+        assert_eq!(pick_lru_victim(empty.into_iter()), None);
+    }
+
+    /// L-8：上限仍是 8（常量未被改动）
+    #[test]
+    fn test_max_sessions_is_eight() {
+        assert_eq!(MAX_SESSIONS, 8);
     }
 }

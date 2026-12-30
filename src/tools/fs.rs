@@ -64,13 +64,34 @@ pub(crate) struct FileCacheKey {
     created: Option<std::time::SystemTime>,
 }
 
+/// 缓存 key 用的规范化路径（L-32）
+///
+/// - 符号链接 / junction / `..`：`canonicalize` 解析到真实路径（`link → real` 共用一个 key）；
+/// - Windows 大小写不敏感：统一转小写（`C:\Foo.txt` 与 `c:\foo.txt` 同一个 key）；
+/// - 路径不存在等 `canonicalize` 失败的情况退回原路径（Windows 仍转小写）。
+fn normalize_cache_path(path: &str) -> String {
+    let resolved = std::fs::canonicalize(path)
+        .ok()
+        .and_then(|p| p.to_str().map(|s| s.to_string()))
+        .unwrap_or_else(|| path.to_string());
+    #[cfg(windows)]
+    {
+        resolved.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        resolved
+    }
+}
+
 /// 从 metadata 构造缓存 key（拿不到的细签名退回 None/0，不影响主判据）
 fn cache_key_for(path: &str, meta: &std::fs::Metadata) -> FileCacheKey {
+    let normalized = normalize_cache_path(path);
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         FileCacheKey {
-            path: path.to_string(),
+            path: normalized,
             mtime: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
             size: meta.len(),
             ctime: (meta.ctime(), meta.ctime_nsec()),
@@ -80,7 +101,7 @@ fn cache_key_for(path: &str, meta: &std::fs::Metadata) -> FileCacheKey {
     #[cfg(windows)]
     {
         FileCacheKey {
-            path: path.to_string(),
+            path: normalized,
             mtime: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
             size: meta.len(),
             created: meta.created().ok(),
@@ -89,7 +110,7 @@ fn cache_key_for(path: &str, meta: &std::fs::Metadata) -> FileCacheKey {
     #[cfg(not(any(unix, windows)))]
     {
         FileCacheKey {
-            path: path.to_string(),
+            path: normalized,
             mtime: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
             size: meta.len(),
         }
@@ -132,10 +153,12 @@ impl FileCache {
 
     /// 让某路径的所有缓存条目失效（write_file 写成功后调用）
     pub(crate) fn invalidate(&mut self, path: &str) {
+        // 与 key 同一套规范化（符号链接 / 大小写），保证换一种写法也能命中要失效的条目
+        let normalized = normalize_cache_path(path);
         let stale: Vec<FileCacheKey> = self
             .map
             .iter()
-            .filter(|(k, _)| k.path == path)
+            .filter(|(k, _)| k.path == normalized)
             .map(|(k, _)| k.clone())
             .collect();
         for key in stale {
@@ -892,5 +915,68 @@ mod s2_tests {
         let m2 = std::fs::metadata(&file).unwrap();
         let k2 = cache_key_for(file.to_str().unwrap(), &m2);
         assert_ne!(k1, k2, "改写后签名必须变化");
+    }
+
+    /// L-32：缓存 key 的路径归一（`..` 规范到同一真实路径；Windows 还要大小写归一）
+    #[test]
+    fn test_cache_key_normalizes_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let file = dir.path().join("norm.txt");
+        std::fs::write(&file, "x").unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+
+        let direct = cache_key_for(file.to_str().unwrap(), &meta);
+        // 经由 sub/.. 回到同一文件 → canonicalize 后同一个 key
+        let alt = sub.join("..").join("norm.txt");
+        let via_dotdot = cache_key_for(alt.to_str().unwrap(), &meta);
+        assert_eq!(direct, via_dotdot, "同一真实路径的不同写法应共用 key");
+
+        #[cfg(windows)]
+        {
+            // Windows 大小写不敏感：全大写路径与原始路径同一 key
+            let upper = file.to_str().unwrap().to_uppercase();
+            let k_upper = cache_key_for(&upper, &meta);
+            assert_eq!(direct, k_upper, "Windows 下大小写不同应共用 key");
+        }
+        #[cfg(not(windows))]
+        {
+            // Unix 大小写敏感：规范路径保留原始大小写
+            assert!(
+                direct.path.ends_with("norm.txt"),
+                "Unix 不应改写路径大小写: {}",
+                direct.path
+            );
+        }
+    }
+
+    /// L-32：invalidate 与 key 走同一套路径归一（换种写法也能失效）
+    #[test]
+    fn test_cache_invalidate_uses_normalized_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let file = dir.path().join("inv.txt");
+        std::fs::write(&file, "v1").unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        let k = cache_key_for(file.to_str().unwrap(), &meta);
+
+        let mut cache = FileCache::new(4, 1024);
+        cache.store(k.clone(), Arc::new("v1".to_string()));
+        assert!(cache.lookup(&k).is_some());
+
+        // 用另一条等价路径（sub/../inv.txt）失效，仍应命中该条目
+        let alt = sub.join("..").join("inv.txt");
+        cache.invalidate(alt.to_str().unwrap());
+        assert!(cache.lookup(&k).is_none(), "等价路径的 invalidate 应生效");
+
+        #[cfg(windows)]
+        {
+            cache.store(k.clone(), Arc::new("v1".to_string()));
+            let upper = file.to_str().unwrap().to_uppercase();
+            cache.invalidate(&upper);
+            assert!(cache.lookup(&k).is_none(), "大小写不同的 invalidate 应生效");
+        }
     }
 }

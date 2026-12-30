@@ -126,7 +126,7 @@ const ORPHAN_POLL_STEP: Duration = Duration::from_millis(25);
 ///   `taskkill /T` 对已死 pid 是空操作，改为**按 ParentProcessId 关系枚举后代逐个杀**。
 ///   Windows 进程退出后 PPID 仍保留原父 pid（不会像 Unix 那样被 init 收养），
 ///   所以从根 pid 出发仍能找回它遗留的后代。
-async fn kill_process_tree(pid: u32, root_alive: bool) -> bool {
+pub(crate) async fn kill_process_tree(pid: u32, root_alive: bool) -> bool {
     if pid == 0 {
         return false;
     }
