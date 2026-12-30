@@ -1,11 +1,11 @@
 {
   "version": "0.8.7",
-  "generated": "2026-12-30",
+  "generated": "2026-12-31",
   "totals": {
     "files": 123,
-    "lines": 68260,
-    "pub_fns": 669,
-    "tests": 875,
+    "lines": 68455,
+    "pub_fns": 673,
+    "tests": 877,
     "traits": [
       "Approver",
       "Channel",
@@ -35,9 +35,9 @@
     },
     "agent": {
       "files": 10,
-      "lines": 10568,
+      "lines": 10643,
       "pub_fns": 118,
-      "tests": 135,
+      "tests": 136,
       "traits": [
         "EventSink"
       ],
@@ -78,8 +78,8 @@
     },
     "core": {
       "files": 12,
-      "lines": 7331,
-      "pub_fns": 104,
+      "lines": 7387,
+      "pub_fns": 108,
       "tests": 118,
       "traits": [],
       "deps": [
@@ -96,9 +96,9 @@
     },
     "gateway": {
       "files": 3,
-      "lines": 1460,
+      "lines": 1524,
       "pub_fns": 7,
-      "tests": 8,
+      "tests": 9,
       "traits": [],
       "deps": [
         "channel",
@@ -454,7 +454,7 @@
       "tests": 28
     },
     "agent/skill.rs": {
-      "lines": 1051,
+      "lines": 1126,
       "deps": [],
       "mods": [],
       "pub_fns": 30,
@@ -466,7 +466,7 @@
         "SkillError"
       ],
       "pub_traits": [],
-      "tests": 14
+      "tests": 15
     },
     "agent/task.rs": {
       "lines": 621,
@@ -796,12 +796,12 @@
       "tests": 6
     },
     "core/http_client.rs": {
-      "lines": 98,
+      "lines": 154,
       "deps": [
         "core"
       ],
       "mods": [],
-      "pub_fns": 4,
+      "pub_fns": 8,
       "pub_structs": [],
       "pub_traits": [],
       "tests": 0
@@ -909,7 +909,7 @@
       "tests": 6
     },
     "gateway/lanes.rs": {
-      "lines": 349,
+      "lines": 413,
       "deps": [],
       "mods": [],
       "pub_fns": 5,
@@ -919,7 +919,7 @@
         "LaneHub"
       ],
       "pub_traits": [],
-      "tests": 5
+      "tests": 6
     },
     "gateway/mod.rs": {
       "lines": 835,

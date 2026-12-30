@@ -52,7 +52,12 @@ struct Lane<M> {
     tx: mpsc::Sender<M>,
     /// 取消信号：true = 请求取消当前回合；每条消息开始前复位为 false
     cancel: Arc<watch::Sender<bool>>,
+    /// 最近使用时间：容量满时按它淘汰最久未用的会话（真 LRU）
+    last_used: std::time::Instant,
 }
+
+/// lane 上限：超出时淘汰最久未使用的空闲 lane
+const MAX_SESSIONS: usize = 8;
 
 /// key → lane 的任务表
 pub struct LaneHub<M> {
@@ -113,9 +118,24 @@ where
             .unwrap_or(true);
         let mut recreated = false;
         if needs_lane {
+            // 会话上限：按 last_used 淘汰最久未用的空闲会话（不是任意一个）
+            while self.lanes.len() >= MAX_SESSIONS {
+                let Some(oldest) = self
+                    .lanes
+                    .iter()
+                    .min_by_key(|(_, lane)| lane.last_used)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                self.lanes.remove(&oldest);
+            }
             self.lanes
                 .insert(key.to_string(), self.spawn_lane(key.to_string(), runner.clone()));
             recreated = true;
+        }
+        if let Some(lane) = self.lanes.get_mut(key) {
+            lane.last_used = std::time::Instant::now();
         }
 
         let Some(lane) = self.lanes.get(key) else {
@@ -180,7 +200,11 @@ where
             }
         });
 
-        Lane { tx, cancel }
+        Lane {
+            tx,
+            cancel,
+            last_used: std::time::Instant::now(),
+        }
     }
 }
 
@@ -345,5 +369,45 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(finished.load(Ordering::SeqCst), 2, "后续消息继续处理");
         assert!(!hub.cancel("missing"), "未知 key 返回 false");
+    }
+}
+
+#[cfg(test)]
+mod lru_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// N6：容量满时淘汰最久未用的 lane（LRU），而不是任意一个
+    #[tokio::test]
+    async fn test_evicts_least_recently_used_lane() {
+        let mut hub = LaneHub::<String>::new(8, Duration::from_secs(5));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let runner = {
+            let hits = Arc::clone(&hits);
+            move |_m: String, _c: CancelToken| {
+                let hits = Arc::clone(&hits);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        };
+
+        // 填满 8 个 lane（a..h）
+        for k in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            hub.dispatch(k, "m".into(), runner.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // 让 "a" 变成最近使用：再派一条消息（touch last_used）
+        hub.dispatch("a", "m2".into(), runner.clone());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // 插入第 9 个 → 应淘汰 last_used 最旧的 "b"（而不是 "a"）
+        hub.dispatch("i", "m".into(), runner.clone());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(hub.lanes.contains_key("a"), "最近用过的 a 不该被淘汰");
+        assert!(!hub.lanes.contains_key("b"), "最久未用的 b 应被淘汰");
+        assert_eq!(hub.lanes.len(), MAX_SESSIONS);
+        let _ = hits;
     }
 }

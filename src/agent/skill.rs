@@ -250,6 +250,47 @@ fn resource_dir_path(skill_path: &Path) -> PathBuf {
 }
 
 /// 技能引擎 — 管理技能的加载、创建、执行统计和进化
+/// YAML 双引号字符串转义（description 等）：反斜杠、双引号、换行/回车/制表符
+fn escape_yaml_double(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// 与 [`escape_yaml_double`] 对称：还原 `\\ \" \n \r \t`
+fn unescape_yaml_double(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 pub struct SkillEngine {
     /// 技能目录路径
     dir: PathBuf,
@@ -659,7 +700,15 @@ impl SkillEngine {
                 let line = line.trim();
                 if let Some((key, value)) = line.split_once(':') {
                     let key = key.trim();
-                    let value = value.trim().trim_matches('"');
+                    let raw = value.trim();
+                    // 双引号包裹的值按转义规则还原（与 save_skill_to_disk 的 escape 对称）；
+                    // 未加引号的旧格式保持原样（向后兼容）
+                    let value_owned = if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+                        unescape_yaml_double(&raw[1..raw.len() - 1])
+                    } else {
+                        raw.to_string()
+                    };
+                    let value = value_owned.as_str();
 
                     match key {
                         "name" => name = value.to_string(),
@@ -747,7 +796,10 @@ impl SkillEngine {
 
         // 构建 frontmatter
         let mut fm = String::new();
-        fm.push_str(&format!("description: \"{}\"\n", skill.description));
+        fm.push_str(&format!(
+            "description: \"{}\"\n",
+            escape_yaml_double(&skill.description)
+        ));
         if let Some(ref cat) = skill.category {
             fm.push_str(&format!("category: {cat}\n"));
         }
@@ -1047,5 +1099,28 @@ model: deepseek-v4-pro
             total_duration_ms: 0,
             dir: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod m_tests {
+    use super::*;
+
+    /// 5：description 含引号/反斜杠/换行时，转义后写盘再读回应保持原样
+    #[test]
+    fn test_frontmatter_description_escape_roundtrip() {
+        let bs = char::from(92u8);
+        let q = char::from(34u8);
+        let nl = char::from(10u8);
+        let raw = format!("描述含 {q}引号{q}、反斜杠 {bs} 与{nl}换行");
+        let esc = escape_yaml_double(&raw);
+        assert!(!esc.contains(nl), "换行应被转义: {esc}");
+        assert!(esc.contains(&format!("{bs}n")), "应含字面量: {esc}");
+        assert_eq!(unescape_yaml_double(&esc), raw, "转义/还原应往返一致");
+
+        // 端到端：写出的 frontmatter 能被解析回原 description
+        let yaml = format!("---{nl}name: t{nl}description: {q}{esc}{q}{nl}---{nl}{nl}正文{nl}");
+        let parsed = SkillEngine::parse_skill_markdown(&yaml, Path::new("t.md")).unwrap();
+        assert_eq!(parsed.description, raw);
     }
 }
