@@ -136,7 +136,10 @@ pub fn resolve_within_roots(path: &str, include_data_root: bool) -> Result<PathB
     let abs = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
-        let ws = current_workspace().expect("allowed_roots 非空");
+        let ws = match current_workspace() {
+            Some(ws) => ws,
+            None => return Err("工作目录未初始化，无法校验路径边界".into()),
+        };
         Path::new(&ws).join(raw)
     };
     let resolved = lexical_normalize(&abs);

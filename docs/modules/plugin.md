@@ -1,6 +1,6 @@
 # 统一插件系统（`src/plugin/`）— P28
 
-> 4 个文件 · 777 行。`Plugin` 是比 `Tool` 更高级的抽象：带**描述符 / 来源 / 健康检查 / 热重载**。
+> 4 个文件 · 777 行。`Plugin` 是比 `Tool` 更高级的抽象：带**描述符 / 来源 / 健康检查 / 热重载**（⚠️ **Wasm 插件不支持热重载**：`reload()` 恒返回 `Err`，需重启进程或重新扫描 `plugins/`）。
 > 代码：`plugin/mod.rs`（trait + Router + 全局单例 + 加载）· `plugin/types.rs`（类型）·
 > `plugin/extism_adapter.rs`（Wasm）· `plugin/skill_md_adapter.rs`（Markdown 技能）
 > 配置：`[wasm]`（plugins_dir / max_memory / timeout_ms）
@@ -84,5 +84,5 @@ Wasm 沙盒默认参数（`WasmSandboxConfig::default()`）：`max_memory = 32 M
 
 - ⚠️ **两条 Wasm 加载路径并存**：`[wasm].enabled` 的直挂 `Tool`（`wasm_plugin.rs`）与 `PluginRouter`（`registry.toml`）**互不知晓**；同名插件可能被加载两次（一次作为工具、一次作为插件）。`max_memory`/`timeout_ms` 取自 `[wasm]` 段，两条路径共用。
 - **`run_plugin` 是唯一入口**：不加载到插件时该工具**根本不存在**，Agent 无法感知插件系统。
-- **`reload()` 基本未用**：默认实现返回 `Err`，两个适配器的热重载能力有限（见对应文件）。
+- **`reload()` 基本未用**：默认实现返回 `Err`，两个适配器的热重载能力有限（见对应文件）。**Wasm 插件不支持热重载**——`ExtismPlugin::reload()` 明确返回 `Err`（`WasmPluginTool` 持有加载时的 wasm 字节快照，重建需重新走 `load_with_access`）；更新 `.wasm` 后请重启进程或重新扫描 `plugins/`（`skill_md` 适配器的 `reload()` 同样返回 `Err`，需重建实例）。
 - **无插件级并发限制**：`parallel_safe` 只是描述符字段，是否并行由 `ToolDispatcher` 对 `run_plugin` 这一工具的判断决定。

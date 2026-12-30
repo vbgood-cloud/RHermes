@@ -519,16 +519,31 @@ pub struct DeepSeekClient {
 }
 
 impl DeepSeekClient {
-    /// 从配置创建客户端
-    pub fn new(config: Config) -> Self {
+    /// 从配置创建客户端（可失败：HTTP 客户端构造失败返回 Err，不 panic）
+    pub fn try_new(config: Config) -> Result<Self, String> {
         let timeout = Duration::from_secs(config.request.timeout_secs);
 
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .build()
-            .expect("创建 HTTP 客户端失败");
+            .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
 
-        Self { http, config }
+        Ok(Self { http, config })
+    }
+
+    /// 从配置创建客户端：HTTP 客户端构造失败时记录 error 并退回 reqwest
+    /// 默认客户端（与 `core::http_client` 的便捷版一致，不在构造上 panic）
+    pub fn new(config: Config) -> Self {
+        match Self::try_new(config.clone()) {
+            Ok(client) => client,
+            Err(e) => {
+                tracing::error!(error = %e, "创建 HTTP 客户端失败，退回默认客户端");
+                Self {
+                    http: reqwest::Client::new(),
+                    config,
+                }
+            }
+        }
     }
 
     /// 直接指定参数创建客户端

@@ -37,7 +37,6 @@ impl ExtismPlugin {
         };
         // access 通过 sidecar host.toml 生效——这里由 loader 在调用前写入约定路径不可行，
         // 因此 Wasm 侧权限统一由 loader 直接构造（见 plugin_loader.rs），本函数信任调用方。
-        let _ = access;
         let tool = WasmPluginTool::load_with_access(path, &core_cfg, access.clone())
             .map_err(PluginError::Extism)?;
         Ok(Self {
@@ -89,12 +88,11 @@ impl super::Plugin for ExtismPlugin {
     }
 
     async fn reload(&self) -> Result<(), PluginError> {
-        // 热重载 = 重新加载 .wasm（新实例由下次 execute 时创建——WasmPluginTool 每次执行
-        // 都从 wasm_bytes 新建 Plugin 实例，重载只需刷新字节）
-        let _ = &self.tool;
-        // WasmPluginTool 持有的是加载时的字节快照，真正热重载需要重建 tool
+        // Wasm 不支持热重载：WasmPluginTool 持有加载时的 wasm 字节快照，
+        // 重建 tool 需要重新走 load_with_access（权限配置/沙盒参数一起换），
+        // 当前适配器未实现——明确返回 Err，调用方需重启进程或重新扫描 plugins/。
         Err(PluginError::Config(
-            "Wasm 热重载请通过重启进程或重新扫描 plugins/ 实现".into(),
+            "Wasm 不支持热重载：请重启进程或重新扫描 plugins/ 重新加载".into(),
         ))
     }
 }

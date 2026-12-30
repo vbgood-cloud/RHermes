@@ -1123,4 +1123,34 @@ mod m_tests {
         let parsed = SkillEngine::parse_skill_markdown(&yaml, Path::new("t.md")).unwrap();
         assert_eq!(parsed.description, raw);
     }
+
+    /// 5（端到端）：create 落盘 → 重新加载引擎，description 含引号/换行/制表符/反斜杠仍原样
+    #[test]
+    fn test_frontmatter_description_survives_save_and_reload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skills_dir = tmp.path().join("skills");
+        let mut engine = SkillEngine::load(&skills_dir).unwrap();
+        let bs = char::from(92u8);
+        let q = char::from(34u8);
+        let nl = char::from(10u8);
+        let tab = char::from(9u8);
+        let raw = format!("第一行 {q}引号{q}{nl}第二行{tab}{bs}反斜杠");
+        engine
+            .create("esc-roundtrip", &raw, "正文内容", RunAs::Inline)
+            .unwrap();
+        // 写出的文件里 description 必须是单行（换行已转义）
+        let file = skill_file_path(&skills_dir, "esc-roundtrip", None);
+        let on_disk = fs::read_to_string(&file).unwrap();
+        let fm_line = on_disk
+            .lines()
+            .find(|l| l.starts_with("description:"))
+            .expect("应写出 description 行");
+        assert!(!fm_line.contains(nl), "description 必须是单行: {fm_line}");
+        assert!(fm_line.contains(&format!("{bs}n")), "换行应写成字面量: {fm_line}");
+
+        // 重新加载：解析回来的 description 与原始完全一致
+        let reloaded = SkillEngine::load(&skills_dir).unwrap();
+        let skill = reloaded.get("esc-roundtrip").expect("重新加载应找到技能");
+        assert_eq!(skill.description, raw);
+    }
 }
