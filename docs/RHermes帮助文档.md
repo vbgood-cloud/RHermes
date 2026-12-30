@@ -11,7 +11,7 @@
 > | 已修正的偏差明细 | `docs/doc-code-audit-report.md` |
 >
 > 已知与现版的主要出入举例：
-> - 规模：v0.3.0 的「54+ 文件」→ 现 **123 个 `.rs` / 68,260 行**（v0.8.7，`wc -l` 口径，权威数字见 `docs/codegraph.md`）
+> - 规模：v0.3.0 的「54+ 文件」→ 现 **123 个 `.rs` / 68,455 行**（v0.8.7，`wc -l` 口径，权威数字见 `docs/codegraph.md`）
 > - 工具：「内置工具仍为 17 个」→ 现 **39 个**（含 `kb_*` / Office / liteparse / BCP / `run_plugin`）
 > - Provider：v0.3.0 写「加权轮询」一度实为主 provider 优先；现版为 **多 Provider 平滑加权轮询 + 熔断**（`weight` 经 `[providers.<name>].weight` 可配）
 > - 本文未涵盖：`/learn` 知识库学习、Jev 判断层（D18）、Gateway 通道扩展
