@@ -806,6 +806,11 @@ mod tests {
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "/"),
             context: Arc::new(std::sync::Mutex::new(crate::core::Context::new("test"))),
+            origin: "tui".to_string(),
+            approver: None,
+            approval_gate_active: false,
+            memory_scope: crate::agent::TUI_SCOPE.to_string(),
+            incognito: false,
         });
 
         let err = crate::core::with_session_scope(scope.clone(), async {
