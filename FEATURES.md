@@ -651,7 +651,7 @@ rhermes secret remove <NAME>    # 删除密钥
 | 维度 | 数量 |
 |------|------|
 | 顶层模块 | 14 个目录 + debug.rs / lib.rs / main.rs |
-| 代码规模 | 123 个 `.rs` / 68,958 行（2027-01-01，`wc -l` 口径，见 `docs/codegraph.md`） |
+| 代码规模 | 123 个 `.rs` / 68,991 行（2027-01-01，`wc -l` 口径，见 `docs/codegraph.md`） |
 | 内置工具 | 39 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
 | 通信通道 | 5 种（TUI/微信/企微/Telegram/QQ）；QQ 官方 Bot 支持群聊 + C2C + 被动回复；Web 通道已随 v0.8.2 删除 |

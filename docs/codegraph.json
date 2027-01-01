@@ -3,7 +3,7 @@
   "generated": "2027-01-01",
   "totals": {
     "files": 123,
-    "lines": 68958,
+    "lines": 68991,
     "pub_fns": 674,
     "tests": 891,
     "traits": [
@@ -78,7 +78,7 @@
     },
     "core": {
       "files": 12,
-      "lines": 7496,
+      "lines": 7512,
       "pub_fns": 108,
       "tests": 120,
       "traits": [],
@@ -215,7 +215,7 @@
     },
     "tools": {
       "files": 34,
-      "lines": 18591,
+      "lines": 18608,
       "pub_fns": 108,
       "tests": 250,
       "traits": [
@@ -884,7 +884,7 @@
       "tests": 3
     },
     "core/tool_bootstrap.rs": {
-      "lines": 313,
+      "lines": 329,
       "deps": [],
       "mods": [],
       "pub_fns": 3,
@@ -1446,7 +1446,7 @@
       "tests": 0
     },
     "tools/builtin_tests.rs": {
-      "lines": 2668,
+      "lines": 2679,
       "deps": [
         "core",
         "tools"
@@ -1485,7 +1485,7 @@
       "tests": 17
     },
     "tools/exec.rs": {
-      "lines": 1129,
+      "lines": 1134,
       "deps": [
         "tools"
       ],
@@ -1671,7 +1671,7 @@
       "tests": 14
     },
     "tools/persistent_shell.rs": {
-      "lines": 409,
+      "lines": 410,
       "deps": [],
       "mods": [],
       "pub_fns": 4,

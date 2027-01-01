@@ -9,7 +9,7 @@
 | 指标 | 值 |
 |------|-----|
 | 源文件 | 123 |
-| 总行数 | 68,958 |
+| 总行数 | 68,991 |
 | pub fn | 674 |
 | 单元测试 | 891 |
 | 核心 trait | Approver · Channel · EventSink · McpResourceSource · Plugin · SearchEngine · Tool · Transport · WeComStreamApi |
@@ -93,10 +93,10 @@ graph TD
 
 | 模块 | 文件 | 行数 | pub fn | 测试 | traits | 依赖 |
 |------|-----:|-----:|-------:|-----:|--------|------|
-| `tools/` | 34 | 18,591 | 108 | 250 | Approver, Tool, SearchEngine | api, core, knowledge, mcp, tui |
+| `tools/` | 34 | 18,608 | 108 | 250 | Approver, Tool, SearchEngine | api, core, knowledge, mcp, tui |
 | `agent/` | 10 | 10,673 | 118 | 137 | EventSink | api, channel, core, knowledge, provider, tools |
 | `tui/` | 16 | 9,918 | 82 | 180 | — | agent, api, channel, core, knowledge, tools |
-| `core/` | 12 | 7,496 | 108 | 120 | — | tui |
+| `core/` | 12 | 7,512 | 108 | 120 | — | tui |
 | `channel/` | 12 | 4,862 | 51 | 37 | Channel, WeComStreamApi | agent, api, core |
 | `mcp/` | 9 | 3,489 | 65 | 34 | McpResourceSource | core, tools |
 | `knowledge/` | 5 | 2,806 | 42 | 38 | — | — |
@@ -151,7 +151,7 @@ graph TD
 |------|-----:|-------:|-----:|
 | `core/config.rs` | 3,040 | 10 | 29 |
 | `agent/session.rs` | 2,881 | 23 | 28 |
-| `tools/builtin_tests.rs` | 2,668 | 0 | 91 |
+| `tools/builtin_tests.rs` | 2,679 | 0 | 91 |
 | `core/context.rs` | 2,258 | 29 | 51 |
 | `agent/router.rs` | 2,235 | 12 | 22 |
 | `knowledge/store.rs` | 1,786 | 28 | 19 |
@@ -162,5 +162,5 @@ graph TD
 | `api/mod.rs` | 1,207 | 12 | 11 |
 | `lib.rs` | 1,182 | 3 | 5 |
 | `agent/skill.rs` | 1,156 | 30 | 16 |
-| `tools/exec.rs` | 1,129 | 4 | 4 |
+| `tools/exec.rs` | 1,134 | 4 | 4 |
 | `channel/wechat/mod.rs` | 1,109 | 3 | 8 |
