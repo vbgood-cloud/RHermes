@@ -1,6 +1,6 @@
 # RHermes Codegraph
 
-> 版本: v0.8.7 · 生成日期: 2026-12-31
+> 版本: v0.8.7 · 生成日期: 2027-01-01
 
 > 自动生成：`python3 docs/codegraph_gen.py`（或让 Agent 重新生成）—— **请勿手工编辑本文件**
 
@@ -9,9 +9,9 @@
 | 指标 | 值 |
 |------|-----|
 | 源文件 | 123 |
-| 总行数 | 68,826 |
+| 总行数 | 68,958 |
 | pub fn | 674 |
-| 单元测试 | 887 |
+| 单元测试 | 891 |
 | 核心 trait | Approver · Channel · EventSink · McpResourceSource · Plugin · SearchEngine · Tool · Transport · WeComStreamApi |
 
 > 「单元测试」= `src/` 内 `#[test]` / `#[tokio::test]` 属性的**静态计数**，
@@ -93,15 +93,15 @@ graph TD
 
 | 模块 | 文件 | 行数 | pub fn | 测试 | traits | 依赖 |
 |------|-----:|-----:|-------:|-----:|--------|------|
-| `tools/` | 34 | 18,586 | 108 | 250 | Approver, Tool, SearchEngine | api, core, knowledge, mcp, tui |
+| `tools/` | 34 | 18,591 | 108 | 250 | Approver, Tool, SearchEngine | api, core, knowledge, mcp, tui |
 | `agent/` | 10 | 10,673 | 118 | 137 | EventSink | api, channel, core, knowledge, provider, tools |
 | `tui/` | 16 | 9,918 | 82 | 180 | — | agent, api, channel, core, knowledge, tools |
 | `core/` | 12 | 7,496 | 108 | 120 | — | tui |
 | `channel/` | 12 | 4,862 | 51 | 37 | Channel, WeComStreamApi | agent, api, core |
 | `mcp/` | 9 | 3,489 | 65 | 34 | McpResourceSource | core, tools |
 | `knowledge/` | 5 | 2,806 | 42 | 38 | — | — |
+| `provider/` | 4 | 1,800 | 15 | 22 | Transport | api, core |
 | `acp/` | 4 | 1,795 | 11 | 8 | — | agent, api, core, mcp, tools |
-| `provider/` | 4 | 1,673 | 15 | 18 | Transport | api, core |
 | `gateway/` | 3 | 1,550 | 7 | 10 | — | channel, core |
 | `api/` | 1 | 1,207 | 12 | 11 | — | core, provider |
 | `lib/` | 1 | 1,182 | 3 | 5 | — | channel, core, tui |
@@ -134,8 +134,8 @@ graph TD
 - **channel/**: `ChannelError`, `ChannelManager`, `ChannelStatus`, `ChannelState`, `QqApi`, `QqError`, `GroupMessage`, `GroupAuthor`, `C2cMessage`, `C2cAuthor` (+17)
 - **mcp/**: `McpLogLevel`, `McpToolInfo`, `McpResourceInfo`, `McpAdapter`, `McpAdapterManager`, `McpServerState`, `McpSseTransport`, `McpDirectTransport`, `McpTransportWrapper`, `McpRemoteTool` (+4)
 - **knowledge/**: `NodeIn`, `EdgeIn`, `NodeRow`, `EdgeRow`, `GraphSnapshot`, `NextNode`, `KbStats`, `KbExport`, `TopicOut`, `GraphOut` (+7)
-- **acp/**: `SessionMcp`, `PermissionGate`, `FsReadProxy`, `FsWriteProxy`, `TermProxy`, `ClientCaps`, `AcpSink`
 - **provider/**: `ProviderPool`, `DeepSeekTransport`
+- **acp/**: `SessionMcp`, `PermissionGate`, `FsReadProxy`, `FsWriteProxy`, `TermProxy`, `ClientCaps`, `AcpSink`
 - **gateway/**: `DispatchOutcome`, `CancelToken`, `LaneHub`
 - **api/**: `ChatRequest`, `ToolDef`, `ToolFunction`, `ChatResponse`, `Choice`, `ResponseMessage`, `ResponseToolCall`, `ResponseToolFunction`, `Usage`, `StreamEvent` (+7)
 - **lib/**: `LogMode`, `Cli`, `CommonCommands`, `SecretCommand`, `ConfigCommand`, `McpCommand`, `GatewayCommand`, `GatewayChannelCommand`, `DebugCommand`

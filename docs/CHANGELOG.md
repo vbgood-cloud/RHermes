@@ -43,6 +43,8 @@
 - **已知限制**：docx 公式（OMML）暂不支持——docx-rs 0.4.20 无数学模型，为避免新增依赖，本次不实现。
 
 ### 修复
+- **PR #5 合入：流式 SSE 跨包 UTF-8 乱码与 CRLF 分隔（2027-01-01，rebase 合并为 `91d8f53`）**：`provider/transport.rs` 的 `chat_stream` 原来每个 TCP chunk 直接 `String::from_utf8_lossy` 再拼 buffer，中文字符（3 字节）被分包截断时前后各出一个 `U+FFFD`（实测「磨损」→「磨」）；且只认 `"\n\n"` 事件分隔。现改为零依赖 `SseDecoder`（不完整 UTF-8 尾部暂存到下一 chunk 再解码，真正非法字节替换为单个 `U+FFFD`）+ `find_sse_event_delimiter`（同时识别 `\n\n` 与 `\r\n\r\n`，取最早出现者），新增 4 条单测（逐字节切分中文 / 4 字节 emoji / 非法字节+截断尾部 / CRLF 混合分隔）。`cargo test` 883 → 889 passed（887 lib + 2 集成）。
+- **`#[cfg(unix)]` 测试编译修复（2027-01-01 `6f4267e`）**：`tools/liteparse.rs` 的 `test_screenshot_document_symlink_target_not_followed` 里 `SessionScope` 字面量缺 `origin / approver / approval_gate_active / memory_scope / incognito` 五个字段——该测试在 `#[cfg(unix)]` 下，Windows 从不编译所以本地 `cargo test` 全绿，但 Linux/macOS 上 `cargo test` 直接编译失败（PR #5 报告）。现已补全五行。
 - **L 级收尾批次（2026-12-31，12 条）**：
   - **L-1 HTTP 客户端构造不 panic**：`core/http_client.rs` 3 处 `expect` 已于此前改为 `try_*`（返回 `Result`）+ `create_*` 便捷版（失败记 error 退回默认客户端）；本次清掉剩余同类 `src/api/mod.rs` `DeepSeekClient::new` 的 `.expect("创建 HTTP 客户端失败")`——新增 `DeepSeekClient::try_new() -> Result<Self, String>`，`new()` 失败记 error 并退回 `reqwest::Client::new()`（不 panic）。
   - **L-2 打开图片查看器按平台分支**：新增 `lib::image_viewer_command`（Windows `cmd /C start "" <path>`、macOS `open`、Linux/Unix `xdg-open`）与 `open_in_image_viewer`（spawn 失败返回 `Err`，调用方 warn 不静默），TUI 与 gateway 的二维码打开统一走它；新增 `test_image_viewer_command_per_platform`。

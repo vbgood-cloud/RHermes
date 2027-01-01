@@ -1,11 +1,11 @@
 {
   "version": "0.8.7",
-  "generated": "2026-12-31",
+  "generated": "2027-01-01",
   "totals": {
     "files": 123,
-    "lines": 68826,
+    "lines": 68958,
     "pub_fns": 674,
-    "tests": 887,
+    "tests": 891,
     "traits": [
       "Approver",
       "Channel",
@@ -188,9 +188,9 @@
     },
     "provider": {
       "files": 4,
-      "lines": 1673,
+      "lines": 1800,
       "pub_fns": 15,
-      "tests": 18,
+      "tests": 22,
       "traits": [
         "Transport"
       ],
@@ -215,7 +215,7 @@
     },
     "tools": {
       "files": 34,
-      "lines": 18586,
+      "lines": 18591,
       "pub_fns": 108,
       "tests": 250,
       "traits": [
@@ -1363,7 +1363,7 @@
       "tests": 13
     },
     "provider/transport.rs": {
-      "lines": 534,
+      "lines": 661,
       "deps": [
         "api",
         "core"
@@ -1376,7 +1376,7 @@
       "pub_traits": [
         "Transport"
       ],
-      "tests": 3
+      "tests": 7
     },
     "scheduler/mod.rs": {
       "lines": 239,
@@ -1549,7 +1549,7 @@
       "tests": 0
     },
     "tools/liteparse.rs": {
-      "lines": 857,
+      "lines": 862,
       "deps": [
         "core",
         "tools"

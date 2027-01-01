@@ -651,12 +651,12 @@ rhermes secret remove <NAME>    # 删除密钥
 | 维度 | 数量 |
 |------|------|
 | 顶层模块 | 14 个目录 + debug.rs / lib.rs / main.rs |
-| 代码规模 | 123 个 `.rs` / 68,826 行（2026-12-31，`wc -l` 口径，见 `docs/codegraph.md`） |
+| 代码规模 | 123 个 `.rs` / 68,958 行（2027-01-01，`wc -l` 口径，见 `docs/codegraph.md`） |
 | 内置工具 | 39 个（另 `run_plugin` 条件注册、`wasm_*`、`mcp__*` 动态） |
 | 搜索引擎 | 5 种（Bing/DuckDuckGo/SearXNG/Serper/百度） |
 | 通信通道 | 5 种（TUI/微信/企微/Telegram/QQ）；QQ 官方 Bot 支持群聊 + C2C + 被动回复；Web 通道已随 v0.8.2 删除 |
 | MCP 传输 | 3 种（stdio/SSE/Direct） |
-| 测试 | `cargo test` 实测 883 个通过（881 lib 单测 + 2 kb_e2e 集成），另 3 个 jev 集成测试默认 `#[ignore]` |
+| 测试 | `cargo test` 实测 889 个通过（887 lib 单测 + 2 kb_e2e 集成），另 3 个 jev 集成测试默认 `#[ignore]` |
 | 危险命令黑名单 | 75 条（48 危险模式 + 27 链式绕过） |
 | 学习模式 | 3 种（explore/scaffold/locked） |
 | 代理模式 | 3 种（all/off/auto） |
