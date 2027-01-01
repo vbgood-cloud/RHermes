@@ -56,6 +56,7 @@ struct ShellSession {
     /// 每会话随机 nonce：sentinel 行 = `<nonce> <code>`（整行匹配，不做子串匹配）
     nonce: String,
     /// Windows：是否已发送 `chcp 65001`（UTF-8 输出，避免 GBK 乱码）
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     chcp_done: bool,
     /// 最近一次被使用的时间（用于超过 MAX_SESSIONS 时的 LRU 淘汰）
     last_used: Instant,

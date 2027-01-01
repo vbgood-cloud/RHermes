@@ -838,11 +838,17 @@ fn test_command_reads_protected_file_expands_vars_and_home() {
     // SAFETY: 测试进程内设置唯一名字的环境变量
     unsafe { std::env::set_var("RHERMES_TEST_PROT_DIR", dir.path()) };
 
-    for cmd in [
+    // %VAR% 展开不区分平台；但路径分隔符要用正斜杠（反斜杠只在 Windows 是分隔符）
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut commands = vec![
         "cat $RHERMES_TEST_PROT_DIR/.env",
         "cat ${RHERMES_TEST_PROT_DIR}/.env",
-        "cat %RHERMES_TEST_PROT_DIR%\\.env",
-    ] {
+        "cat %RHERMES_TEST_PROT_DIR%/.env",
+    ];
+    // Windows cmd 风格反斜杠写法（Linux 上 `\` 不是分隔符，该路径不存在）
+    #[cfg(windows)]
+    commands.push("cat %RHERMES_TEST_PROT_DIR%\\.env");
+    for cmd in commands {
         assert!(
             command_reads_protected_file(cmd).is_some(),
             "应拦截变量写法: {cmd}"
@@ -2580,6 +2586,11 @@ async fn test_large_streaming_output_not_misreported_as_orphan() {
     let cmd = "for /l %i in (1,1,4000) do @echo line_%i";
     #[cfg(not(windows))]
     let cmd = "seq 1 4000";
+    // 尾行标记随命令输出格式而变（Windows `echo line_N` / Unix `seq`）
+    #[cfg(windows)]
+    let tail_marker = "line_4000";
+    #[cfg(not(windows))]
+    let tail_marker = "4000";
     let out = with_test_workspace(
         dir.path(),
         RunCommand::new(None).execute(serde_json::json!({ "command": cmd, "timeout": 30 })),
@@ -2591,7 +2602,7 @@ async fn test_large_streaming_output_not_misreported_as_orphan() {
         "大输出不应误报孤儿: {}",
         &out[..out.len().min(300)]
     );
-    assert!(out.contains("line_4000"), "输出应完整保留尾部");
+    assert!(out.contains(tail_marker), "输出应完整保留尾部");
 }
 
 // ---------------------------------------------------------------------------

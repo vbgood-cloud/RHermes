@@ -5,7 +5,9 @@
 //! 安装失败会留下 `home/bin/.bootstrap-failed` 标记，24 小时内不再重试。
 
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::time::Duration;
+#[cfg(windows)]
 use tokio::process::Command;
 
 /// 预装清单
@@ -33,15 +35,19 @@ pub fn tool_path(bin_dir: &Path, tool: BootstrapTool) -> PathBuf {
 }
 
 /// 安装失败标记文件名（位于 `home/bin`）
+#[cfg(windows)]
 const FAIL_MARKER: &str = ".bootstrap-failed";
 /// 失败后的冷却时间：24 小时内不再重试，避免每次启动都卡在同一处
+#[cfg(windows)]
 const RETRY_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 
+#[cfg(windows)]
 fn marker_path(bin_dir: &Path) -> PathBuf {
     bin_dir.join(FAIL_MARKER)
 }
 
 /// 距离上次失败不足冷却时间时返回已过去的时长
+#[cfg(windows)]
 fn recent_failure(bin_dir: &Path) -> Option<Duration> {
     let modified = std::fs::metadata(marker_path(bin_dir))
         .ok()?
@@ -108,6 +114,7 @@ pub async fn ensure_tools(bin_dir: &Path, enabled: bool) -> String {
 
 }
 
+#[cfg(windows)]
 async fn install(bin_dir: &Path, tool: BootstrapTool) -> Result<String, String> {
     match tool {
         BootstrapTool::Uv => install_uv(bin_dir).await,
@@ -117,6 +124,7 @@ async fn install(bin_dir: &Path, tool: BootstrapTool) -> Result<String, String> 
 }
 
 /// uv 官方 standalone installer，`--bin` 强制落 `home/bin`
+#[cfg(windows)]
 async fn install_uv(bin_dir: &Path) -> Result<String, String> {
     let bin = bin_dir.display();
     let command = format!(
@@ -128,6 +136,7 @@ async fn install_uv(bin_dir: &Path) -> Result<String, String> {
 }
 
 /// Node.js Windows zip 绿色包；解出 node.exe 到 `home/bin`
+#[cfg(windows)]
 async fn install_node(bin_dir: &Path) -> Result<String, String> {
     const VERSION: &str = "v22.14.0";
     const URL: &str = "https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip";
@@ -153,6 +162,7 @@ async fn install_node(bin_dir: &Path) -> Result<String, String> {
 }
 
 /// npm 官方绿色包；解出运行时目录并生成 `home/bin/npm.cmd`/`npx.cmd`
+#[cfg(windows)]
 async fn install_npm(bin_dir: &Path) -> Result<String, String> {
     const VERSION: &str = "10.9.2";
     const URL: &str = "https://registry.npmjs.org/npm/-/npm-10.9.2.tgz";
@@ -175,6 +185,7 @@ async fn install_npm(bin_dir: &Path) -> Result<String, String> {
 }
 
 /// 从已解压的 npm 包目录生成 `npm.cmd` / `npx.cmd`
+#[cfg(windows)]
 fn install_npm_from(npm_root: &Path, bin_dir: &Path) -> Result<String, String> {
     let npm_cli = npm_root.join("bin").join("npm-cli.js");
     let npx_cli = npm_root.join("bin").join("npx-cli.js");
@@ -199,6 +210,7 @@ fn install_npm_from(npm_root: &Path, bin_dir: &Path) -> Result<String, String> {
 }
 
 /// 生成转发到 Node CLI 的 Windows batch 入口
+#[cfg(windows)]
 fn cli_bootstrap(cli_script: &Path) -> String {
     format!(
         "@echo off\r\nset \"NODE_EXE=%~dp0node.exe\"\r\nset \"CLI_SCRIPT={}\"\r\nif not exist \"%NODE_EXE%\" exit /b 1\r\nif not exist \"%CLI_SCRIPT%\" exit /b 1\r\n\"%NODE_EXE%\" \"%CLI_SCRIPT%\" %*\r\n",
@@ -206,6 +218,7 @@ fn cli_bootstrap(cli_script: &Path) -> String {
     )
 }
 
+#[cfg(windows)]
 async fn run_installer(command: &str) -> Result<(), String> {
     let mut cmd = Command::new("cmd");
     cmd.args(["/C", command]);
@@ -251,6 +264,7 @@ mod tests {
         assert!(report.contains("预检已关闭"), "got: {report}");
     }
 
+    #[cfg(windows)]
     #[tokio::test]
     async fn test_ensure_tools_skips_existing() {
         let tmp = Path::new(".tmp-tests").join(format!(
@@ -270,6 +284,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    #[cfg(windows)]
     #[tokio::test]
     async fn test_ensure_tools_respects_failure_marker() {
         let tmp = tempfile::tempdir().unwrap();
@@ -283,6 +298,7 @@ mod tests {
         assert!(!tool_path(tmp.path(), BootstrapTool::Npm).exists());
     }
 
+    #[cfg(windows)]
     #[test]
     fn test_install_npm_from_missing_cli_leaves_no_shims() {
         // 下载/解压不完整时必须直接失败，且不能留下 npm.cmd / npx.cmd，

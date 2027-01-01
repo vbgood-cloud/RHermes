@@ -149,6 +149,7 @@ pub(crate) async fn kill_process_tree(pid: u32, root_alive: bool) -> bool {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = root_alive; // Unix 侧整组 kill 不区分根进程死活，参数仅为 Windows 分支保留
         tokio::process::Command::new("kill")
             .args(["-9", &format!("-{pid}")])
             .stdin(std::process::Stdio::null())
@@ -1048,12 +1049,16 @@ impl Tool for GetCurrentTime {
 mod s2_tests {
     use super::*;
 
-    /// 5：GBK 字节兜底解码（Windows 默认代码页 936 的输出）
+    /// 5：GBK 字节兜底解码（Windows 默认代码页 936 的输出；非 Windows 走 lossy）
     #[test]
     fn test_decode_output_gbk_fallback() {
         let (gbk, _, _) = encoding_rs::GBK.encode("你好，世界");
         let text = decode_output(&gbk);
+        #[cfg(target_os = "windows")]
         assert_eq!(text, "你好，世界", "GBK 输出应能正确解码: {text}");
+        // 非 Windows：`decode_output` 只做 UTF-8 lossy 兜底（GBK 分支仅 Windows 启用）
+        #[cfg(not(target_os = "windows"))]
+        assert!(text.contains('\u{FFFD}'), "非 Windows 应走 lossy 解码: {text}");
         // 合法 UTF-8 保持原样（不做 GBK 误判）
         assert_eq!(decode_output("你好".as_bytes()), "你好");
     }
