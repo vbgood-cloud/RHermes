@@ -870,6 +870,9 @@ fn test_help_text_keys_and_registry_groups() {
     for key in ["Enter", "Tab", "PageUp", "Home/End", "Ctrl+Q", "Esc"] {
         assert!(text.contains(key), "帮助应含键位 {key}");
     }
+    // issue #6：Ctrl+T（完整会话记录）与 Ctrl+C（取消运行中的任务）入 help
+    assert!(text.contains("Ctrl+T"), "帮助应含 Ctrl+T（会话记录弹窗）");
+    assert!(text.contains("Ctrl+C"), "帮助应含 Ctrl+C（取消当前轮次）");
     // P2：多行输入换行键位入 help
     assert!(text.contains("Ctrl+J"), "帮助应含换行键 Ctrl+J");
     assert!(text.contains("Shift+Enter"), "帮助应含换行键 Shift+Enter");

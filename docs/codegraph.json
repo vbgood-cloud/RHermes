@@ -1,9 +1,9 @@
 {
   "version": "0.8.7",
-  "generated": "2027-01-01",
+  "generated": "2027-01-02",
   "totals": {
     "files": 123,
-    "lines": 68991,
+    "lines": 68996,
     "pub_fns": 674,
     "tests": 891,
     "traits": [
@@ -233,7 +233,7 @@
     },
     "tui": {
       "files": 16,
-      "lines": 9918,
+      "lines": 9923,
       "pub_fns": 82,
       "tests": 180,
       "traits": [],
@@ -1936,7 +1936,7 @@
       "tests": 10
     },
     "tui/commands.rs": {
-      "lines": 1266,
+      "lines": 1268,
       "deps": [
         "channel",
         "knowledge"
@@ -2031,7 +2031,7 @@
       "tests": 0
     },
     "tui/mod_tests.rs": {
-      "lines": 1748,
+      "lines": 1751,
       "deps": [
         "api",
         "tools"
